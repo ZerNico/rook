@@ -31,6 +31,8 @@ export default defineConfig({
       '**/dist/**',
       '**/migrations/**',
       '**/*.md',
+      // Release Please owns the manifest and rewrites it as compact JSON.
+      '.release-please-manifest.json',
       'pnpm-lock.yaml',
     ],
   },
