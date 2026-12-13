@@ -1,0 +1,34 @@
+{
+  "name": "rook-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vpx --watch --no-clear-screen --exclude 'apps/web/**' ./apps/server/src/main.ts dev",
+    "build": "vp run @rook/web#build",
+    "start": "vpx ./apps/server/src/main.ts",
+    "rook": "vpx ./apps/cli/src/main.ts",
+    "openapi": "vpx ./packages/api/src/openapi.ts",
+    "typecheck": "tsc --noEmit && tsc -p evals --noEmit && vp run -F '@rook/*' typecheck",
+    "lint": "vp lint . --deny-warnings",
+    "lint:fix": "vp lint . --fix",
+    "format": "vp fmt .",
+    "format:check": "vp fmt --check .",
+    "test": "vp test run",
+    "test:e2e": "playwright test",
+    "check": "vp run typecheck && vp check --deny-warnings && vp run test && vp run build && vp pack --no-write --fail-on-warn"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.3.0",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.10.0",
+    "typescript": "~6.0.3",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.11 <25"
+  },
+  "packageManager": "pnpm@11.20.0"
+}

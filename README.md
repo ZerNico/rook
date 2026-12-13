@@ -1,0 +1,162 @@
+# Rook
+
+Self-hosted GitHub pull request reviews, using the model endpoint you choose.
+
+Run one container with a persistent volume. Rook polls GitHub through a GitHub App, so there’s no public webhook, separate worker, database service or hosted Rook account. The reviewer can inspect related files and search the repository without executing the pull request. **Start privately** and check the exact GitHub preview before allowing Rook to post.
+
+![The review inbox with a verified finding and code evidence in dark mode](docs/screenshots/review.png)
+
+- **Review in context.** Follow references across files, verify potential findings independently and see what was skipped. Resume large private reviews with a separate budget.
+- **Keep GitHub readable.** Update a summary and walkthrough in place, avoid duplicate inline comments, and review new pushes against earlier results.
+- **Control where code goes.** Choose an OpenAI-compatible Chat Completions endpoint, limit review scope, and use existing CodeRabbit settings or trusted repository instructions. No telemetry or license server.
+- **Use the same engine locally.** [The CLI](apps/cli/README.md) can review local commits without connecting a GitHub App.
+
+[Installation and upgrades](docs/installation.md) · [GitHub output](docs/github-experience.md) · [Configuration](apps/server/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+## Install a release
+
+Download **`compose.yaml`** from the [latest GitHub release](https://github.com/zernico/rook/releases/latest) into a new directory. It pulls `ghcr.io/zernico/rook:latest` instead of building from source. If there is no release yet, [build locally](#start-locally).
+
+```sh
+docker compose up -d
+docker compose exec rook cat /data/setup-token
+```
+
+Open <http://127.0.0.1:3000> and create the administrator. The token grants setup access; keep it private. Try `/demo` with synthetic data before connecting a provider. The default installation binds to loopback and keeps state in one named volume. See [backup and recovery](docs/installation.md#backup-and-upgrade) before upgrading.
+
+## Start locally
+
+With Docker Compose and BuildKit, run from this directory:
+
+```sh
+docker compose up --build -d
+docker compose exec rook cat /data/setup-token
+```
+
+Open <http://127.0.0.1:3000>. Use the one-time token to create the local administrator. The token grants setup access; don't paste it into a ticket or chat. Compose binds the port on loopback and keeps state in a local named volume. `docker compose down` stops the instance without deleting that volume.
+
+For a local source build, install Node 24.11+ (24.x), pnpm 11.20.0 and Git:
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+pnpm start
+```
+
+Source builds use `.rook/` for data by default. On first run, read `.rook/setup-token` locally.
+
+For development, run `pnpm dev` (the workspace’s `vpx --watch`) and open **http://127.0.0.1:3000**. One Node listener serves the Effect API, live events, Vite middleware and the hot-reload WebSocket. Frontend edits hot reload without restarting review jobs; backend edits restart the process. The dev server supports local login on loopback only. For remote access or trusted proxies use the production build.
+
+Both modes run real jobs and use the same local state by default. To experiment without existing integrations, use a separate `ROOK_DATA_DIR` and never point two instances at the same database. `ROOK_PORT` changes the single listener.
+
+See the [workspace layout](docs/workspace.md) and [API contract](CONTRACT.md). `pnpm --silent openapi` prints an OpenAPI 3.1 document for the JSON routes offline.
+
+To try it without credentials, open [the interactive demo](http://127.0.0.1:3000/demo?run=regression). It uses in-memory examples, not any connected repository. The [CLI](apps/cli/README.md) can also inspect a local change without inference using `pnpm rook review --base main --head HEAD --context-only`.
+
+## Before reviewing your first PR
+
+![A verified finding anchored to the changed line in the light diff viewer](docs/screenshots/diff.png)
+
+_Both screenshots use synthetic data._
+
+1. Register a **private GitHub App** you control, disable webhooks and install on selected repositories. Start with Metadata read, Contents read and Pull requests read. Use the App ID and generated private key, not a personal token. Choose a neutral homepage URL, not a private dashboard URL.
+2. Add an OpenAI-compatible Chat Completions base URL (include `/v1` where required), model identifier and provider credential. Inside a container, `localhost` means the container itself. The endpoint must be reachable **from Rook**, not just your browser. Provider tests can incur inference charges.
+3. Select **New review**, choose an open pull request and model, then **Start review**. Check the revision, exclusions, summary, proposed comments and skipped coverage. Starting a private review sends selected code to the chosen model, not to GitHub.
+4. In **Repositories**, choose **Automatic · Private** for each repository you want to monitor. To publish complete reviews there, grant Pull requests write and confirm **Automatic · Publish to GitHub** for that repository. **Manual only** clears posting too. GitHub App permission changes may require installation approval. Keep forks and untrusted contributions manual. No workflow runner or build of the reviewed code is necessary.
+
+### Publish one review without enabling automatic posting
+
+Open a finished private review → **GitHub preview** → **Publish to GitHub**. Check the repository, PR number, commit, proposed description edit, walkthrough and inline comments, then choose **Publish now**. This publishes the saved result without starting a new model run or changing automatic posting. It requires the GitHub App’s **Pull requests: Read and write** permission and installation approval. A completed series uses findings from all of its passes.
+
+The publisher checks the live head and base, updates the bot's existing summary if present, and omits already-posted inline comments. Drafts, forks, incomplete results, and previously published or unconfirmed writes cannot use this action. If publication is unconfirmed, check GitHub before taking further action.
+
+### Where summaries go
+
+**New repositories default to PR description.** Existing repositories keep their saved placement. Connecting a repository does not enable automatic reviews or posting. Under **Repositories → Summary placement**, choose **Walkthrough comment** to keep the summary out of the PR description, or **Disabled** to omit the high-level summary without removing the walkthrough or findings.
+
+On publication, Rook appends a signed summary section to the description, or updates its own intact section. The walkthrough, coverage and review outcome stay in a bot comment. GitHub preview shows the two separately. Turning the option off leaves existing descriptions alone.
+
+Trusted CodeRabbit settings can restrict this behavior. In V2, `reviews.high_level_summary: false` omits the public summary and `reviews.high_level_summary_in_walkthrough: true` keeps it in the comment. In V3 use `reviews.output.summary.placement: description`, `walkthrough` or `off`. **YAML alone cannot authorize PR edits.** A description request falls back to the comment when **Walkthrough comment** is selected. Settings apply to new reviews; saved reviews retain the policy captured when they ran.
+
+### New pushes and retries
+
+Auto-review polls eligible open PRs. When Rook observes a new head it supersedes queued automatic work, aborts stale investigation and verification, and queues the new revision. A manual review stays pinned. Polling is not instantaneous and cannot retract a request or a GitHub write already sent.
+
+Rook keeps the current full diff, prioritizes new edits and rechecks callers and dependencies. For comparable completed automatic reviews it can reuse unchanged, independent JS/TS changes. A different target, force-push, missing history or unsupported dependency graph triggers fresh investigation. A review records new, still-present, addressed, outdated and unconfirmed findings. Not seeing a finding again does not prove a fix or resolve a GitHub thread.
+
+The inbox shows current GitHub PR state separately from Rook’s review result. A merge, close, draft change or new commit does not change the pinned review. GitHub author pictures load through Rook from `avatars.githubusercontent.com` by numeric ID, with initials as a fallback. No reviewer credentials or browser cookies go to the avatar service.
+
+The preview shows the connected GitHub App slug on both summary and inline comments. Renamed the App? **Repositories → Sync from GitHub** refreshes it immediately, or wait for background polling.
+
+The inbox groups attempts by repository and PR. Use **History** in the review header to open an earlier push, retry or pass without starting new work. The picker covers the most recent 200 runs across the instance; older direct review links still work. For a searchable list of **all** runs, choose **Repositories → View reviews** or the repository name in a review header. Search by `#number`, title, branch, author, SHA or model.
+
+Manual reviews, retries and continuations stay private until you explicitly publish the completed review. When publishing is enabled, Rook rechecks the live revision before writing, maintains one bot-owned summary and checks existing bot-owned inline comments for duplicates.
+
+### Repository scope
+
+Rook reads the supported [CodeRabbit settings](apps/cli/README.md#supported-repository-configuration) from `.coderabbit.yaml` or `.coderabbit.yml` on the **target branch**, never the incoming version. For example, in the default (v2) format:
+
+```yaml
+reviews:
+  path_filters:
+    - "!**/generated/**"
+    - "!**/*.snap"
+```
+
+In v3 use `version: 3` and put `path_filters` under `reviews.behavior`. In **Repositories → Path filters**, enter the same glob strings one per line without YAML quotes or list markers. `!` excludes a path; positive entries form an allowlist. Settings can only narrow repository access. Clear them to revert to repository rules and built-ins. An excluded file is unavailable to the model's tools as well as absent from the diff. Both Bun lock formats are excluded by default.
+
+## Keep the instance private
+
+- Back up the entire data directory with the service stopped, including SQLite state and the root secret. Keep backups encrypted. Restoring a database without its matching secret can make saved credentials inaccessible.
+- To manage the root secret separately, use `ROOK_SECRET_FILE` pointing to a read-only secret mount or `ROOK_SECRET` containing 32 random bytes encoded in Base64. Set only one. Provision it before setup, keep a separate backup and do not replace it to rotate credentials. With neither set, a fresh installation creates its own secret.
+- Use HTTPS for remote access. A trusted proxy must overwrite the identity header and be the only route to Rook. Don't expose the backend port publicly. Review [server configuration](apps/server/README.md) before enabling proxy authentication. Use a local filesystem for SQLite, not a network share.
+- Self-hosting Rook does not imply local inference. Use only endpoints approved for the repositories you select. Credentials, repository content and provider logs are sensitive.
+
+## Isolation and untrusted code
+
+Rook is a read-only reviewer, **not an execution sandbox**. The GitHub adapter fetches into a temporary bare repository, without checkout, hooks, submodules or package installation. The investigator and verifier can request bounded reads, searches and diffs, not arbitrary shell commands or network requests. They share the operator's process; only the application talks to the configured provider and GitHub. Repository instructions come from the trusted target revision. Keep both Git and the image up to date. Run the standalone CLI only against local Git repositories whose on-disk configuration you trust.
+
+Compose runs as a non-root user, drops all capabilities, prevents privilege escalation and mounts the root filesystem read-only. `/data` holds persistent state; `/tmp` is non-executable temporary storage limited to 1 GiB. Resource ceilings are 2 GiB memory, two CPUs and 256 processes/threads. Temporary storage counts against memory. A large history can exhaust the temporary space even for a small change. Adjust both limits together if necessary. The review limits in Settings are separate; an operator can lock those through [environment or YAML](apps/server/README.md).
+
+These controls reduce exposure, but they do not isolate one review from the service's data or network at the OS level. Use a dedicated machine or VM for higher-risk installations. Do not mount the Docker socket or a host workspace. Keep automation off for untrusted authors. If Rook ever needs to run project code (tests, build tools, linters with project plugins), that belongs in a disposable isolated worker with no instance credentials or data volume and no network by default. Prefer reading existing CI results where possible.
+
+## Review quality
+
+- [Live synthetic baseline](docs/review-benchmark.md) — the original 12 pairs, including two disputed controls. The [current suite](evals/README.md) is versioned separately and includes a new holdout.
+- [Public PR replay](docs/public-replay.md) — reproduce the three historical comparisons with `pnpm exec vpx ./benchmarks/public.ts`. This fetches pinned public Git objects but does not call a model or write to GitHub by default. A line being eligible for an inline comment does not mean the reviewer identified the problem.
+
+### Large PRs
+
+Under **Providers**, choose **Make default** to change the endpoint for automatic reviews. Under **Settings → Review limits**, **Restore default** removes an individual saved override and restores automatic sizing for adaptive limits.
+
+Set the **per-request context window** under **Providers → Edit → Model limits**. Testing a saved connection can discover limits if the endpoint advertises them. Otherwise Rook assumes 32,768 tokens unless you specify a value. The CLI accepts `--context-window`, `--max-input` and `--max-output`. The per-pass allowance is separate, under **Settings → Review limits**. The built-in allowance starts at 600,000 tokens, 60 requests, 80 tool calls and 10 minutes. Large changes can use up to 2,000,000 tokens, 100 requests, 200 tool calls and 25 minutes **per pass**. This applies to automatic reviews too. Set a lower token ceiling to limit exposure. Only values still using the defaults scale with the change; explicit operator limits and smaller repository or remaining chain limits win.
+
+A small context window means smaller batches, not a smaller total token budget. The default reply allowance is one eighth of the window, capped at 4,096 tokens. The endpoint must support tool calling and structured output. Rook uses an OpenAI-compatible Chat Completions endpoint, not a ChatGPT subscription login.
+
+Rook groups changes into fresh conversations and splits oversized patches by hunk and line range, preserving original Git coordinates. If a provider rejects an oversized request, Rook can compact older tool results or retry smaller groups. Before starting another pass, Rook can recheck missing entries in smaller batches within the same budget. If some calls lack usage, shown token subtotals are minimums and automatic continuation stops. Remaining limits can still prevent a complete review. Check coverage and skipped files before relying on findings. Partial results are never automatically published.
+
+**Continue review** starts a private pass on the same revision, skipping completed files and resuming partial files at the first unreviewed changed line. Each manual pass has a fresh budget and can cost money. For a new **private** review, turn on **Continue automatically** and enter a total token allowance to let Rook queue additional passes (up to 32 total). It is off by default. Per-pass limits still apply. A provider can report usage late or not at all: this is a stop threshold, not a billing guarantee. Use a provider-side spending cap for a hard limit.
+
+Continuations open as **Whole review** while running, incomplete or finished. The combined diff shows captured changes, including pending work, and verified findings through the selected pass. File and line coverage are separate from what was captured. Choose **Review history → This pass** to inspect only the selected pass. Activity and usage are pass-specific. The GitHub preview of a completed series covers every pass. **Start over** discards progress for the new run. Older reviews without a checkpoint must start over once.
+
+Open **Usage by stage** in the review details to see where requests, tool calls and tokens went. An incomplete result can still contain verified findings. Check the stage and stop reason before increasing limits: a bigger model window won't fix an exhausted request allowance. The CLI shows the same breakdown. Older reviews may have only a total.
+
+[Large review design and results](docs/large-reviews.md) · `pnpm exec vpx ./benchmarks/large.ts` runs the 320-file and 8,000-line stress probes without a live provider. `pnpm exec vpx ./benchmarks/continuation.ts` exercises multiple passes, including a 650-file PR and a single 46,000-line hunk.
+
+## Development checks
+
+```sh
+pnpm typecheck
+pnpm lint
+pnpm format:check
+pnpm test
+pnpm build
+pnpm exec playwright install chromium --only-shell
+pnpm test:e2e
+```
+
+`pnpm check` (equivalently `pnpm exec vp run check`) runs the TypeScript compiler, Vite+ formatting and lint checks, offline tests, the web build and a dry run of the server/CLI pack. `vp check` alone is the built-in formatting and lint step, not this whole pipeline. Browser tests are a separate step, run against that build with a disposable data directory. With Chrome already installed use `PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e` instead of downloading Chromium. Do not configure production credentials for tests.
+
+## License
+
+[GNU Affero General Public License v3.0 only](LICENSE) (AGPL-3.0-only). If you run a modified version for others over a network, offer those users the corresponding source as required by section 13. See [third-party notices](THIRD_PARTY_NOTICES.md).

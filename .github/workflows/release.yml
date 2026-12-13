@@ -1,0 +1,107 @@
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      recover_tag:
+        description: 'Optional: finish an existing unpublished draft (vX.Y.Z)'
+        type: string
+        required: false
+
+# Release Please creates a draft and a tag. GITHUB_TOKEN tags do not trigger
+# another workflow, so promotion deliberately runs in this same workflow.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+  prepare:
+    needs: checks
+    if: vars.ROOK_RELEASES == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      revision: ${{ steps.target.outputs.revision }}
+      tag: ${{ steps.target.outputs.tag }}
+    steps:
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        if: inputs.recover_tag == ''
+        id: please
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      - name: Resolve the exact source revision
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.recover_tag || steps.please.outputs.tag_name }}
+          EXPECTED: ${{ steps.please.outputs.sha }}
+        run: |
+          set -euo pipefail
+          revision=$GITHUB_SHA
+          if [[ -n $TAG ]]; then
+            [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            revision=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')
+            [[ $revision =~ ^[0-9a-f]{40}$ && ( -z $EXPECTED || $revision == "$EXPECTED" ) ]]
+            [[ $(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) == true ]]
+            # Never run image jobs from an arbitrary tag outside the trusted main history.
+            gh api "repos/$GITHUB_REPOSITORY/compare/$revision...$GITHUB_SHA" --jq .status | grep -Ex 'identical|ahead'
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+  amd64:
+    needs: prepare
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      runner: ubuntu-24.04
+      revision: ${{ needs.prepare.outputs.revision }}
+      tag: ${{ needs.prepare.outputs.tag }}
+  arm64:
+    needs: prepare
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      runner: ubuntu-24.04-arm
+      revision: ${{ needs.prepare.outputs.revision }}
+      tag: ${{ needs.prepare.outputs.tag }}
+  promote:
+    needs: [prepare, amd64, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote tested digests and publish the draft last
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          AMD64: ${{ needs.amd64.outputs.digest }}
+          ARM64: ${{ needs.arm64.outputs.digest }}
+        run: bash scripts/promote.sh

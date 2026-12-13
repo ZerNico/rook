@@ -1,0 +1,13 @@
+{
+  "name": "@rook/api",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@rook/core": "workspace:*",
+    "effect": "catalog:"
+  }
+}

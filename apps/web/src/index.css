@@ -1,0 +1,331 @@
+@import '@ui-sdk/core/layer.css';
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/geist/wght.css';
+@import '@fontsource-variable/geist-mono/wght.css';
+
+/* Theme is resolved to data-theme="light|dark" before first paint (see index.html). */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/* ui-sdk part state attributes, mapped to variants the primitives expect. */
+@custom-variant data-open {
+  &:where([data-state='open']),
+  &:where([data-open]:not([data-open='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-closed {
+  &:where([data-state='closed']),
+  &:where([data-closed]:not([data-closed='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-checked {
+  &:where([data-state='checked']),
+  &:where([data-checked]:not([data-checked='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-unchecked {
+  &:where([data-state='unchecked']),
+  &:where([data-unchecked]:not([data-unchecked='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-selected {
+  &:where([data-selected='true']),
+  &:where([data-selected]:not([data-selected='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-disabled {
+  &:where([data-disabled='true']),
+  &:where([data-disabled]:not([data-disabled='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-active {
+  &:where([data-state='active']),
+  &:where([data-active]:not([data-active='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-horizontal {
+  &:where([data-orientation='horizontal']) {
+    @slot;
+  }
+}
+@custom-variant data-vertical {
+  &:where([data-orientation='vertical']) {
+    @slot;
+  }
+}
+
+:root {
+  color-scheme: light;
+  --radius: 8px;
+  --background: #f0f0f6;
+  --foreground: #242333;
+  --sidebar: #fcfcff;
+  --card: #fff;
+  --card-foreground: var(--foreground);
+  --popover: #fff;
+  --popover-foreground: var(--foreground);
+  --well: #f7f7fb;
+  --muted: #f3f3f9;
+  --muted-foreground: #666578;
+  --subtle: var(--well);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: #f1f0f7;
+  --accent-foreground: var(--foreground);
+  --border: #dcdce7;
+  --hair: #eaeaf0;
+  --input: #d5d4e0;
+  --primary: #6341bc;
+  --primary-foreground: #fff;
+  --ring: var(--primary);
+  --accent-soft: #f0ecff;
+  --destructive: #b34138;
+  --warning: #925103;
+  --success: #17704d;
+  --diff-add: #e4f4eb;
+  --diff-add-strong: #c6ead5;
+  --diff-del: #ffe9ec;
+  --diff-del-strong: #ffd3d8;
+  --sky-wide: url('/sky-wide-light.png');
+  --sky-compact: url('/sky-compact-light.png');
+  --gutter: clamp(24px, 3.8vw, 72px);
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --background: #101017;
+  --foreground: #f0eff7;
+  --sidebar: #15151d;
+  --card: #1a1a22;
+  --popover: #202029;
+  --well: #13131a;
+  --muted: #22222b;
+  --muted-foreground: #a8a6b5;
+  --accent: #26262f;
+  --border: #303039;
+  --hair: #292932;
+  --input: #383844;
+  --primary: #c0afff;
+  --primary-foreground: #22193c;
+  --accent-soft: #2a263c;
+  --destructive: #ff958b;
+  --warning: #f6bc77;
+  --success: #73d8b0;
+  --diff-add: #152b29;
+  --diff-add-strong: #1c453c;
+  --diff-del: #382228;
+  --diff-del-strong: #553038;
+  --sky-wide: url('/sky-wide-dark.png');
+  --sky-compact: url('/sky-compact-dark.png');
+}
+
+@media (max-width: 900px) {
+  :root {
+    --gutter: 16px;
+  }
+}
+.rook-width {
+  width: 100%;
+  max-width: 1640px;
+  margin-inline: auto;
+  padding-inline: max(var(--gutter), env(safe-area-inset-left, 0px))
+    max(var(--gutter), env(safe-area-inset-right, 0px));
+}
+.rook-skyline {
+  height: clamp(78px, 14.8dvh, 146px);
+}
+.rook-skyline::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -28px;
+  z-index: -1;
+  background:
+    linear-gradient(to right, var(--background) 0%, transparent 55%),
+    var(--sky-wide) 77.5% 0 / max(100%, 1520px, min(194dvh + 368px, 2284px)) 100% no-repeat;
+  image-rendering: pixelated;
+  mask-image: linear-gradient(to bottom, #000 75%, transparent);
+}
+@media (max-height: 800px) {
+  .rook-skyline {
+    height: clamp(70px, 13.3dvh, 105px);
+  }
+}
+@media (max-width: 760px) {
+  .rook-skyline {
+    height: clamp(72px, 13dvh, 109px);
+  }
+  .rook-skyline::before {
+    background-image:
+      linear-gradient(to right, var(--background) 0%, transparent 67%), var(--sky-compact);
+    background-size:
+      auto,
+      max(100%, 540px) 100%;
+    background-position:
+      0,
+      80.5% top;
+  }
+}
+@media (max-height: 540px) {
+  .rook-skyline {
+    height: 56px;
+  }
+  .rook-skyline::before {
+    display: none;
+  }
+}
+
+@theme inline {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --color-background: var(--background);
+  --color-hair: var(--hair);
+  --color-well: var(--well);
+  --color-foreground: var(--foreground);
+  --color-sidebar: var(--sidebar);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle: var(--subtle);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-destructive: var(--destructive);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-diff-add: var(--diff-add);
+  --color-diff-add-strong: var(--diff-add-strong);
+  --color-diff-del: var(--diff-del);
+  --color-diff-del-strong: var(--diff-del-strong);
+
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: var(--radius);
+  --radius-xl: 10px;
+  --radius-2xl: 13px;
+  --radius-4xl: 999px;
+
+  --animate-rook-pulse: rook-pulse 1.6s ease-in-out infinite;
+  --animate-rook-sweep: rook-sweep 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+
+  @keyframes rook-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @keyframes rook-sweep {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(350%);
+    }
+  }
+  @keyframes accordion-down {
+    from {
+      height: 0;
+    }
+    to {
+      height: var(--collapsible-panel-height, auto);
+    }
+  }
+}
+
+@layer base {
+  html {
+    font-size: 15px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+    overscroll-behavior: none;
+  }
+  /* A single, visible focus treatment everywhere. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  ::selection {
+    background: var(--accent-soft);
+  }
+  button,
+  [role='button'],
+  summary {
+    cursor: pointer;
+  }
+  button:disabled,
+  [aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+  .lucide {
+    stroke-width: 1.8;
+  }
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: var(--font-mono);
+  }
+  /* Thin, quiet scrollbars. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent) transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@utility tnum {
+  font-variant-numeric: tabular-nums;
+}
+@utility text-eyebrow {
+  font-size: 0.68rem;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 500;
+}
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

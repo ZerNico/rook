@@ -1,0 +1,44 @@
+export * from './model-limits'
+export { groupWalkthrough, type ChangeGroup } from './walkthrough'
+
+// Derive the domain DTOs without making the CLI or demo load runtime codecs.
+// A few consumers build records incrementally, so their top-level keys stay mutable.
+// oxlint-disable-next-line import/no-namespace -- type-only schema registry, no runtime dependency
+import type * as Schemas from './schemas'
+type Wire = typeof Schemas
+type Mutable<T> = { -readonly [K in keyof T]: T[K] }
+type RecordOf<K extends keyof Wire> = Mutable<Wire[K]['Type']>
+export type Phase = Wire['Phase']['Type']
+export type Severity = Wire['Severity']['Type']
+export type Finding = RecordOf<'Finding'>
+export type ReviewStage = Wire['ReviewStage']['Type']
+export type ReviewStopCode = Wire['ReviewStopCode']['Type']
+export type StageUsage = RecordOf<'StageUsage'>
+export type ReviewDiagnostics = RecordOf<'ReviewDiagnostics'>
+export type ChangeMap = RecordOf<'ChangeMap'>
+export type FollowUp = RecordOf<'FollowUp'>
+export type AutoContinue = RecordOf<'AutoContinue'>
+export type ReviewResult = RecordOf<'ReviewResult'>
+export type Progress = RecordOf<'Progress'>
+export type Activity = RecordOf<'Activity'>
+export type Repository = RecordOf<'Repository'>
+export type PullRequest = RecordOf<'PullRequest'>
+export type PullStatus = RecordOf<'PullStatus'>
+export type ReviewSeries = RecordOf<'ReviewSeries'>
+export type Review = RecordOf<'Review'>
+export type Provider = RecordOf<'Provider'>
+export type Status = RecordOf<'Status'>
+export type ProviderCheck = RecordOf<'ProviderCheck'>
+export type ArchivePage = RecordOf<'ArchivePage'>
+export type Snapshot = RecordOf<'Snapshot'>
+export type Publication = RecordOf<'Publication'>
+export type ReviewSettings = RecordOf<'ReviewSettings'>
+export type ReviewLimits = { [K in keyof ReviewSettings]: number }
+export const limitRanges = {
+  wallSeconds: [10, 1800],
+  maxRequests: [1, 100],
+  maxToolCalls: [1, 200],
+  maxFindings: [1, 20],
+  maxFiles: [1, 500],
+  maxTokens: [1000, 2_000_000],
+} as const satisfies Record<keyof ReviewLimits, readonly [number, number]>

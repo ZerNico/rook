@@ -1,0 +1,29 @@
+{
+  "name": "@rook/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp run -w dev",
+    "start": "vpx ./src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "reset-password": "vpx ./src/main.ts reset-password"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
+    "@rook/api": "workspace:*",
+    "@rook/core": "workspace:*",
+    "@rook/github": "workspace:*",
+    "@rook/reviewer": "workspace:*",
+    "better-auth": "1.7.30",
+    "drizzle-orm": "1.0.0-rc.6",
+    "effect": "catalog:",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "drizzle-kit": "1.0.0-rc.6",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

@@ -1,0 +1,1536 @@
+import { spawn } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { seedReviews, buildDemoPublication } from '../apps/web/src/demo/fixtures'
+
+// Exercise the built SPA, actual server and SQLite together. Never inherit a developer's
+// installation, credentials, proxy identity or GitHub connection in this process.
+let directory: string
+let baseUrl: string
+let child: ChildProcess | undefined
+
+test.beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'rook-browser-'))
+  const probe = createServer()
+  probe.listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const address = probe.address()
+  if (!address || typeof address === 'string') {
+    throw new Error('No loopback port available')
+  }
+  baseUrl = `http://127.0.0.1:${address.port}`
+  const closed = once(probe, 'close')
+  probe.close()
+  await closed
+  child = spawn(join(process.cwd(), 'node_modules/.bin/vpx'), ['./apps/server/src/main.ts'], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: directory,
+      ROOK_DATA_DIR: directory,
+      ROOK_REVIEW_MAX_FILES: '84',
+      ROOK_PORT: String(address.port),
+    },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  })
+  await expect
+    .poll(
+      async () => {
+        if (child?.exitCode !== null) {
+          throw new Error('Rook exited during startup')
+        }
+        try {
+          return (await fetch(`${baseUrl}/api/status`)).status
+        } catch {
+          return 0
+        }
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(200)
+})
+
+test.afterAll(async () => {
+  if (child?.exitCode === null && child.signalCode === null) {
+    const stopped = once(child, 'exit')
+    child.kill('SIGTERM')
+    await stopped
+  }
+  if (directory) {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/*', (route) =>
+    new URL(route.request().url()).origin === baseUrl ? route.continue() : route.abort(),
+  )
+})
+
+test('demo works without credentials or network calls to the API', async ({ page }) => {
+  const apiCalls: Array<string> = []
+  const errors: Array<string> = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url())
+    if (pathname.startsWith('/api/')) {
+      apiCalls.push(pathname)
+    }
+  })
+  await page.goto(`${baseUrl}/demo`)
+  await expect(page.locator('body')).toContainText(/review/i)
+  await expect(page.locator('body')).toContainText(/demo/i)
+  await expect(page.getByRole('list', { name: 'Reviews' })).toBeVisible()
+  await page.getByRole('button', { name: /Regression/ }).click()
+  await page.getByRole('button', { name: 'Pause', exact: true }).click()
+  await page.getByRole('button', { name: '10×', exact: true }).click()
+  await page.getByRole('button', { name: 'Resume', exact: true }).click()
+  await page.getByRole('tab', { name: 'GitHub preview' }).click()
+  await expect(page.getByText('Summary comment', { exact: true })).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+  await expect(page.locator('pre').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Rendered', exact: true }).click()
+  await page.getByRole('tab', { name: /Findings/ }).click()
+  await page.getByRole('button', { name: 'View in diff' }).click()
+  await page.getByRole('button', { name: 'Next finding' }).click()
+  await expect(page.locator('[data-target]')).toHaveCount(1)
+  await page.getByRole('tab', { name: /Findings/ }).click()
+  await page.getByRole('tab', { name: /Diff/ }).click()
+  await expect(page.locator('[data-line]').first()).toBeInViewport()
+  await expect(page.locator('[data-target]')).toHaveCount(0)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(width)
+  }
+  expect(errors).toEqual([])
+  expect(apiCalls).toEqual([])
+})
+
+test('partial reviews explain the blocking stage without presenting unknown usage as zero', async ({
+  page,
+}) => {
+  await page.goto(`${baseUrl}/demo`)
+  await page.getByRole('button', { name: /Normalise ledger/ }).click()
+  await expect(page.getByRole('heading', { name: 'Incomplete review' })).toBeVisible()
+  await expect(
+    page.getByText(/Investigation: too few requests remained for the next step/).first(),
+  ).toBeVisible()
+  await page.getByRole('tab', { name: 'Diagnostics' }).click()
+  await expect(page.getByRole('heading', { name: 'Usage by stage' })).toBeVisible()
+  await expect(page.getByText(/unknown in .*unknown out/i).first()).toBeVisible()
+  await page.getByRole('tab', { name: 'Summary', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Usage by stage' })).toHaveCount(0)
+})
+
+test('review inbox, detail navigation and shortcuts work with a real browser top layer', async ({
+  page,
+}) => {
+  const reviews = seedReviews(Date.now()).map((item) => item.review)
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { reviews, cursor: 0, repositories: [], providers: [] } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/reviews/**', (route) => {
+    const path = new URL(route.request().url()).pathname.split('/')
+    const review = reviews.find((r) => r.id === path[3])
+    if (!review) {
+      return route.fulfill({ status: 404 })
+    }
+    return route.fulfill({
+      json: path.at(-1) === 'publication' ? buildDemoPublication(review) : review,
+    })
+  })
+  await page.goto(`${baseUrl}/reviews`)
+  const inbox = page.getByRole('list', { name: 'Reviews' })
+  await expect(inbox).toBeVisible()
+  // External SVG sprites can fail to load even when the host SVG has a size.
+  await expect(page.getByRole('link', { name: 'Rook, reviews' }).locator('use')).toBeVisible()
+  await page.keyboard.press('/')
+  const search = page.getByRole('searchbox')
+  await expect(search).toBeFocused()
+  await search.fill('findAccount')
+  await expect(inbox.getByRole('link')).toHaveCount(2)
+  await inbox.getByRole('link').first().click()
+  await expect(page.getByRole('heading', { name: '1 finding' })).toBeVisible()
+  await expect(inbox).toBeVisible()
+  const diffTab = page.getByRole('tab', { name: /Diff/ })
+  const findingsTab = page.getByRole('tab', { name: /Findings/ })
+  const marked = page.locator('[data-target]')
+  await diffTab.click()
+  await expect(page.locator('[data-line]').first()).toBeInViewport()
+  await expect(marked).toHaveCount(0)
+  await findingsTab.click()
+  await page.getByRole('button', { name: 'View in diff' }).click()
+  await expect(marked).toHaveAttribute('data-line', '24')
+  await expect(marked).toHaveAttribute('data-path', 'src/accounts/store.ts')
+  await page.reload()
+  await expect(marked).toHaveAttribute('data-line', '24')
+  await findingsTab.click()
+  await diffTab.click()
+  await expect(page.locator('[data-line]').first()).toBeInViewport()
+  await expect(marked).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.has('line')).toBe(false)
+  expect(new URL(page.url()).searchParams.has('file')).toBe(false)
+  await expect(page.getByRole('tabpanel', { name: /Diff/ })).toHaveJSProperty('scrollTop', 0)
+  await findingsTab.click()
+  await page.getByRole('button', { name: 'Focus mode' }).click()
+  await expect(inbox).toHaveCount(0)
+  await page.keyboard.press('j')
+  await expect(page.getByRole('heading', { name: 'No issues found' })).toBeVisible()
+  await page.keyboard.press('k')
+  await expect(page.getByRole('heading', { name: '1 finding' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(inbox).toBeVisible()
+  await expect(search).toHaveValue('findAccount')
+  // On a narrow screen there is no list pane to handle shortcuts. The same
+  // controller still steps through the filtered list and can bring search back.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(inbox).toHaveCount(0)
+  await page.keyboard.press('j')
+  await expect(page.getByRole('heading', { name: 'No issues found' })).toBeVisible()
+  await page.keyboard.press('/')
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('findAccount')
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole('combobox', { name: /Filter reviews/ }).click()
+  await page.getByRole('option', { name: /Needs attention/ }).click()
+  await expect(inbox.getByRole('link')).toHaveCount(1)
+  await page.getByRole('link', { name: /Providers/ }).click()
+  await expect(page.getByRole('heading', { name: 'Providers', exact: true })).toBeVisible()
+  await expect(inbox).toHaveCount(0)
+})
+
+// Four recorded runs of one pull request: a two-pass series on one revision, then a posted run
+// and a failed retry on a newer push. Everything else is a different pull request.
+function historyRuns(now: number) {
+  const [base, ...others] = seedReviews(now).map((item) => item.review)
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+  const at = (sha: string) => ({ ...base.pr, headSha: sha.repeat(40) })
+  const pass = {
+    completedFiles: 1,
+    totalFiles: 2,
+    reviewedLines: 4,
+    priorFindings: 0,
+    canContinue: false,
+  }
+  const first = {
+    ...base,
+    id: 'hist-first',
+    phase: 'incomplete',
+    pr: at('a'),
+    createdAt: ago(300),
+    updatedAt: ago(299),
+    result: { ...base.result!, complete: false },
+    series: { ...pass, pass: 1, nextId: 'hist-second' },
+  }
+  const second = {
+    ...first,
+    id: 'hist-second',
+    createdAt: ago(240),
+    updatedAt: ago(239),
+    series: { ...pass, pass: 2, previousId: 'hist-first' },
+  }
+  const posted = {
+    ...base,
+    id: 'hist-posted',
+    phase: 'completed',
+    preview: false,
+    pr: at('b'),
+    createdAt: ago(180),
+    updatedAt: ago(179),
+  }
+  const latest = {
+    ...base,
+    id: 'hist-latest',
+    phase: 'failed',
+    error: 'Provider timed out',
+    result: undefined,
+    diff: undefined,
+    pr: at('b'),
+    createdAt: ago(10),
+    updatedAt: ago(9),
+  }
+  const older = {
+    ...first,
+    id: 'hist-old',
+    createdAt: ago(900),
+    updatedAt: ago(899),
+    series: undefined,
+  }
+  return { runs: [latest, posted, second, first], older, others, title: base.pr.title }
+}
+
+async function mockInbox(
+  page: Page,
+  snapshot: Array<{ id: string }>,
+  readable: Array<{ id: string }> = snapshot,
+) {
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { reviews: snapshot, cursor: 0, repositories: [], providers: [] } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/reviews/*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)
+    const review = readable.find((r) => r.id === id)
+    return review ? route.fulfill({ json: review }) : route.fulfill({ status: 404 })
+  })
+}
+
+test('the inbox keeps one row per pull request and the history picker reaches every run', async ({
+  page,
+}) => {
+  const { runs, others } = historyRuns(Date.now())
+  await mockInbox(page, [...runs, ...others])
+  await page.goto(`${baseUrl}/reviews`)
+  const inbox = page.getByRole('list', { name: 'Reviews' })
+  const rows = inbox.getByRole('link')
+  await expect(rows).toHaveCount(others.length + 1)
+  const row = inbox.locator('a[href*="/reviews/hist-"]')
+  await expect(row).toHaveCount(1)
+  await expect(row).toHaveAttribute('href', /\/reviews\/hist-latest/)
+  await expect(row).toContainText('4 runs')
+  await row.click()
+  await expect(page).toHaveURL(/\/reviews\/hist-latest/)
+
+  // Every run, newest first, with what a reader needs to tell them apart.
+  const trigger = page.getByRole('button', { name: 'Review history' })
+  await trigger.click()
+  const picker = page.getByRole('dialog', { name: 'Review history' })
+  await expect(picker).toBeVisible()
+  const items = picker
+    .getByRole('list', { name: 'Revisions of this pull request' })
+    .getByRole('link')
+  await expect(items).toHaveCount(4)
+  await expect(items.nth(0)).toContainText('Failed')
+  await expect(items.nth(0)).toContainText('Private')
+  await expect(items.nth(0)).toContainText('Latest')
+  await expect(picker.locator('[data-revision]').first()).toContainText('bbbbbbb')
+  await expect(items.nth(1)).toContainText('Completed')
+  await expect(items.nth(1)).toContainText('Posted')
+  await expect(items.nth(1)).not.toContainText('Private')
+  await expect(items.nth(2)).toContainText('Incomplete · Pass 2')
+  await expect(items.nth(3)).toContainText('Incomplete · Pass 1')
+  await expect(picker.locator('[data-revision]').last()).toContainText('aaaaaaa')
+  await expect(items.nth(3)).toContainText(/\d+h ago|\dd ago/)
+  await expect(picker).not.toContainText(/deleted|removed|expired/i)
+
+  // Keyboard: focus starts on the open run, arrows move, Enter opens. No row is added.
+  await expect(items.nth(0)).toHaveAttribute('aria-current', 'page')
+  await expect(items.nth(0)).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(items.nth(1)).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/reviews\/hist-posted/)
+  await expect(picker).toHaveCount(0)
+  await expect(page.getByText('Published', { exact: true }).first()).toBeVisible()
+  await expect(rows).toHaveCount(others.length + 1)
+  await expect(inbox.locator('a[aria-current="page"]')).toHaveAttribute(
+    'href',
+    /\/reviews\/hist-latest/,
+  )
+
+  // An older pass opens the same way, keeps its own pass navigation and highlights the same row.
+  await page.getByRole('button', { name: 'Review history' }).click()
+  await items.filter({ hasText: 'Pass 1' }).click()
+  await expect(page).toHaveURL(/\/reviews\/hist-first/)
+  await expect(rows).toHaveCount(others.length + 1)
+  await expect(inbox.locator('a[aria-current="page"]')).toHaveAttribute(
+    'href',
+    /\/reviews\/hist-latest/,
+  )
+  await page.getByRole('link', { name: 'Next pass' }).click()
+  await expect(page).toHaveURL(/\/reviews\/hist-second/)
+  await trigger.click()
+  await items.filter({ hasText: 'Pass 1' }).click()
+  await expect(page).toHaveURL(/\/reviews\/hist-first/)
+
+  // J and K step through pull requests from an older run, and come back to the latest run.
+  const hrefs = await rows.evaluateAll((links) => links.map((a) => a.getAttribute('href') ?? ''))
+  const here = hrefs.findIndex((href) => href.includes('/reviews/hist-latest'))
+  expect(here).toBeGreaterThanOrEqual(0)
+  const neighbour = hrefs[here + 1] ?? hrefs[here - 1]
+  expect(neighbour).toBeTruthy()
+  const direction = hrefs[here + 1] ? ['j', 'k'] : ['k', 'j']
+  await page.keyboard.press(direction[0] ?? 'j')
+  await expect(page).toHaveURL(new RegExp(new URL(neighbour ?? '', baseUrl).pathname))
+  await page.keyboard.press(direction[1] ?? 'k')
+  await expect(page).toHaveURL(/\/reviews\/hist-latest/)
+})
+
+test('search, filters, the palette and direct links see one entry per pull request', async ({
+  page,
+}) => {
+  const { runs, others, title } = historyRuns(Date.now())
+  await mockInbox(page, [...runs, ...others])
+  await page.goto(`${baseUrl}/reviews`)
+  const inbox = page.getByRole('list', { name: 'Reviews' })
+  const row = inbox.locator('a[href*="/reviews/hist-"]')
+  await expect(row).toHaveCount(1)
+
+  // The row is findable by what it stands for, and by nothing twice.
+  await page.keyboard.press('/')
+  await page.getByRole('searchbox').fill(title.slice(0, 12))
+  await expect(row).toHaveCount(1)
+  await page.getByRole('searchbox').clear()
+  await page.getByRole('combobox', { name: /Filter reviews/ }).click()
+  await page.getByRole('option', { name: /Needs attention/ }).click()
+  await expect(row).toHaveCount(1)
+  await expect(row).toHaveAttribute('href', /hist-latest/)
+  await page.getByRole('combobox', { name: /Filter reviews/ }).click()
+  await page.getByRole('option', { name: /^Active/ }).click()
+  await expect(row).toHaveCount(0)
+
+  // A direct link to an older run still opens it, and the filter does not add its row back.
+  await page.goto(`${baseUrl}/reviews/hist-first?f=active`)
+  await expect(page.getByRole('button', { name: 'Review history' })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Reviews' }).locator('a[href*="hist-"]')).toHaveCount(
+    0,
+  )
+  await page.getByRole('button', { name: 'Review history' }).click()
+  await page
+    .getByRole('dialog', { name: 'Review history' })
+    .getByRole('link')
+    .filter({ hasText: 'Latest' })
+    .click()
+  await expect(page).toHaveURL(/\/reviews\/hist-latest\?f=active/)
+
+  // The command palette lists the pull request once and opens its latest run.
+  await page.goto(`${baseUrl}/reviews`)
+  await expect(inbox).toBeVisible()
+  await page.keyboard.press('Control+k')
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await palette.getByRole('combobox').fill(title.slice(0, 12))
+  await expect(palette.getByRole('option').filter({ hasText: title })).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/reviews\/hist-latest/)
+})
+
+test('the history picker stays usable on a phone and never says older runs were deleted', async ({
+  page,
+}) => {
+  const { runs, older, others } = historyRuns(Date.now())
+  const filler = Array.from({ length: 200 }, (_, i) => ({
+    ...others[0],
+    id: `filler-${i}`,
+    pr: { ...others[0].pr, number: 5000 + i },
+  }))
+  // The snapshot is full, so this pull request may have older runs outside it. One of them can
+  // still be opened by link. It is listed in the picker but never becomes an inbox row.
+  const snapshot = [...runs, ...filler]
+  await mockInbox(page, snapshot, [...snapshot, older])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${baseUrl}/reviews/hist-old`)
+  const trigger = page.getByRole('button', { name: 'Review history' })
+  await expect(trigger).toBeInViewport({ ratio: 1 })
+  await trigger.click()
+  const picker = page.getByRole('dialog', { name: 'Review history' })
+  await expect(picker).toBeVisible()
+  const box = await picker.boundingBox()
+  expect(box!.x).toBeGreaterThanOrEqual(0)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+  const items = picker.getByRole('link')
+  await expect(items).toHaveCount(5)
+  await expect(items.last()).toHaveAttribute('aria-current', 'page')
+  await expect(items.last()).toBeInViewport({ ratio: 1 })
+  await expect(picker).toContainText('Older runs of this pull request may not be included.')
+  await expect(picker).not.toContainText(/deleted|removed|expired/i)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.keyboard.press('Escape')
+  await expect(picker).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+
+  // On a desktop width the same run highlights the pull request's row without adding one.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const inbox = page.getByRole('list', { name: 'Reviews' })
+  await expect(inbox.locator('a[aria-current="page"]')).toHaveAttribute(
+    'href',
+    /\/reviews\/hist-latest/,
+  )
+  await expect(inbox.getByRole('link')).toHaveCount(1 + filler.length)
+})
+
+test('reader keeps the chosen finding across diff, reload and scrolling, and asks before a paid re-run', async ({
+  page,
+}) => {
+  const seed = seedReviews(Date.now())[0].review
+  const first = seed.result!.findings[0]
+  const reviewed = {
+    ...seed,
+    id: 'reader',
+    result: {
+      ...seed.result!,
+      findings: [
+        first,
+        { ...first, title: 'Second finding on an independent path', severity: 'minor' as const },
+      ],
+      summary: 'Summary. '.repeat(350),
+    },
+  }
+  await mockInbox(page, [reviewed])
+  const writes: Array<string> = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST') {
+      writes.push(req.url())
+    }
+  })
+  await page.goto(`${baseUrl}/reviews/reader`)
+  await page.getByRole('button', { name: /Choose finding/ }).click()
+  await page.getByRole('button', { name: /Second finding on an independent path/ }).click()
+  await expect(page.getByRole('heading', { name: /Second finding/ })).toBeVisible()
+  await page.getByRole('button', { name: 'View in diff' }).click()
+  await page.getByRole('tab', { name: /Findings/ }).click()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: /Second finding/ })).toBeVisible()
+  const pane = page.getByRole('tabpanel', { name: /Findings/ })
+  const top = (await pane.boundingBox())!.y
+  await pane.evaluate((el) => {
+    el.scrollTop = 230
+  })
+  await expect(pane).toHaveJSProperty('scrollTop', 230)
+  await expect(page.locator('[data-review-header]')).toHaveAttribute('data-compact', 'false')
+  expect((await pane.boundingBox())!.y).toBe(top)
+  await page.getByRole('button', { name: 'Review options' }).click()
+  await page.getByRole('button', { name: 'Re-run' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Run another review?' })
+  await expect(dialog).toContainText('provider charges')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(writes).toEqual([])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Focus mode' }).click()
+  await expect(page.locator('[data-review-header]')).toHaveAttribute('data-compact', 'true')
+  await page.getByRole('button', { name: 'Exit focus mode' }).click()
+  await expect(page.locator('[data-review-header]')).toHaveAttribute('data-compact', 'false')
+})
+
+test('repository history searches older reviews and preserves the query on return', async ({
+  page,
+}) => {
+  const seed = seedReviews(Date.now())[0].review
+  const repo = { id: 'a', fullName: seed.repo, installationId: 1, enabled: false, publish: false }
+  const record = {
+    id: 'outside',
+    pr: seed.pr,
+    phase: seed.phase,
+    preview: true,
+    model: seed.model,
+    createdAt: seed.createdAt,
+    findings: 1,
+    publicationIssue: false,
+  }
+  const latest = {
+    ...record,
+    id: 'recent',
+    pr: { ...record.pr, number: 932, title: 'A newer review' },
+  }
+  await page.route('**/api/status', (route) =>
+    route.fulfill({
+      json: {
+        auth: 'authenticated',
+        username: 'operator',
+        mode: 'local',
+        github: { slug: 'test', appId: '1' },
+      },
+    }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        cursor: 0,
+        providers: [],
+        repositories: [repo],
+        reviews: [{ ...seed, id: latest.id, pr: latest.pr }],
+      },
+    }),
+  )
+  await page.route('**/api/reviews/recent', (route) =>
+    route.fulfill({ json: { ...seed, id: latest.id, pr: latest.pr } }),
+  )
+  await page.route('**/api/reviews/outside', (route) =>
+    route.fulfill({ json: { ...seed, id: record.id } }),
+  )
+  await page.route('**/api/reviews/*/pull-status', (route) =>
+    route.fulfill({
+      json: { state: 'open', headSha: record.pr.headSha, baseSha: record.pr.baseSha },
+    }),
+  )
+  await page.route('**/api/repositories/a/reviews*', (route) => {
+    const search = new URL(route.request().url()).searchParams
+    return route.fulfill({
+      json:
+        search.get('after') === latest.id || search.get('q') === `#${record.pr.number}`
+          ? { items: [record] }
+          : { items: [latest], next: latest.id },
+    })
+  })
+  const unauthorized: Array<string> = []
+  page.on('response', (r) => {
+    if (r.status() === 401) {
+      unauthorized.push(r.url())
+    }
+  })
+  await page.goto(`${baseUrl}/repositories`)
+  await page.getByRole('link', { name: `View reviews for ${repo.fullName}` }).click()
+  const list = page.getByRole('list', { name: 'Repository reviews' })
+  await expect(list.getByRole('link')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Load older reviews' }).click()
+  await expect(list.getByRole('link')).toHaveCount(2)
+  await page.getByRole('searchbox').fill(`#${record.pr.number}`)
+  await expect(list.getByRole('link')).toHaveCount(1)
+  await list.getByRole('link', { name: new RegExp(record.pr.title) }).click()
+  await expect(page.getByRole('heading', { name: '1 finding' })).toBeVisible()
+  await page.getByRole('link', { name: 'Back to repository reviews' }).click()
+  await expect(page.getByRole('searchbox')).toHaveValue(`#${record.pr.number}`)
+  expect(unauthorized).toEqual([])
+})
+
+test('live PR state and author image stay separate from the saved review and its commit', async ({
+  page,
+}) => {
+  const seed = seedReviews(Date.now())[0].review
+  const review = {
+    ...seed,
+    id: 'live-state',
+    preview: true,
+    phase: 'completed',
+    pr: { ...seed.pr, draft: false, fork: false },
+  }
+  const confirmation = '1'.repeat(64)
+  let requests = 0
+  let live = {
+    state: 'merged',
+    headSha: review.pr.headSha,
+    baseSha: review.pr.baseSha,
+    authorId: 1234,
+    mergeable: true,
+  }
+  await page.route('**/api/status', (route) =>
+    route.fulfill({
+      json: {
+        auth: 'authenticated',
+        username: 'operator',
+        mode: 'local',
+        github: { appId: '1', slug: 'renamed-review-app' },
+      },
+    }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { cursor: 0, reviews: [review], repositories: [], providers: [] } }),
+  )
+  await page.route('**/api/reviews/live-state', (route) => route.fulfill({ json: review }))
+  await page.route('**/api/reviews/live-state/publication', (route) =>
+    route.fulfill({ json: { confirmation, body: 'Saved summary', comments: [] } }),
+  )
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/reviews/live-state/pull-status', async (route) => {
+    requests++
+    if (requests > 1) {
+      await hold
+    }
+    return route.fulfill({ json: live })
+  })
+  await page.route('**/api/avatars/1234', (route) =>
+    route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    }),
+  )
+  await page.route('**/api/avatars/5678', (route) => route.fulfill({ status: 404 }))
+  await page.goto(`${baseUrl}/reviews/live-state`)
+  const mark = page.locator('header [data-pr-state]')
+  await expect(mark).toHaveText('Merged')
+  await expect(mark).toHaveClass(/text-primary/)
+  await expect(page.getByRole('list', { name: 'Reviews' }).locator('[data-pr-state]')).toHaveText(
+    'Merged',
+  )
+  const avatar = page.locator('img[src="/api/avatars/1234"]')
+  await expect(avatar).toHaveCount(2)
+  await expect
+    .poll(() =>
+      avatar.evaluateAll((images) =>
+        images.every((img) => 'naturalWidth' in img && img.naturalWidth === 1),
+      ),
+    )
+    .toBe(true)
+  expect(requests).toBe(1)
+  await page.getByRole('tab', { name: 'GitHub preview' }).click()
+  await expect(page.getByText(/This pull request is merged/)).toBeVisible()
+  await expect(page.getByText('renamed-review-app', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Publish to GitHub' })).toHaveCount(0)
+  live = { ...live, state: 'open', headSha: 'd'.repeat(40), mergeable: false, authorId: 5678 }
+  await page.setViewportSize({ width: 320, height: 780 })
+  await page.reload()
+  await expect(mark).toHaveText('Merged')
+  await expect(avatar).toHaveCount(1)
+  release()
+  await expect(mark).toHaveText('Open · Conflicts')
+  await expect(mark).toHaveClass(/text-warning/)
+  await expect(page.getByText('Newer commits')).toBeVisible()
+  await expect(page.getByText(/Review the current revision before publishing/)).toBeVisible()
+  await expect(page.locator('img[src="/api/avatars/5678"]')).toHaveCount(0)
+  await expect(page.getByText(review.pr.headSha.slice(0, 7), { exact: true })).toBeVisible()
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(1)
+})
+
+test('new review requires a visible selection and fresh fork consent for the exact revision', async ({
+  page,
+}) => {
+  const reviews = seedReviews(Date.now()).map((item) => item.review)
+  const prior = reviews[0]
+  const repo = {
+    id: 'ledger',
+    fullName: prior.repo,
+    installationId: 1,
+    enabled: false,
+    publish: false,
+  }
+  const provider = {
+    id: 'local',
+    name: 'Local',
+    model: 'review-model',
+    baseUrl: 'https://example.invalid/v1',
+    hasKey: false,
+  }
+  let pr = { ...prior.pr, fork: true, draft: false }
+  const failed = {
+    ...prior,
+    pr,
+    phase: 'failed',
+    result: undefined,
+    error:
+      'No part of the change could be reviewed: request or token budget exhausted before this part',
+  }
+  await page.route('**/api/status', (route) =>
+    route.fulfill({
+      json: {
+        auth: 'authenticated',
+        username: 'operator',
+        mode: 'local',
+        github: { slug: 'review-app', appId: '1' },
+      },
+    }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        cursor: 0,
+        reviews: [failed, ...reviews.slice(1)],
+        repositories: [repo],
+        providers: [provider],
+      },
+    }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/settings', (route) =>
+    route.fulfill({
+      json: Object.fromEntries(
+        ['maxTokens', 'maxFiles', 'maxFindings', 'maxToolCalls', 'maxRequests', 'wallSeconds'].map(
+          (key) => [key, { value: key === 'maxTokens' ? 600_000 : 10, source: 'default' }],
+        ),
+      ),
+    }),
+  )
+  await page.route('**/api/repositories/ledger/pulls', (route) =>
+    route.fulfill({ json: [pr, ...reviews.slice(1).map((r) => r.pr)] }),
+  )
+  await page.route('**/api/reviews/*/pull-status', (route) =>
+    route.fulfill({ status: 502, json: { error: 'No live status' } }),
+  )
+  await page.route('**/api/reviews', (route) =>
+    route.fulfill({ json: { ...failed, pr, id: 'private-run', preview: true } }),
+  )
+  await page.route(`**/api/reviews/${prior.id}`, (route) => route.fulfill({ json: failed }))
+  await page.route('**/api/reviews/private-run', (route) =>
+    route.fulfill({ json: { ...failed, pr, id: 'private-run', preview: true } }),
+  )
+  await page.goto(`${baseUrl}/reviews`)
+  await expect(page.getByRole('list', { name: 'Reviews' })).toBeVisible()
+  await page.getByRole('link', { name: 'New review', exact: true }).click()
+  await expect(page.getByRole('link', { name: 'View review · Failed' })).toBeVisible()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('select')).toHaveCount(0)
+  await dialog.getByRole('combobox', { name: 'Model provider' }).click()
+  await page.getByRole('option', { name: /review-model/ }).click()
+  await dialog.getByText(pr.title, { exact: true }).click()
+  const start = page.getByRole('button', { name: 'Start review' })
+  const trust = page.getByRole('checkbox')
+  await expect(start).toBeDisabled()
+  await trust.check()
+  await expect(start).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Change pull request' }).click()
+  await dialog.getByRole('searchbox').fill('not-in-the-list')
+  await expect(start).toBeDisabled()
+  await dialog.getByRole('searchbox').clear()
+  pr = { ...pr, headSha: 'f'.repeat(40) }
+  await page.getByRole('button', { name: 'Refresh pull requests' }).click()
+  await expect(trust).not.toBeChecked()
+  await expect(start).toBeDisabled()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await trust.check()
+  const auto = dialog.getByRole('switch', { name: 'Continue automatically' })
+  await expect(auto).not.toBeChecked()
+  await auto.click()
+  await expect(start).toBeDisabled()
+  const total = dialog.getByRole('textbox', { name: 'Total token budget' })
+  await total.fill('1,200,000')
+  await expect(start).toBeEnabled()
+  await expect(dialog.getByText(/Each pass: up to 600,000/)).toBeVisible()
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  const request = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url() === `${baseUrl}/api/reviews`,
+  )
+  await start.click()
+  expect((await request).postDataJSON()).toEqual({
+    repositoryId: repo.id,
+    providerId: provider.id,
+    headSha: pr.headSha,
+    number: pr.number,
+    maxTotalTokens: 1_200_000,
+  })
+  await expect(page.getByRole('button', { name: 'Retry review' })).toBeVisible()
+  await expect(page.getByText(/first group of changes/)).toBeVisible()
+  await expect(page.getByText('Private', { exact: true })).toBeVisible()
+})
+
+test('one-time publish asks for confirmation, posts only a plan digest and leaves automation off', async ({
+  page,
+}) => {
+  const seed = seedReviews(Date.now())[0].review
+  const review = {
+    ...seed,
+    id: 'publish-once',
+    preview: true,
+    phase: 'completed',
+    pr: { ...seed.pr, draft: false, fork: false },
+  }
+  const repo = {
+    id: 'repo',
+    fullName: review.repo,
+    installationId: 1,
+    enabled: false,
+    publish: false,
+  }
+  const confirmation = '1'.repeat(64)
+  const writes: Array<unknown> = []
+  await page.route('**/api/status', (route) =>
+    route.fulfill({
+      json: {
+        auth: 'authenticated',
+        username: 'operator',
+        mode: 'local',
+        github: { appId: '1', slug: 'rook' },
+      },
+    }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { cursor: 0, reviews: [review], repositories: [repo], providers: [] } }),
+  )
+  await page.route('**/api/reviews/publish-once/pull-status', (route) =>
+    route.fulfill({
+      json: { state: 'open', headSha: review.pr.headSha, baseSha: review.pr.baseSha },
+    }),
+  )
+  await page.route('**/api/reviews/publish-once', (route) => route.fulfill({ json: review }))
+  await page.route('**/api/reviews/publish-once/publication', (route) =>
+    route.fulfill({
+      json: {
+        body: 'Proposed summary',
+        comments: [{ path: 'src/accounts/store.ts', line: 24, body: 'Confirmed issue' }],
+        ...(review.preview ? { confirmation } : null),
+      },
+    }),
+  )
+  await page.route('**/api/reviews/publish-once/publish', (route) => {
+    expect(route.request().method()).toBe('POST')
+    review.preview = false
+    review.updatedAt = new Date().toISOString()
+    return route.fulfill({ json: review })
+  })
+  page.on('request', (req) => {
+    if (req.method() !== 'GET') {
+      writes.push([new URL(req.url()).pathname, req.postDataJSON()])
+    }
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${baseUrl}/reviews/publish-once?tab=github`)
+  const button = page.getByRole('button', { name: 'Publish to GitHub' })
+  await expect(page.getByText('Proposed summary')).toBeVisible()
+  await button.click()
+  const dialog = page.getByRole('dialog', { name: 'Publish this review to GitHub?' })
+  await expect(dialog).toContainText(review.repo)
+  await expect(dialog).toContainText(`#${review.pr.number}`)
+  await expect(dialog).toContainText(review.pr.headSha.slice(0, 7))
+  await expect(dialog).toContainText(/Inline comments\s*Up to 1\./)
+  await expect(dialog).toContainText('Automatic posting and repository settings stay as they are')
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([])
+  await button.click()
+  await dialog.getByRole('button', { name: 'Publish now' }).click()
+  await expect(page.getByText('Published', { exact: true }).first()).toBeVisible()
+  await expect(button).toHaveCount(0)
+  expect(writes).toEqual([['/api/reviews/publish-once/publish', { confirmation }]])
+})
+
+test('GitHub posting requires explicit per-repository confirmation, and turning automation off clears it', async ({
+  page,
+}) => {
+  const repos = ['client', 'server'].map((id) => ({
+    id,
+    fullName: `orbit/${id}`,
+    enabled: false,
+    publish: false,
+    installationId: 1,
+  }))
+  const changes: Array<{ id: string; enabled: boolean; publish: boolean }> = []
+  await page.route('**/api/status', (route) =>
+    route.fulfill({
+      json: {
+        auth: 'authenticated',
+        username: 'operator',
+        mode: 'local',
+        github: { slug: 'review-app', appId: '1' },
+      },
+    }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { cursor: 0, providers: [], repositories: repos, reviews: [] } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/repositories/*', (route) => {
+    const request = route.request()
+    const repo = repos.find((r) => request.url().endsWith(`/${r.id}`))
+    if (!repo || request.method() !== 'PATCH') {
+      return route.abort()
+    }
+    const payload: unknown = request.postDataJSON()
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      !('enabled' in payload) ||
+      !('publish' in payload) ||
+      typeof payload.enabled !== 'boolean' ||
+      typeof payload.publish !== 'boolean'
+    ) {
+      return route.abort()
+    }
+    const { enabled, publish } = payload
+    changes.push({ id: repo.id, enabled, publish })
+    Object.assign(repo, { enabled, publish })
+    return route.fulfill({ json: repo })
+  })
+  await page.route('**/api/repositories/client/path-filters', (route) => {
+    expect(route.request().method()).toBe('PATCH')
+    expect(route.request().postDataJSON()).toEqual({ pathFilters: ['src/**', '!src/generated/**'] })
+    Object.assign(repos[0], { pathFilters: ['src/**', '!src/generated/**'] })
+    return route.fulfill({ json: repos[0] })
+  })
+  const placement: Array<boolean> = []
+  await page.route('**/api/repositories/client/description-summary', (route) => {
+    const enabled = placement.length === 0
+    expect(route.request().method()).toBe('PATCH')
+    expect(route.request().postDataJSON()).toEqual({ descriptionSummary: enabled })
+    placement.push(enabled)
+    Object.assign(repos[0], { descriptionSummary: enabled })
+    return route.fulfill({ json: repos[0] })
+  })
+  await page.goto(`${baseUrl}/repositories`)
+  await page.getByRole('button', { name: 'Edit path filters for orbit/client' }).click()
+  await page.getByRole('textbox', { name: 'Patterns' }).fill('src/**\n!src/generated/**')
+  await page.getByRole('button', { name: 'Save filters' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText(/2 path filters/).first()).toBeVisible()
+  const mode = page.getByRole('combobox', { name: 'Reviews for orbit/client' })
+  const summary = page
+    .getByRole('group', { name: 'Settings for orbit/client' })
+    .getByRole('combobox', { name: 'Summary placement' })
+  await expect(summary).toContainText('Walkthrough comment')
+  await summary.click()
+  await page.getByRole('option', { name: /^PR description/ }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(placement).toEqual([])
+  await summary.click()
+  await page.getByRole('option', { name: /^PR description/ }).click()
+  await dialog.getByRole('button', { name: 'Turn on' }).click()
+  await expect(summary).toContainText('PR description')
+  await expect(mode).toContainText('Manual only')
+  await summary.click()
+  await page.getByRole('option', { name: /^Walkthrough comment/ }).click()
+  await expect(summary).toContainText('Walkthrough comment')
+  expect(placement).toEqual([true, false])
+  await mode.click()
+  await page.getByRole('option', { name: /^Automatic · Private/ }).click()
+  await expect(mode).toContainText('Automatic · Private')
+  await mode.click()
+  await page.getByRole('option', { name: /^Automatic · Publish/ }).click()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(changes).toEqual([{ id: 'client', enabled: true, publish: false }])
+  await mode.click()
+  await page.getByRole('option', { name: /^Automatic · Publish/ }).click()
+  await dialog.getByRole('button', { name: 'Allow posting' }).click()
+  await expect(mode).toContainText('Automatic · Publish')
+  await expect(page.getByRole('combobox', { name: 'Reviews for orbit/server' })).toContainText(
+    'Manual only',
+  )
+  await mode.click()
+  await page.getByRole('option', { name: /^Manual only/ }).click()
+  await expect(mode).toContainText('Manual only')
+  expect(changes.slice(1)).toEqual([
+    { id: 'client', enabled: true, publish: true },
+    { id: 'client', enabled: false, publish: false },
+  ])
+  await page.setViewportSize({ width: 390, height: 844 })
+  const rowAction = page.getByRole('link', { name: 'New review for orbit/server' })
+  await rowAction.scrollIntoViewIfNeeded()
+  await expect(rowAction).toBeInViewport({ ratio: 1 })
+  await page.getByRole('button', { name: 'Navigation menu' }).click()
+  await page.getByRole('menuitem', { name: 'Providers' }).click()
+  await expect(page.getByRole('heading', { name: 'Providers', exact: true })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'Repositories', exact: true })).toBeVisible()
+})
+
+test('a new push links to the previous review and keeps unconfirmed concerns visible', async ({
+  page,
+}) => {
+  const seed = seedReviews(Date.now())[0].review
+  const first = { ...seed, id: 'baseline', preview: true }
+  const next = {
+    ...first,
+    id: 'next',
+    createdAt: new Date().toISOString(),
+    pr: { ...seed.pr, headSha: 'd'.repeat(40) },
+    result: {
+      ...seed.result!,
+      findings: [],
+      followUp: {
+        previousId: first.id,
+        head: first.pr.headSha,
+        changedFiles: 1,
+        impactedFiles: 1,
+        reusedFiles: 1,
+        findings: [
+          {
+            path: 'src/ui.ts',
+            line: 9,
+            status: 'unconfirmed',
+            title: 'Previous rendering concern',
+          },
+        ],
+      },
+      changeMap: {
+        files: 3,
+        links: 1,
+        areas: [{ path: 'src/ui', files: 3 }],
+        contracts: ['src/ui.ts'],
+      },
+    },
+  }
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { cursor: 0, reviews: [next, first], providers: [], repositories: [] } }),
+  )
+  await page.route('**/api/reviews/next', (route) => route.fulfill({ json: next }))
+  await page.route('**/api/reviews/baseline', (route) => route.fulfill({ json: first }))
+  await page.goto(`${baseUrl}/reviews/next`)
+  await expect(page.getByRole('list', { name: 'Reviews' })).toContainText('Check earlier findings')
+  await page.setViewportSize({ width: 390, height: 844 })
+  const panel = page.getByRole('region', { name: 'Since the previous review' })
+  await expect(panel).toContainText('Previous rendering concern')
+  await expect(panel).toContainText('not confirmed as fixed')
+  await expect(page.getByRole('heading', { name: 'No issues found' })).toHaveCount(0)
+  await panel.getByRole('link', { name: 'Open previous review' }).click()
+  await expect(page).toHaveURL(`${baseUrl}/reviews/baseline`)
+  await expect(page.getByRole('heading', { name: '1 finding' })).toBeVisible()
+})
+
+test('a private continuation needs confirmation and keeps the previous pass accessible', async ({
+  page,
+}) => {
+  const seed = seedReviews(Date.now()).map((x) => x.review)
+  const first = {
+    ...seed[0],
+    phase: 'incomplete',
+    id: 'pass-one',
+    series: {
+      pass: 1,
+      completedFiles: 2,
+      totalFiles: 3,
+      reviewedLines: 8,
+      priorFindings: 0,
+      canContinue: true,
+    },
+  }
+  const second = {
+    ...seed[1],
+    pr: first.pr,
+    id: 'pass-two',
+    diff: 'diff --git a/last.ts b/last.ts\n--- a/last.ts\n+++ b/last.ts\n@@ -0,0 +1 @@\n+const end = 1\n',
+    preview: true,
+    series: {
+      pass: 2,
+      previousId: first.id,
+      completedFiles: 3,
+      totalFiles: 3,
+      reviewedLines: 9,
+      priorFindings: 1,
+      canContinue: false,
+    },
+  }
+  let starts = 0
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        cursor: 0,
+        reviews: starts ? [second, first] : [first],
+        repositories: [],
+        providers: [],
+      },
+    }),
+  )
+  await page.route('**/api/reviews/pass-one', (route) => route.fulfill({ json: first }))
+  await page.route('**/api/reviews/pass-two', (route) => route.fulfill({ json: second }))
+  await page.route('**/api/reviews/pass-one/continue', (route) => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({})
+    starts++
+    return route.fulfill({ json: second })
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${baseUrl}/reviews/pass-one`)
+  const proceed = page.getByRole('button', { name: 'Continue review' })
+  await proceed.click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(starts).toBe(0)
+  await proceed.click()
+  await page.getByRole('button', { name: 'Start another pass' }).click()
+  await expect(page).toHaveURL(`${baseUrl}/reviews/pass-two`)
+  const history = page.getByRole('button', { name: 'Review history' })
+  await history.click()
+  const scope = page.getByRole('group', { name: 'Review scope' })
+  await expect(scope.getByRole('button', { name: 'Whole review' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('region', { name: 'Review series' })).toHaveCount(0)
+  await expect(page.getByText('3 files', { exact: true })).toHaveAttribute(
+    'title',
+    /across 2 passes/,
+  )
+  await expect(page.getByRole('tab', { name: /Diff.*3/ })).toBeVisible()
+  await page.getByRole('button', { name: 'View in diff' }).click()
+  await expect(page.locator('[data-target]')).toHaveAttribute('data-path', 'src/accounts/store.ts')
+  await expect(page.locator('[data-target]')).toBeInViewport()
+  await expect(page.locator('[data-diff-file-header]')).toHaveCount(3)
+  await history.click()
+  await scope.getByRole('button', { name: 'This pass' }).click()
+  await expect(page.locator('[data-diff-file-header]')).toHaveCount(1)
+  await page.getByRole('tab', { name: /Findings/ }).click()
+  await expect(page.getByRole('heading', { name: 'No new issues in this pass' })).toBeVisible()
+  expect(starts).toBe(1)
+  await history.click()
+  await page.locator('[data-history-id=pass-one] > a').click()
+  await expect(page).toHaveURL(`${baseUrl}/reviews/pass-one`)
+})
+
+const largePatch = () =>
+  Array.from({ length: 320 }, (_, i) => {
+    const path = `src/module-${i}.ts`
+    const rows = i < 3 ? 2400 : 70
+    const content = Array.from(
+      { length: rows },
+      (_, j) => `+export const n_${j} = computeValue(${i}, 'label-${j}')`,
+    ).join('\n')
+    return `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1,${rows} @@\n${content}\n`
+  }).join('')
+
+test('a partial continuation shows the full captured PR and earlier finding before it finishes', async ({
+  page,
+}) => {
+  const seed = seedReviews(Date.now())[0].review
+  const patch = largePatch()
+  const stage = { requests: 2, toolCalls: 1, inputTokens: 300, outputTokens: 80 }
+  const root = {
+    ...seed,
+    id: 'root-run',
+    phase: 'incomplete',
+    diff: undefined,
+    result: {
+      ...seed.result!,
+      complete: false,
+      findings: [{ ...seed.result!.findings[0], path: 'src/module-130.ts', line: 48 }],
+      coverage: {
+        filesPlanned: 320,
+        filesCompleted: 260,
+        changedLines: 29_390,
+        reviewedLines: 25_190,
+        groupsPlanned: 23,
+        groupsCompleted: 7,
+        contextRetries: 0,
+        contextWindowTokens: 1_000_000,
+      },
+      diagnostics: {
+        stages: { investigation: stage, synthesis: stage, verification: stage },
+        stops: [{ stage: 'investigation', code: 'needs-context' }],
+      },
+    },
+    series: {
+      pass: 1,
+      completedFiles: 260,
+      totalFiles: 320,
+      reviewedLines: 25_190,
+      priorFindings: 0,
+      canContinue: false,
+      nextId: 'partial-run',
+    },
+  }
+  const current = {
+    ...root,
+    id: 'partial-run',
+    result: {
+      ...root.result,
+      findings: [],
+      coverage: {
+        ...root.result.coverage,
+        filesPlanned: 60,
+        filesCompleted: 46,
+        changedLines: 4200,
+        reviewedLines: 3220,
+      },
+    },
+    series: {
+      pass: 2,
+      completedFiles: 306,
+      totalFiles: 320,
+      reviewedLines: 28_410,
+      priorFindings: 1,
+      canContinue: true,
+      previousId: root.id,
+    },
+  }
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({
+      json: { cursor: 0, reviews: [current, root], repositories: [], providers: [] },
+    }),
+  )
+  await page.route('**/api/reviews/root-run', (route) =>
+    route.fulfill({ json: { ...root, diff: patch } }),
+  )
+  await page.route('**/api/reviews/partial-run', (route) =>
+    route.fulfill({
+      json: { ...current, diff: patch.slice(patch.indexOf('diff --git a/src/module-260.ts')) },
+    }),
+  )
+  await page.goto(`${baseUrl}/reviews/partial-run`)
+  await expect(page.getByRole('tab', { name: /Diff.*320/ })).toBeVisible()
+  await expect(page.getByRole('tab', { name: /Findings.*1/ })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Review series' })).toContainText(
+    '306 of 320 files reviewed',
+  )
+  await expect(page.getByText(/14 files remaining/)).toBeVisible()
+  await expect(page.getByText(/980 changed lines remaining/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue review' })).toBeVisible()
+  await page.getByRole('button', { name: 'View in diff' }).click()
+  await expect(page.locator('[data-target]')).toHaveAttribute('data-path', 'src/module-130.ts')
+  await expect(page.locator('[data-target]')).toBeInViewport()
+  await page.getByRole('button', { name: 'Review history' }).click()
+  await page.getByRole('button', { name: 'This pass', exact: true }).click()
+  await expect(page.getByRole('tab', { name: /Diff.*60/ })).toBeVisible()
+  await expect(page.getByRole('tab', { name: /Findings.*0/ })).toBeVisible()
+})
+
+test('a completed 320-file series opens earlier findings in the virtualized diff, without refetching overlapping passes', async ({
+  page,
+}) => {
+  const seed = seedReviews(Date.now())[0].review
+  const patch = largePatch()
+  const previous = {
+    ...seed,
+    id: 'earlier',
+    phase: 'incomplete',
+    diff: undefined,
+    result: {
+      ...seed.result!,
+      complete: false,
+      findings: [{ ...seed.result!.findings[0], path: 'src/module-130.ts', line: 48 }],
+    },
+    series: {
+      pass: 1,
+      completedFiles: 300,
+      totalFiles: 320,
+      reviewedLines: 27_990,
+      priorFindings: 0,
+      canContinue: false,
+    },
+  }
+  const middle = {
+    ...previous,
+    id: 'middle',
+    result: { ...previous.result, findings: [] },
+    series: {
+      ...previous.series,
+      pass: 2,
+      previousId: 'earlier',
+      priorFindings: 1,
+      completedFiles: 319,
+      reviewedLines: 29_320,
+    },
+  }
+  const final = {
+    ...middle,
+    id: 'last',
+    phase: 'completed',
+    result: { ...middle.result, complete: true },
+    series: {
+      ...middle.series,
+      pass: 3,
+      previousId: 'middle',
+      completedFiles: 320,
+      reviewedLines: 29_390,
+    },
+  }
+  const fetched: Array<string> = []
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({
+      json: { cursor: 0, reviews: [final, middle, previous], providers: [], repositories: [] },
+    }),
+  )
+  await page.route('**/api/reviews/*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1) ?? ''
+    fetched.push(id)
+    if (id === 'earlier') {
+      return route.fulfill({ json: { ...previous, diff: patch } })
+    }
+    if (id === 'last') {
+      return route.fulfill({
+        json: { ...final, diff: patch.slice(patch.lastIndexOf('diff --git ')) },
+      })
+    }
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto(`${baseUrl}/reviews/last`)
+  await expect(page.getByRole('list', { name: 'Reviews' }).getByRole('link')).toHaveCount(1)
+  await expect(page.getByRole('tab', { name: /Diff.*320/ })).toBeVisible()
+  await page.getByRole('button', { name: 'View in diff' }).click()
+  const target = page.locator('[data-target]')
+  await expect(target).toHaveAttribute('data-path', 'src/module-130.ts')
+  await expect(target).toHaveAttribute('data-line', '48')
+  await expect(target).toBeInViewport()
+  await expect(page.locator('[data-diff-finding]')).toBeInViewport()
+  expect(await page.locator('[data-line]').count()).toBeLessThan(300)
+  expect(fetched).not.toContain('middle')
+  expect(fetched.filter((x) => x === 'earlier')).toHaveLength(1)
+})
+
+test('a large diff renders code immediately without mounting every file', async ({ page }) => {
+  const seed = seedReviews(Date.now())[0].review
+  const review = {
+    ...seed,
+    phase: 'failed',
+    error: 'Review stopped',
+    result: undefined,
+    diff: undefined,
+  }
+  const diff = largePatch()
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { cursor: 0, reviews: [review], repositories: [], providers: [] } }),
+  )
+  await page.route(`**/api/reviews/${review.id}`, (route) =>
+    route.fulfill({ json: { ...review, diff } }),
+  )
+  await page.goto(`${baseUrl}/reviews/${review.id}`)
+  await page.getByRole('tab', { name: /Diff.*320/ }).click()
+  const rows = page.locator('[data-line]')
+  await expect(rows.first()).toBeInViewport()
+  expect(await rows.count()).toBeLessThanOrEqual(300)
+  const pane = page.getByRole('tabpanel', { name: /Diff/ })
+  const lineHeight = await rows.first().evaluate((el) => el.getBoundingClientRect().height)
+  await pane.evaluate((el, h) => {
+    el.scrollTop = 495 * h
+  }, lineHeight)
+  await expect(page.locator('[data-path="src/module-0.ts"][data-line="500"]')).toBeInViewport()
+  await expect(page.locator('[data-line="1"]')).toHaveCount(0)
+  expect(await rows.count()).toBeLessThanOrEqual(300)
+  await page.keyboard.press('f')
+  const picker = page.getByRole('combobox', { name: 'Filter files by path' })
+  await picker.fill('module-319')
+  await picker.press('Enter')
+  await expect(page.locator('[data-diff-current-file]')).toHaveText('src/module-319.ts')
+  const lastFile = page.locator('[data-path="src/module-319.ts"][data-line="1"]')
+  await expect(lastFile).toBeInViewport()
+  await pane.evaluate((el) => {
+    el.scrollTop -= 180
+  })
+  await expect(page.locator('[data-path="src/module-318.ts"][data-line="70"]')).toBeInViewport()
+  await expect(lastFile).toBeInViewport()
+  await pane.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  await expect(page.locator('[data-path="src/module-319.ts"][data-line="70"]')).toBeInViewport()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('switch', { name: /wrap/i })).toBeChecked()
+  await expect(page.locator('[data-diff-current-file]')).toHaveText('src/module-319.ts')
+  await page.getByRole('button', { name: 'Previous file' }).click()
+  await expect(page.locator('[data-diff-current-file]')).toHaveText('src/module-318.ts')
+  await expect(page.getByRole('switch', { name: /wrap/i })).toBeChecked()
+  await expect(page.locator('[data-path="src/module-318.ts"][data-line="1"]')).toBeInViewport()
+  expect(await rows.count()).toBeLessThanOrEqual(300)
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto(`${baseUrl}/reviews/${review.id}?tab=diff&file=src%2Fmodule-202.ts&line=20`)
+  const deepLink = page.locator('[data-path="src/module-202.ts"][data-line="20"]')
+  await expect(deepLink).toBeInViewport()
+  await expect(page.getByRole('tab', { name: 'Activity' })).toBeInViewport({ ratio: 0.99 })
+  await page.getByRole('switch', { name: /wrap/i }).click()
+  await expect(deepLink).toBeInViewport()
+})
+
+test('bootstrap, authenticate and synchronize provider settings across tabs', async ({
+  page,
+  context,
+}) => {
+  const headers = { origin: baseUrl }
+  const api = context.request
+  const url = `${baseUrl}/api`
+  expect((await api.get(`${url}/snapshot`)).status()).toBe(401)
+  await page.goto(baseUrl)
+  await expect(page.locator('input[type="password"]').first()).toBeVisible()
+  const token = (await readFile(join(directory, 'setup-token'), 'utf8')).trim()
+  const password = randomBytes(24).toString('hex')
+  await page.locator('input[name=token]').fill(token)
+  await page.locator('input[name=username]').fill('operator')
+  await page.locator('input[name=password]').fill(password)
+  await page.locator('input[name=confirm]').fill(password)
+  const setup = page.waitForResponse(`${url}/setup`)
+  await page.getByRole('button', { name: 'Create administrator' }).click()
+  expect((await setup).ok()).toBe(true)
+  await expect(page.locator('input[name=token]')).toHaveCount(0)
+  const events = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/events')
+  await page.goto(`${baseUrl}/providers`)
+  await events
+  const apiKey = randomBytes(24).toString('hex')
+  const provider = {
+    name: 'Local test endpoint',
+    model: 'offline-only',
+    baseUrl: 'http://127.0.0.1:1/v1',
+    apiKey,
+  }
+  const response = await api.post(`${url}/providers`, { data: provider, headers })
+  expect(response.ok()).toBe(true)
+  expect(await response.text()).not.toContain(apiKey)
+  await expect(page.getByText(provider.name, { exact: true }).first()).toBeVisible()
+  expect(await (await api.get(`${url}/snapshot`)).text()).not.toContain(apiKey)
+  await page.reload()
+  await expect(page.getByText(provider.name, { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('32,768 context · default', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: `Edit ${provider.name}` }).click()
+  await page.getByRole('tab', { name: 'Model limits' }).click()
+  await page.getByLabel('Context window (tokens)').fill('65,536')
+  await page.getByLabel('Max output (tokens)').fill('8192')
+  await expect(page.getByText('Manual', { exact: true }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(page.getByText('65,536 context · manual', { exact: true })).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: `Edit ${provider.name}` }).click()
+  await page.getByRole('tab', { name: 'Model limits' }).click()
+  await expect(page.getByLabel('Context window (tokens)')).toHaveValue('65536')
+  await expect(page.getByLabel('Max output (tokens)')).toHaveValue('8192')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('button', { name: `Delete ${provider.name}` }).click()
+  const deletion = page.waitForResponse((r) => r.request().method() === 'DELETE')
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  expect((await deletion).status()).toBe(200)
+  await expect(page.getByRole('button', { name: `Edit ${provider.name}` })).toHaveCount(0)
+  await page.goto(`${baseUrl}/settings`)
+  await page.getByRole('combobox', { name: 'Theme' }).click()
+  await page.getByRole('option', { name: 'Dark' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('switch', { name: 'Landscape' }).click()
+  await expect(page.getByRole('switch', { name: 'Landscape' })).not.toBeChecked()
+  const locked = page.getByLabel('Changed files', { exact: true })
+  await expect(locked).toHaveValue('84')
+  await expect(locked).not.toBeEditable()
+  const peer = await context.newPage()
+  await peer.goto(`${baseUrl}/settings`)
+  await expect(peer.getByLabel('Changed files', { exact: true })).toHaveValue('84')
+  const limits = page.getByRole('form', { name: 'Review limits' })
+  const card = await limits.locator('ul').first().boundingBox()
+  const actions = await limits.locator('[data-limit-actions]').boundingBox()
+  expect(actions!.y - card!.y - card!.height).toBeGreaterThanOrEqual(12)
+  await page.getByLabel('Wall time', { exact: true }).fill('120')
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(page.getByText('Saved.', { exact: true })).toBeVisible()
+  await expect(peer.getByLabel('Wall time', { exact: true })).toHaveValue('120')
+  await peer.close()
+  expect((await api.post(`${url}/logout`, { data: {}, headers })).ok()).toBe(true)
+  expect((await api.get(`${url}/snapshot`)).status()).toBe(401)
+})

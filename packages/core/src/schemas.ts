@@ -1,0 +1,255 @@
+// Browser-safe response schemas. Keep them on their own subpath: the repository
+// tools and demo only need the domain types, not the HTTP or schema runtimes.
+import { Schema as S } from 'effect'
+
+const list = <A extends S.Top>(item: A) => S.mutable(S.Array(item))
+const count = S.Int.check(S.isGreaterThanOrEqualTo(0))
+const optionalString = S.optionalKey(S.String)
+const optionalCount = S.optionalKey(count)
+const tokens = S.NullOr(count)
+
+export const Phase = S.Literals([
+  'queued',
+  'preparing',
+  'investigating',
+  'verifying',
+  'publishing',
+  'completed',
+  'incomplete',
+  'failed',
+  'cancelled',
+  'superseded',
+])
+export const Severity = S.Literals(['major', 'minor', 'critical'])
+export const Finding = S.Struct({
+  path: S.String,
+  line: S.Int,
+  title: S.String,
+  severity: Severity,
+  explanation: S.String,
+  failureScenario: S.String,
+  evidence: list(S.String),
+  suggestion: optionalString,
+})
+export const ReviewStage = S.Literals(['investigation', 'synthesis', 'verification'])
+export const ReviewStopCode = S.Literals([
+  'requests',
+  'tokens',
+  'tools',
+  'time',
+  'turns',
+  'output',
+  'context',
+  'verifications',
+  'coverage',
+  'provider',
+  'invalid-output',
+  'budget-reserve',
+  'needs-context',
+])
+// Exact totals stay null when a request lacks usage. Subtotals are lower bounds
+// for display only, never authorization to queue another paid pass.
+const reported = S.Struct({ inputTokens: count, outputTokens: count, missingRequests: count })
+const usage = {
+  inputTokens: tokens,
+  outputTokens: tokens,
+  toolCalls: count,
+  reported: S.optionalKey(reported),
+}
+export const StageUsage = S.Struct({
+  reported: S.mutableKey(S.optionalKey(reported)),
+  inputTokens: S.mutableKey(tokens),
+  outputTokens: S.mutableKey(tokens),
+  toolCalls: S.mutableKey(count),
+  requests: S.mutableKey(count),
+})
+export const ReviewDiagnostics = S.Struct({
+  stages: S.Struct({ investigation: StageUsage, synthesis: StageUsage, verification: StageUsage }),
+  stops: list(S.Struct({ stage: ReviewStage, code: ReviewStopCode })),
+})
+export const ReviewCoverage = S.Struct({
+  groupsPlanned: count,
+  groupsCompleted: count,
+  filesPlanned: count,
+  filesCompleted: count,
+  changedLines: count,
+  reviewedLines: count,
+  contextRetries: count,
+  contextWindowTokens: count,
+})
+export const ChangeMap = S.Struct({
+  files: count,
+  links: count,
+  contracts: list(S.String),
+  areas: list(S.Struct({ path: S.String, files: count })),
+})
+export const FollowUp = S.Struct({
+  previousId: S.String,
+  head: S.String,
+  changedFiles: count,
+  impactedFiles: count,
+  reusedFiles: count,
+  findings: list(
+    S.Struct({
+      path: S.String,
+      line: S.Int,
+      title: S.String,
+      status: S.Literals(['new', 'still-present', 'addressed', 'outdated', 'unconfirmed']),
+    }),
+  ),
+})
+export const ReviewResult = S.Struct({
+  summaryPlacement: S.optionalKey(S.Literals(['description', 'walkthrough', 'off'])),
+  changeMap: S.optionalKey(ChangeMap),
+  followUp: S.optionalKey(FollowUp),
+  diagnostics: S.optionalKey(ReviewDiagnostics),
+  coverage: S.optionalKey(ReviewCoverage),
+  summary: S.String,
+  walkthrough: list(S.Struct({ path: S.String, description: S.String })),
+  findings: list(Finding),
+  rejected: list(S.Struct({ title: S.String, reason: S.String })),
+  skipped: list(S.Struct({ path: S.String, reason: S.String })),
+  complete: S.Boolean,
+  usage: S.Struct(usage),
+})
+const progress = {
+  files: S.optionalKey(S.Struct({ completed: count, total: count })),
+  phase: Phase,
+  message: S.String,
+  tool: optionalString,
+  path: optionalString,
+  completed: optionalCount,
+  total: optionalCount,
+}
+export const Progress = S.Struct(progress)
+export const Activity = S.Struct({ ...progress, at: S.String, id: count })
+export const Repository = S.Struct({
+  summaryDisabled: S.optionalKey(S.Boolean),
+  descriptionSummary: S.optionalKey(S.Boolean),
+  id: S.String,
+  fullName: S.String,
+  installationId: count,
+  enabled: S.Boolean,
+  publish: S.Boolean,
+  pathFilters: S.optionalKey(list(S.String)),
+})
+// Mutable GitHub metadata is not the pinned revision in a review record.
+const authorId = S.optionalKey(S.Int.check(S.isGreaterThan(0)))
+export const PullStatus = S.Struct({
+  state: S.Literals(['open', 'closed', 'merged', 'draft']),
+  mergeable: S.optionalKey(S.Boolean),
+  authorId,
+  headSha: S.String,
+  baseSha: S.String,
+})
+export const PullRequest = S.Struct({
+  authorId,
+  number: count,
+  title: S.String,
+  author: S.String,
+  draft: S.Boolean,
+  base: S.String,
+  head: S.String,
+  headSha: S.String,
+  baseSha: S.String,
+  fork: S.Boolean,
+  url: S.String,
+})
+// Only progress and links cross the wire; the file cursor stays in the worker.
+export const ReviewSeries = S.Struct({
+  pass: S.Int.check(S.isGreaterThan(0)),
+  previousId: optionalString,
+  nextId: optionalString,
+  completedFiles: count,
+  totalFiles: count,
+  reviewedLines: count,
+  priorFindings: count,
+  canContinue: S.Boolean,
+})
+export const AutoContinue = S.Struct({
+  maxTotalTokens: count,
+  usedTokens: tokens,
+  status: S.Literals(['active', 'complete', 'limit', 'stalled', 'unknown', 'stopped']),
+})
+export const Review = S.Struct({
+  autoContinue: S.optionalKey(AutoContinue),
+  series: S.optionalKey(ReviewSeries),
+  id: S.String,
+  repo: S.String,
+  pr: PullRequest,
+  phase: Phase,
+  createdAt: S.String,
+  updatedAt: S.String,
+  preview: S.Boolean,
+  model: S.String,
+  error: optionalString,
+  result: S.optionalKey(ReviewResult),
+  activity: list(Activity),
+  diff: optionalString,
+  policy: S.optionalKey(list(S.String)),
+})
+const limits = {
+  contextWindowTokens: optionalCount,
+  maxInputTokens: optionalCount,
+  maxOutputTokens: optionalCount,
+}
+export const ModelLimits = S.Struct(limits)
+export const Provider = S.Struct({
+  ...limits,
+  detectedLimits: S.optionalKey(ModelLimits),
+  id: S.String,
+  name: S.String,
+  baseUrl: S.String,
+  model: S.String,
+  hasKey: S.Boolean,
+})
+export const Status = S.Struct({
+  auth: S.Literals(['setup', 'anonymous', 'authenticated']),
+  username: optionalString,
+  github: S.optionalKey(S.Struct({ appId: S.String, slug: S.String })),
+  mode: S.Literals(['local', 'trusted-proxy']),
+})
+export const ProviderCheck = S.Struct({ name: S.String, ok: S.Boolean, detail: optionalString })
+// Narrow projection for searching all saved reviews, not just the inbox window.
+export const ArchivePage = S.Struct({
+  items: list(
+    S.Struct({
+      id: S.String,
+      pr: PullRequest,
+      model: S.String,
+      phase: Phase,
+      createdAt: S.String,
+      preview: S.Boolean,
+      pass: optionalCount,
+      findings: optionalCount,
+      publicationIssue: S.Boolean,
+    }),
+  ),
+  next: optionalString,
+})
+export const Snapshot = S.Struct({
+  cursor: count,
+  reviews: list(Review),
+  repositories: list(Repository),
+  providers: list(Provider),
+})
+export const Publication = S.Struct({
+  description: optionalString,
+  /** Present only on an eligible, saved plan; never accepts a client-authored review. */
+  confirmation: optionalString,
+  passes: optionalCount,
+  body: S.String,
+  comments: list(S.Struct({ path: S.String, line: S.Int, body: S.String })),
+})
+const setting = S.Struct({
+  value: count,
+  source: S.Literals(['default', 'database', 'file', 'environment']),
+})
+export const ReviewSettings = S.Struct({
+  wallSeconds: setting,
+  maxRequests: setting,
+  maxToolCalls: setting,
+  maxFindings: setting,
+  maxFiles: setting,
+  maxTokens: setting,
+})

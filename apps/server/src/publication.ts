@@ -1,0 +1,161 @@
+// Publishing a saved series is a projection, never a rewrite of any pass's
+// findings, coverage, cost or private checkpoint. Only follow parent IDs.
+import { createHash } from 'node:crypto'
+import { hasCompleteCoverage } from '@rook/core'
+import type { Publication, Repository, Review, ReviewResult } from '@rook/core'
+import type { ReviewRow } from './db/store'
+
+export const publishable = (r: Review) =>
+  r.preview &&
+  r.phase === 'completed' &&
+  !r.error &&
+  !r.pr.fork &&
+  !r.pr.draft &&
+  r.result !== undefined &&
+  hasCompleteCoverage(r.result)
+
+/** Bind confirmation to the exact generated content, account, installation and revision. */
+export const planDigest = (r: Review, repo: Repository, appId: string, plan: Publication) =>
+  createHash('sha256')
+    .update(
+      JSON.stringify([
+        1,
+        r.id,
+        r.repo,
+        r.pr.number,
+        r.pr.base,
+        r.pr.baseSha,
+        r.pr.headSha,
+        appId,
+        repo.id,
+        repo.installationId,
+        repo.pathFilters ?? [],
+        plan.description,
+        plan.body,
+        plan.comments,
+        plan.passes,
+      ]),
+    )
+    .digest('hex')
+
+// Keep defensive limits on history replay. Never publish a truncated projection.
+export const MAX_PUBLICATION_PASSES = 512
+export const MAX_PUBLICATION_BYTES = 32 * 1024 * 1024
+
+/** Rows in reverse chronological order, starting at the selected terminal pass. */
+export function seriesPublication(
+  last: Review,
+  rows: ReadonlyArray<ReviewRow>,
+): Review | undefined {
+  const ledger = last.series
+  if (
+    !ledger?.previousId ||
+    !last.result ||
+    !hasCompleteCoverage(last.result) ||
+    !last.result.coverage ||
+    ledger.completedFiles !== ledger.totalFiles ||
+    ledger.totalFiles === 0 ||
+    rows.length !== ledger.pass ||
+    rows.length > MAX_PUBLICATION_PASSES
+  ) {
+    return undefined
+  }
+  const terminal = rows[0]
+  if (
+    !terminal ||
+    terminal.id !== last.id ||
+    terminal.trigger !== 'manual' ||
+    !terminal.preview ||
+    terminal.parentId !== ledger.previousId
+  ) {
+    return undefined
+  }
+  let findingsCount = 0
+  let files = 0
+  let lines = 0
+  const findings: ReviewResult['findings'] = []
+  const descriptions = new Map<string, string>()
+  const summaries: Array<string> = []
+  const patches: Array<string> = []
+  const ids = new Set<string>()
+  let previous: string | null = null
+  let completePatch = false
+  for (const [index, row] of [...rows].reverse().entries()) {
+    const s = row.series
+    const r = row.result
+    if (
+      !s ||
+      !r ||
+      !r.coverage ||
+      !row.diff ||
+      row.parentId !== previous ||
+      s.pass !== index + 1 ||
+      ids.has(row.id) ||
+      row.repositoryId !== terminal.repositoryId ||
+      row.repo !== last.repo ||
+      row.number !== last.pr.number ||
+      row.pr.number !== last.pr.number ||
+      row.pr.base !== last.pr.base ||
+      row.pr.headSha !== last.pr.headSha ||
+      row.headSha !== last.pr.headSha ||
+      row.pr.baseSha !== last.pr.baseSha ||
+      row.baseSha !== last.pr.baseSha ||
+      row.pr.draft ||
+      row.pr.fork ||
+      row.providerId !== terminal.providerId ||
+      row.model !== last.model ||
+      row.cancelRequested ||
+      (index > 0 && (!row.preview || row.trigger !== 'manual')) ||
+      (row.id !== last.id &&
+        (row.phase !== 'incomplete' || r.complete || row.publication !== 'none')) ||
+      s.priorFindings !== findingsCount ||
+      s.completedFiles < files ||
+      s.completedFiles > s.totalFiles ||
+      s.reviewedLines < lines ||
+      s.completedFiles - files > r.coverage.filesCompleted ||
+      s.reviewedLines - lines > r.coverage.reviewedLines
+    ) {
+      return undefined
+    }
+    ids.add(row.id)
+    previous = row.id
+    files = s.completedFiles
+    lines = s.reviewedLines
+    findingsCount += r.findings.length
+    findings.push(...r.findings)
+    for (const entry of r.walkthrough) {
+      descriptions.set(entry.path, entry.description)
+    }
+    // Strip the reviewer's mechanical partial-coverage suffix, not repository text.
+    const summary = r.summary.split('\n\nIncomplete review:')[0]?.trim().split('\n')[0]?.trim()
+    if (summary && !summaries.includes(summary)) {
+      summaries.push(summary)
+    }
+    if (!completePatch) {
+      patches.push(row.diff)
+    }
+    if (
+      index === 0 &&
+      r.coverage.filesPlanned === ledger.totalFiles &&
+      r.coverage.changedLines === ledger.reviewedLines
+    ) {
+      completePatch = true
+    }
+  }
+  if (
+    files !== ledger.totalFiles ||
+    lines !== ledger.reviewedLines ||
+    findingsCount !== ledger.priorFindings + last.result.findings.length
+  ) {
+    return undefined
+  }
+  const result: ReviewResult = {
+    ...last.result,
+    findings,
+    walkthrough: Array.from(descriptions, ([path, description]) => ({ path, description })),
+    summary: summaries
+      .map((text) => (text.length > 360 ? `${text.slice(0, 357)}…` : text))
+      .join(' '),
+  }
+  return { ...last, result, diff: patches.join('\n') }
+}

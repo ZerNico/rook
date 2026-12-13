@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <style>
+    :root { color: #6341bc; --beak: #c06b25 }
+    @media (prefers-color-scheme: dark) { :root { color: #c0afff; --beak: #ffca91 } }
+  </style>
+  <!-- The app references the same 16-pixel silhouette as the favicon. -->
+  <g id="perch" shape-rendering="crispEdges" fill="currentColor" fill-rule="evenodd">
+    <path d="M5 1h2v2h1V1h2v2h1V1h2v6h-1v3h-1v1H9v1H5v-1H4v1H2v1H0v-2h1v-1h1V8h1V6h1V5h1zM9 5h2v2H9zM2 10h3v1H2zM4 13h8v1h1v1H3v-1h1z"/>
+    <path fill="#251051" opacity=".35" d="M0 11h1v-1h1V8h1V7h1V6h3v1h1v2H7v1H5v1H4v1H2v1H0zM2 10h3v1H2zM5 3h8v1H5zM3 14h10v1H3z"/>
+    <path fill="#fff" opacity=".43" d="M3 7h1V6h3v1H5v1H4v1H3zm6 3h1V8h2v2h-1v1H9z"/>
+    <path fill="var(--beak, #ffca91)" d="M13 5h2v1h1v1h-3zM6 12h1v1H6zm3 0h1v1H9z"/>
+  </g>
+</svg>

@@ -1,0 +1,25 @@
+services:
+  rook:
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    # Temporary bare Git snapshots; never mount the host workspace or Docker socket.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=1g,mode=1777
+    mem_limit: 2g
+    pids_limit: 256
+    cpus: 2
+    ports:
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - rook-data:/data
+    environment:
+      ROOK_DATA_DIR: /data
+      ROOK_HOST: 0.0.0.0
+      ROOK_PORT: '3000'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  rook-data:

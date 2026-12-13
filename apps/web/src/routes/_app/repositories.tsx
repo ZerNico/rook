@@ -1,0 +1,468 @@
+import { useState } from 'react'
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import type { Repository } from '@rook/core'
+import {
+  BookMarkedIcon,
+  CircleCheckIcon,
+  GitPullRequestIcon,
+  RefreshCwIcon,
+  SearchIcon,
+} from 'lucide-react'
+import { PageBody, PageHeader } from '../../components/shell'
+import { GithubConnectForm, RegisterHelp } from '../../components/github-connect'
+import { ConfirmDialog } from '../../components/confirm-dialog'
+import { ErrorPanel } from '../../components/route-states'
+import { Dialog, DialogTitle, DialogContent, DialogDescription } from '../../components/ui/dialog'
+import { PathFiltersDialog } from '../../components/path-filters'
+import { SelectField } from '../../components/select-field'
+import {
+  RowBadge,
+  Sheet,
+  SheetCard,
+  SheetEmpty,
+  SheetSection,
+} from '../../components/settings-sheet'
+import { Button } from '../../components/ui/button'
+import { Input } from '../../components/ui/input'
+import { Skeleton } from '../../components/ui/skeleton'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select'
+import { Spinner } from '../../components/ui/spinner'
+import { errorMessage } from '../../lib/api'
+import {
+  statusQuery,
+  usePatchRepository,
+  useSetDescriptionSummary,
+  useSyncRepositories,
+} from '../../lib/queries'
+import { useSnapshot } from '../../lib/use-snapshot'
+
+export const Route = createFileRoute('/_app/repositories')({
+  component: RepositoriesPage,
+})
+
+function RepositoriesPage() {
+  const [manage, setManage] = useState<'credentials' | 'register'>()
+  const status = useQuery(statusQuery)
+  const snapshot = useSnapshot()
+  const sync = useSyncRepositories()
+  const [query, setQuery] = useState('')
+  const github = status.data?.github
+  const repos = snapshot.data?.repositories ?? []
+  const needle = query.trim().toLowerCase()
+  const shown = needle ? repos.filter((r) => r.fullName.toLowerCase().includes(needle)) : repos
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <PageHeader
+        title="Repositories"
+        description="Choose which repositories to review and where to post."
+        actions={
+          github && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => sync.mutate()}
+              disabled={sync.isPending}
+            >
+              {sync.isPending ? <Spinner /> : <RefreshCwIcon data-icon="inline-start" />}
+              Sync from GitHub
+            </Button>
+          )
+        }
+      />
+      <PageBody>
+        {status.isPending ? (
+          <Skeleton className="h-40 w-full rounded-[13px]" />
+        ) : status.isError ? (
+          <ErrorPanel error={status.error} onRetry={() => void status.refetch()} />
+        ) : !github ? (
+          <SheetCard className="py-6">
+            <section aria-labelledby="gh-connect" className="grid gap-8 lg:grid-cols-2 lg:gap-12">
+              <div>
+                <h2 id="gh-connect" className="mb-3 text-[1rem] font-semibold tracking-[-0.02em]">
+                  Connect a GitHub App
+                </h2>
+                <RegisterHelp />
+              </div>
+              <div className="min-w-0 lg:max-w-md">
+                <GithubConnectForm />
+              </div>
+            </section>
+          </SheetCard>
+        ) : (
+          <>
+            {sync.isError && (
+              <p role="alert" className="mb-4 text-[0.86rem] text-destructive">
+                {errorMessage(sync.error)}
+              </p>
+            )}
+            {snapshot.isPending ? (
+              <Skeleton className="h-48 w-full rounded-[13px]" />
+            ) : snapshot.isError && !snapshot.data ? (
+              <ErrorPanel error={snapshot.error} onRetry={() => void snapshot.refetch()} />
+            ) : repos.length === 0 ? (
+              <SheetEmpty icon={BookMarkedIcon} title="No repositories found">
+                Install your GitHub App on at least one repository, then sync.
+              </SheetEmpty>
+            ) : (
+              <>
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <div className="relative w-full max-w-[19.5rem]">
+                    <SearchIcon
+                      aria-hidden
+                      className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                    />
+                    <Input
+                      type="search"
+                      aria-label="Filter repositories"
+                      placeholder="Filter repositories"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      className="h-9 bg-card pl-8"
+                    />
+                  </div>
+                  <p
+                    role="status"
+                    className="shrink-0 text-[0.82rem] text-muted-foreground tabular-nums"
+                  >
+                    {needle
+                      ? `${shown.length} of ${repos.length} shown`
+                      : `${repos.length} connected`}
+                  </p>
+                </div>
+                {shown.length === 0 ? (
+                  <p className="rounded-[13px] border border-border bg-card px-6 py-9 text-center text-[0.9rem] text-muted-foreground">
+                    No matching repositories.
+                  </p>
+                ) : (
+                  <Sheet aria-label="Repositories">
+                    {shown.map((r) => (
+                      <RepoRow key={r.id} repo={r} />
+                    ))}
+                  </Sheet>
+                )}
+              </>
+            )}
+
+            <SheetSection title="GitHub App" className="mt-10">
+              <SheetCard className="flex flex-wrap items-center gap-3">
+                <CircleCheckIcon aria-hidden className="size-4 shrink-0 text-success" />
+                <div className="min-w-0 flex-1 basis-44 text-sm">
+                  <span>
+                    Connected as{' '}
+                    <span className="font-medium [overflow-wrap:anywhere]">{github.slug}</span>
+                  </span>
+                  <p className="mt-0.5 text-xs text-muted-foreground">App ID {github.appId}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-10 sm:h-9"
+                    onClick={() => setManage('credentials')}
+                  >
+                    Replace credentials
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-10 sm:h-9"
+                    onClick={() => setManage('register')}
+                  >
+                    Register another App
+                  </Button>
+                </div>
+              </SheetCard>
+              <Dialog
+                open={Boolean(manage)}
+                onOpenChange={(open) => {
+                  if (!open) {
+                    setManage(undefined)
+                  }
+                }}
+              >
+                <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+                  <DialogTitle className="pr-6 text-lg font-semibold">
+                    {manage === 'register'
+                      ? 'Register another App'
+                      : 'Replace GitHub App credentials'}
+                  </DialogTitle>
+                  <DialogDescription className="text-sm text-muted-foreground">
+                    {manage === 'register'
+                      ? 'Register and install the new App before replacing your existing credentials.'
+                      : `Currently connected as ${github.slug}.`}
+                  </DialogDescription>
+                  {manage === 'register' ? (
+                    <RegisterHelp />
+                  ) : (
+                    <GithubConnectForm onDone={() => setManage(undefined)} />
+                  )}
+                </DialogContent>
+              </Dialog>
+            </SheetSection>
+          </>
+        )}
+      </PageBody>
+    </div>
+  )
+}
+
+type Mode = 'manual' | 'private' | 'publish'
+type Summary = 'comment' | 'description' | 'disabled'
+
+const MODES: Array<{ value: Mode; label: string }> = [
+  { value: 'manual', label: 'Manual only' },
+  { value: 'private', label: 'Automatic · Private' },
+  { value: 'publish', label: 'Automatic · Publish to GitHub' },
+]
+
+const SUMMARIES: Array<{ value: Summary; label: string }> = [
+  { value: 'comment', label: 'Walkthrough comment' },
+  { value: 'description', label: 'PR description' },
+  { value: 'disabled', label: 'Disabled' },
+]
+
+const SUMMARY_NOTES: Record<Summary, string> = {
+  comment: 'One updatable comment.',
+  description: 'Updates only Rook’s section on publish.',
+  disabled: 'No summary. Inline comments still post.',
+}
+
+function RepoRow({ repo }: { repo: Repository }) {
+  const patch = usePatchRepository()
+  const descriptionPatch = useSetDescriptionSummary()
+  const [confirmPost, setConfirmPost] = useState(false)
+  const [confirmDescription, setConfirmDescription] = useState(false)
+  const [editFilters, setEditFilters] = useState(false)
+
+  const mode: Mode = !repo.enabled ? 'manual' : repo.publish ? 'publish' : 'private'
+  // Legacy and explicitly comment-only repositories omit descriptionSummary.
+  const summary: Summary = repo.summaryDisabled
+    ? 'disabled'
+    : repo.descriptionSummary === true
+      ? 'description'
+      : 'comment'
+  const filterCount = repo.pathFilters?.length ?? 0
+  const filterLabel = filterCount === 1 ? '1 path filter' : `${filterCount} path filters`
+
+  const apply = (enabled: boolean, publish: boolean) =>
+    patch.mutate({ id: repo.id, enabled, publish: enabled ? publish : false })
+
+  const chooseMode = (next: Mode) => {
+    if (next === mode) {
+      return
+    }
+    if (next === 'publish') {
+      setConfirmPost(true)
+    } else {
+      apply(next === 'private', false)
+    }
+  }
+
+  const chooseSummary = (next: Summary) => {
+    if (next === summary) {
+      return
+    }
+    descriptionPatch.reset()
+    if (next === 'description') {
+      setConfirmDescription(true)
+    } else if (next === 'disabled') {
+      descriptionPatch.mutate({ id: repo.id, descriptionSummary: false, summaryDisabled: true })
+    } else {
+      descriptionPatch.mutate({ id: repo.id, descriptionSummary: false })
+    }
+  }
+
+  return (
+    <li className="px-3.5 py-3.5 sm:px-[22px] sm:py-[18px]">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-3">
+        <RowBadge icon={BookMarkedIcon} />
+        <div className="min-w-0 flex-1">
+          <p className="min-w-0 font-mono text-[0.9rem] leading-snug font-medium [overflow-wrap:anywhere]">
+            <Link
+              to="/repositories/$repoId/reviews"
+              params={{ repoId: repo.id }}
+              search={{ term: undefined }}
+              title={`View reviews for ${repo.fullName}`}
+              className="hover:text-primary hover:underline"
+            >
+              {repo.fullName}
+            </Link>
+          </p>
+          <div className="mt-0.5 space-y-0.5 text-[0.84rem] leading-snug text-muted-foreground">
+            <Link
+              to="/repositories/$repoId/reviews"
+              params={{ repoId: repo.id }}
+              search={{ term: undefined }}
+              aria-label={`View reviews for ${repo.fullName}`}
+              className="inline-flex items-center gap-1 py-1 text-primary hover:underline"
+            >
+              View reviews <span aria-hidden>→</span>
+            </Link>
+            {patch.isError && (
+              <p role="alert" className="text-[0.8rem] text-destructive">
+                {errorMessage(patch.error)}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="outline"
+            className="h-10 sm:h-9"
+            aria-label={`New review for ${repo.fullName}`}
+            render={<Link to="/new" search={{ repo: repo.id }} />}
+          >
+            New review
+          </Button>
+        </div>
+      </div>
+      <div
+        role="group"
+        aria-label={`Settings for ${repo.fullName}`}
+        className="mt-3 grid items-start gap-4 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(9rem,0.75fr)] sm:gap-5"
+      >
+        <div className="min-w-0 space-y-1.5">
+          <p className="text-[0.82rem] font-medium">Review mode</p>
+          <Select
+            items={MODES}
+            value={mode}
+            onValueChange={(v) => {
+              if (v) {
+                chooseMode(v)
+              }
+            }}
+            disabled={patch.isPending}
+          >
+            <SelectTrigger
+              aria-label={`Reviews for ${repo.fullName}`}
+              className="h-10 w-full sm:h-9"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MODES.map((m) => (
+                <SelectItem key={m.value} value={m.value}>
+                  {m.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <SelectField
+          label="Summary placement"
+          value={summary}
+          onValueChange={(v) => {
+            const next = SUMMARIES.find((s) => s.value === v)
+            if (next) {
+              chooseSummary(next.value)
+            }
+          }}
+          options={SUMMARIES}
+          disabled={descriptionPatch.isPending}
+          hint={
+            <>
+              {SUMMARY_NOTES[summary]}
+              {descriptionPatch.isError && !confirmDescription && (
+                <span role="alert" className="mt-1 block text-destructive">
+                  {errorMessage(descriptionPatch.error)}
+                </span>
+              )}
+            </>
+          }
+        />
+        <div className="space-y-1.5">
+          <p className="text-[0.82rem] font-medium">Path filters</p>
+          <div className="flex min-h-10 items-center gap-3 sm:min-h-9">
+            <span className="min-w-0 flex-1 text-[0.84rem] text-muted-foreground">
+              {filterCount > 0 ? filterLabel : 'None set'}
+            </span>
+            <Button
+              variant="outline"
+              className="h-10 sm:h-9"
+              aria-label={`Edit path filters for ${repo.fullName}`}
+              onClick={() => setEditFilters(true)}
+            >
+              Edit
+            </Button>
+          </div>
+        </div>
+      </div>
+      <PathFiltersDialog repo={repo} open={editFilters} onOpenChange={setEditFilters} />
+      <ConfirmDialog
+        open={confirmDescription && summary !== 'description'}
+        onOpenChange={setConfirmDescription}
+        title="Add the summary to PR descriptions?"
+        confirmLabel="Turn on"
+        pending={descriptionPatch.isPending}
+        error={descriptionPatch.isError ? errorMessage(descriptionPatch.error) : undefined}
+        description={
+          <>
+            When you publish a review on <span className="font-mono">{repo.fullName}</span>, Rook
+            will write its summary into the pull request description instead of a comment.
+          </>
+        }
+        onConfirm={() =>
+          descriptionPatch.mutate(
+            { id: repo.id, descriptionSummary: true },
+            { onSuccess: () => setConfirmDescription(false) },
+          )
+        }
+      >
+        <ul className="list-disc space-y-1 pl-5 text-[0.84rem] leading-snug text-muted-foreground">
+          <li>
+            It applies only when a review is published. Nothing is written by turning this on.
+          </li>
+          <li>
+            Rook edits only its own marked section. The rest of the description stays as written.
+          </li>
+          <li>It never turns on automatic posting. Posting stays a separate choice.</li>
+          <li>Turning it off later leaves the text already in descriptions as it is.</li>
+        </ul>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={confirmPost && mode !== 'publish'}
+        onOpenChange={setConfirmPost}
+        title="Let Rook post on this repository?"
+        confirmLabel="Allow posting"
+        description={
+          <>
+            Automatic reviews on <span className="font-mono">{repo.fullName}</span> will update a
+            walkthrough comment and may add inline comments.{' '}
+            {summary === 'description' ? (
+              <strong className="font-medium text-foreground">
+                Rook will also add or update its summary section in the PR description, leaving the
+                author’s text intact.
+              </strong>
+            ) : summary === 'disabled' ? (
+              'No high-level summary or PR description edits.'
+            ) : (
+              'The summary stays in the comment. The PR description won’t change.'
+            )}
+          </>
+        }
+        onConfirm={() => {
+          apply(true, true)
+          setConfirmPost(false)
+        }}
+      >
+        <p className="flex items-start gap-2 text-[0.84rem] leading-snug text-muted-foreground">
+          <GitPullRequestIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>
+            Requires Pull requests: write. Rook never approves, requests changes or pushes code.
+            Reviews you start manually stay private.
+          </span>
+        </p>
+      </ConfirmDialog>
+    </li>
+  )
+}

@@ -1,0 +1,189 @@
+import { useRef, useState } from 'react'
+import type { FormEvent } from 'react'
+import { ExternalLinkIcon, FileKeyIcon } from 'lucide-react'
+import { AreaField, FormError, SubmitButton, TextField } from './form'
+import { Button } from './ui/button'
+import { errorMessage } from '../lib/api'
+import { useConnectGithub, useSyncRepositories } from '../lib/queries'
+
+const BASE =
+  'https://github.com/settings/apps/new?public=false&webhook_active=false&metadata=read&contents=read'
+// Webhooks stay off: Rook polls outbound only. Homepage is required by GitHub, so it is left to you.
+export const REGISTER_READ_ONLY = `${BASE}&pull_requests=read`
+export const REGISTER_WITH_POSTING = `${BASE}&pull_requests=write`
+
+export function looksLikePrivateKey(value: string) {
+  return /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+-----END [A-Z ]*PRIVATE KEY-----/.test(value)
+}
+
+export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
+  const connect = useConnectGithub()
+  const sync = useSyncRepositories()
+  const [appId, setAppId] = useState('')
+  const [privateKey, setPrivateKey] = useState('')
+  const [keyError, setKeyError] = useState<string | undefined>()
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!/^\d+$/.test(appId.trim())) {
+      return
+    }
+    if (!looksLikePrivateKey(privateKey)) {
+      setKeyError('This does not look like a PEM private key (-----BEGIN … PRIVATE KEY-----).')
+      return
+    }
+    setKeyError(undefined)
+    connect.mutate(
+      { appId: appId.trim(), privateKey: privateKey.trim() },
+      {
+        onSuccess: () => {
+          // The key is on the server now. Do not keep a copy in the browser.
+          setPrivateKey('')
+          setAppId('')
+          sync.mutate(undefined, { onSettled: () => onDone?.() })
+        },
+      },
+    )
+  }
+
+  const readFile = (file: File | undefined) => {
+    if (!file) {
+      return
+    }
+    void file.text().then((text) => {
+      setPrivateKey(text)
+      setKeyError(undefined)
+    })
+  }
+
+  const error = connect.isError
+    ? errorMessage(connect.error)
+    : sync.isError
+      ? `Connected, but syncing failed: ${errorMessage(sync.error)}`
+      : undefined
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+      <TextField
+        label="App ID"
+        name="appId"
+        inputMode="numeric"
+        autoComplete="off"
+        spellCheck={false}
+        required
+        value={appId}
+        onChange={(e) => setAppId(e.target.value)}
+        hint="Shown at the top of your GitHub App settings page."
+        className="max-w-48 [&_input]:font-mono"
+      />
+      <AreaField
+        label="Private key"
+        name="privateKey"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        required
+        rows={5}
+        value={privateKey}
+        onChange={(e) => {
+          setPrivateKey(e.target.value)
+          setKeyError(undefined)
+        }}
+        placeholder="-----BEGIN RSA PRIVATE KEY-----"
+        error={keyError}
+        hint="Encrypted at rest on this server and never sent back to the browser."
+        className="[&_textarea]:font-mono [&_textarea]:text-[0.75rem]"
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".pem,.key,text/plain"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => {
+            readFile(e.target.files?.[0])
+            e.target.value = ''
+          }}
+        />
+        <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+          <FileKeyIcon data-icon="inline-start" />
+          Load .pem file
+        </Button>
+        <span className="text-[0.78rem] text-muted-foreground">Read locally in your browser.</span>
+      </div>
+      <FormError>{error}</FormError>
+      <SubmitButton
+        pending={connect.isPending || sync.isPending}
+        disabled={!appId.trim() || !privateKey.trim()}
+      >
+        {connect.isPending
+          ? 'Connecting…'
+          : sync.isPending
+            ? 'Syncing repositories…'
+            : 'Connect GitHub App'}
+      </SubmitButton>
+    </form>
+  )
+}
+
+export function RegisterHelp() {
+  return (
+    <ol className="m-0 grid list-none gap-4 p-0 text-[0.86rem] leading-snug [counter-reset:step]">
+      <Step title="Register an App on GitHub">
+        <p className="text-muted-foreground">
+          Webhooks stay off, so no public URL is needed. The read-only App covers private reviews;
+          choose posting only if Rook may leave comment-only reviews.
+        </p>
+        <ul className="m-0 mt-2 flex list-none flex-wrap gap-2 p-0">
+          <li>
+            <ExternalButton href={REGISTER_READ_ONLY}>Register read-only App</ExternalButton>
+          </li>
+          <li>
+            <ExternalButton href={REGISTER_WITH_POSTING}>
+              Register with posting (pull requests: write)
+            </ExternalButton>
+          </li>
+        </ul>
+      </Step>
+      <Step title="Generate a private key and install the App">
+        <p className="text-muted-foreground">
+          On the App’s page, generate a key, then install it on the repositories to review.
+        </p>
+      </Step>
+      <Step title="Paste the App ID and key">
+        <p className="text-muted-foreground">Use the form to connect. Rook then syncs the list.</p>
+      </Step>
+    </ol>
+  )
+}
+
+function Step({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <li className="grid grid-cols-[1.5rem_1fr] gap-x-2.5 [counter-increment:step]">
+      <span
+        aria-hidden
+        className="mt-px grid size-6 place-items-center rounded-full bg-accent-soft text-[0.75rem] font-medium text-primary tabular-nums before:content-[counter(step)]"
+      />
+      <div className="min-w-0">
+        <h3 className="text-[0.9rem] font-medium text-foreground">{title}</h3>
+        <div className="mt-0.5">{children}</div>
+      </div>
+    </li>
+  )
+}
+
+function ExternalButton({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      render={<a href={href} target="_blank" rel="noreferrer noopener" />}
+    >
+      {children}
+      <ExternalLinkIcon data-icon="inline-end" />
+    </Button>
+  )
+}

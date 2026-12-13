@@ -1,0 +1,354 @@
+// Synthetic test doubles and helpers. No network, credentials or inference.
+/* eslint-disable typescript/no-explicit-any, typescript/no-unsafe-assignment -- the test client exposes parsed JSON responses for assertions */
+import type {
+  Progress,
+  PullRequest,
+  Repository,
+  Review,
+  ReviewLimits,
+  ReviewResult,
+} from '@rook/core'
+import { Effect } from 'effect'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { loadConfig } from './config'
+import type { ServerConfig } from './config'
+import type { Fetcher } from './model-metadata'
+import type { AppConfig, Engines, ModelConfig, ReviewInput, ReviewOptions } from './ports'
+import { start } from './server'
+import type { Running, StartOptions } from './server'
+
+export const FAKE_KEY = `-----BEGIN RSA PRIVATE KEY-----\nTESTONLYNOTAREALKEY${'A'.repeat(40)}\n-----END RSA PRIVATE KEY-----`
+export const sha = (n: number) => n.toString(16).padStart(40, '0')
+
+export const repo: Repository = {
+  id: '101',
+  fullName: 'example/widgets',
+  installationId: 7,
+  enabled: false,
+  publish: false,
+}
+
+export const pr = (
+  number: number,
+  head: number,
+  extra: Partial<PullRequest> = {},
+): PullRequest => ({
+  number,
+  title: `Change ${number}`,
+  author: 'contributor',
+  draft: false,
+  base: 'main',
+  head: `feature-${number}`,
+  headSha: sha(head),
+  baseSha: sha(1),
+  fork: false,
+  url: `https://github.example.invalid/example/widgets/pull/${number}`,
+  ...extra,
+})
+
+export const result = (complete = true): ReviewResult => ({
+  summary: 'Synthetic summary',
+  walkthrough: [{ path: 'src/a.ts', description: 'Changes lookup' }],
+  findings: [
+    {
+      path: 'src/a.ts',
+      line: 3,
+      title: 'Null dereference',
+      severity: 'major',
+      explanation: 'Lookup can return null.',
+      failureScenario: 'Missing key crashes caller.',
+      evidence: ['src/b.ts:10'],
+    },
+  ],
+  rejected: [],
+  skipped: [],
+  complete,
+  usage: { inputTokens: 10, outputTokens: 5, toolCalls: 2 },
+})
+
+export interface FakeState {
+  pulls: Array<PullRequest>
+  commands: Array<{ id: string; number: number; createdAt: string }>
+  published: Array<Review>
+  reviews: Array<ReviewInput>
+  /** Operator limits passed with each review, in call order. */
+  budgets: Array<ReviewLimits>
+  /** Full options of each review call, in call order (budget, path filters, resume, checkpoint). */
+  options: Array<ReviewOptions>
+  publishError?: Error
+  reviewImpl?: (
+    input: ReviewInput,
+    signal: AbortSignal,
+    options: ReviewOptions,
+  ) => Promise<ReviewResult>
+  appSlug?: string
+  connectCalls: Array<AppConfig>
+  providerTests: Array<ModelConfig>
+  /** Provider metadata requests the server made (never real network traffic). */
+  modelRequests: Array<{ url: string; init: RequestInit }>
+  /** Answer for `GET <base>/models`; by default the endpoint does not support it (404). */
+  modelsImpl?: (url: string, init: RequestInit) => Response | Promise<Response>
+}
+
+export const fakeEngines = (state: FakeState): Engines => ({
+  reviewer: {
+    review: (input, options) =>
+      Effect.tryPromise({
+        try: async (signal) => {
+          state.reviews.push(input)
+          state.budgets.push(options.budget)
+          state.options.push(options)
+          if (state.reviewImpl) {
+            return state.reviewImpl(input, signal, options)
+          }
+          const steps: Array<Progress> = [
+            {
+              phase: 'investigating',
+              message: 'Reading files',
+              tool: 'readFile',
+              path: 'src/a.ts',
+            },
+            { phase: 'verifying', message: 'Verifying', completed: 1, total: 1 },
+          ]
+          for (const step of steps) {
+            input.onProgress?.(step)
+          }
+          input.onContext?.({
+            diff: 'diff --git a/src/a.ts b/src/a.ts\n+return null',
+            policy: ['AGENTS.md'],
+          })
+          return result(true)
+        },
+        catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+      }),
+    testProvider: (config) => {
+      state.providerTests.push(config)
+      return Effect.succeed([{ name: 'tool round-trip', ok: true }])
+    },
+  },
+  github: {
+    connect: async (config) => {
+      state.connectCalls.push(config)
+      return { slug: state.appSlug ?? 'rook-test-app' }
+    },
+    repositories: async () => [repo, { ...repo, id: '102', fullName: 'example/gadgets' }],
+    pulls: async () => state.pulls,
+    pullStatus: async (_config, _repo, number) => {
+      const p = state.pulls.find((item) => item.number === number)
+      if (!p) {
+        throw new Error('PR unavailable')
+      }
+      return {
+        state: p.draft ? 'draft' : 'open',
+        headSha: p.headSha,
+        baseSha: p.baseSha,
+        ...(p.authorId ? { authorId: p.authorId } : null),
+      }
+    },
+    withSnapshot: async (_config, _repo, _pr, _signal, run) => run('/nonexistent/synthetic'),
+    publication: (review) => ({
+      body: `Summary for ${review.repo}#${review.pr.number}`,
+      comments: (review.result?.findings ?? []).map((f) => ({
+        path: f.path,
+        line: f.line,
+        body: f.title,
+      })),
+    }),
+    publishOnce: async (_config, _repo, review, approval) => {
+      approval.onWrite()
+      if (state.publishError) {
+        throw state.publishError
+      }
+      state.published.push(review)
+    },
+    publish: async (_config, _repo, review) => {
+      if (state.publishError) {
+        throw state.publishError
+      }
+      state.published.push(review)
+    },
+    commands: async () => state.commands,
+  },
+})
+
+export const newState = (): FakeState => ({
+  pulls: [pr(5, 2)],
+  commands: [],
+  published: [],
+  reviews: [],
+  budgets: [],
+  options: [],
+  connectCalls: [],
+  providerTests: [],
+  modelRequests: [],
+})
+
+/** Stub for provider metadata discovery: records the request, never touches the network. */
+export const fakeFetch =
+  (state: FakeState): Fetcher =>
+  async (url, init) => {
+    state.modelRequests.push({ url, init })
+    return state.modelsImpl
+      ? state.modelsImpl(url, init)
+      : new Response('{"error":"not found"}', { status: 404 })
+  }
+
+export const tempDir = () => mkdtempSync(join(tmpdir(), 'rook-server-test-'))
+export const removeDir = (dir: string) => rmSync(dir, { recursive: true, force: true })
+
+export const testConfig = (dataDir: string, env: Record<string, string> = {}): ServerConfig =>
+  loadConfig(
+    {
+      ROOK_DATA_DIR: dataDir,
+      ROOK_PORT: '0',
+      ROOK_HOST: '127.0.0.1',
+      ROOK_WEB_DIST: join(dataDir, 'web'),
+      ...env,
+    },
+    (path) => readFileSync(path, 'utf8'),
+  )
+
+export const silent = () => undefined
+
+export const startTest = (
+  config: ServerConfig,
+  state: FakeState,
+  extra: Partial<StartOptions> = {},
+): Promise<Running> =>
+  start({
+    config,
+    engines: fakeEngines(state),
+    log: silent,
+    worker: false,
+    poller: false,
+    fetch: fakeFetch(state),
+    ...extra,
+  })
+
+/** Minimal cookie-aware client that sends same-origin headers like a browser. */
+export class Client {
+  cookie = ''
+  constructor(
+    readonly base: string,
+    readonly headers: Record<string, string> = {},
+  ) {}
+
+  async req(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+    const response = await fetch(this.base + path, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'content-type': 'application/json', origin: this.base } : null),
+        ...(this.cookie ? { cookie: this.cookie } : null),
+        ...this.headers,
+        ...headers,
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : null),
+    })
+    const setCookies = response.headers.getSetCookie()
+    for (const value of setCookies) {
+      const [pair] = value.split(';')
+      const [name, val] = pair.split('=')
+      const jar = new Map(
+        this.cookie
+          .split('; ')
+          .filter(Boolean)
+          .map((c): [string, string] => {
+            const [k = '', v = ''] = c.split('=')
+            return [k, v]
+          }),
+      )
+      if (!val || /max-age=0/i.test(value)) {
+        jar.delete(name)
+      } else {
+        jar.set(name, val)
+      }
+      this.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ')
+    }
+    const text = await response.text()
+    let json: any
+    try {
+      json = text ? JSON.parse(text) : undefined
+    } catch {
+      json = text
+    }
+    return { status: response.status, json, headers: response.headers }
+  }
+  get = (path: string, headers?: Record<string, string>) =>
+    this.req('GET', path, undefined, headers)
+  post = (path: string, body: unknown = {}, headers?: Record<string, string>) =>
+    this.req('POST', path, body, headers)
+  patch = (path: string, body: unknown) => this.req('PATCH', path, body)
+  del = (path: string) => this.req('DELETE', path, {})
+}
+
+/** Read SSE frames until `count` data messages arrive or the timeout passes. */
+export const readEvents = async (
+  url: string,
+  headers: Record<string, string>,
+  count: number,
+  timeoutMs = 3000,
+): Promise<{ status: number; events: Array<{ id?: number; data: any }>; ended: boolean }> => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const events: Array<{ id?: number; data: any }> = []
+  let ended = false
+  try {
+    const response = await fetch(url, { headers, signal: controller.signal })
+    if (response.status !== 200 || !response.body) {
+      return { status: response.status, events, ended: true }
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    while (events.length < count) {
+      const { done, value } = await reader.read()
+      if (done) {
+        ended = true
+        break
+      }
+      buffer += decoder.decode(value, { stream: true })
+      let index: number
+      while ((index = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0, index)
+        buffer = buffer.slice(index + 2)
+        let id: number | undefined
+        let data: string | undefined
+        for (const line of frame.split('\n')) {
+          if (line.startsWith('id: ')) {
+            id = Number(line.slice(4))
+          }
+          if (line.startsWith('data: ')) {
+            data = line.slice(6)
+          }
+        }
+        if (data !== undefined) {
+          events.push({ ...(id !== undefined ? { id } : null), data: JSON.parse(data) })
+        }
+      }
+    }
+    controller.abort()
+    return { status: 200, events, ended }
+  } catch {
+    return { status: 200, events, ended }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
+
+export const waitFor = async (predicate: () => Promise<boolean> | boolean, timeoutMs = 3000) => {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await predicate()) {
+      return
+    }
+    await sleep(20)
+  }
+  throw new Error('waitFor timed out')
+}

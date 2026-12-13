@@ -1,0 +1,195 @@
+import { SqliteClient } from '@effect/sql-sqlite-node'
+import { migrate } from 'drizzle-orm/effect-sqlite-node/migrator'
+import { Effect, Exit, Layer } from 'effect'
+import { cpSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, describe, expect, it } from 'vitest'
+import { meta } from './db/schema'
+import { makeStore, migrationsFolder, openStore } from './db/store'
+import { pr, removeDir, tempDir } from './testing'
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    removeDir(dir)
+  }
+})
+
+const withStore = <A, E>(
+  file: string,
+  f: (store: Effect.Success<ReturnType<typeof openStore>>) => Effect.Effect<A, E>,
+) => Effect.runPromise(Effect.scoped(openStore(file).pipe(Effect.flatMap(f))))
+
+describe('store', () => {
+  it('applies reviewed migrations idempotently and enables WAL', async () => {
+    const dir = tempDir()
+    dirs.push(dir)
+    const file = join(dir, 'rook.sqlite')
+    await withStore(file, (store) => store.setMeta('k', 'v'))
+    expect(await withStore(file, (store) => store.getMeta('k'))).toBe('v')
+    const db = new DatabaseSync(file, { readOnly: true })
+    expect(db.prepare('pragma journal_mode').get()).toEqual({ journal_mode: 'wal' })
+    const tables = db
+      .prepare("select name from sqlite_master where type = 'table' order by name")
+      .all()
+      .map((r) => r.name)
+    expect(tables).toEqual(
+      expect.arrayContaining([
+        'commands',
+        'events',
+        'meta',
+        'providers',
+        'repositories',
+        'reviews',
+      ]),
+    )
+    db.close()
+  })
+
+  it('rolls back a failed transaction completely', async () => {
+    const dir = tempDir()
+    dirs.push(dir)
+    const file = join(dir, 'rook.sqlite')
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        openStore(file).pipe(
+          Effect.flatMap((store) =>
+            store.db.transaction((tx) =>
+              Effect.gen(function* () {
+                yield* tx.insert(meta).values({ key: 'partial', value: 'x' })
+                return yield* Effect.fail(new Error('boom'))
+              }),
+            ),
+          ),
+        ),
+      ),
+    )
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(await withStore(file, (store) => store.getMeta('partial'))).toBeUndefined()
+  })
+
+  it('deduplicates automatic run keys and returns numeric cursors', async () => {
+    const dir = tempDir()
+    dirs.push(dir)
+    const file = join(dir, 'rook.sqlite')
+    const row = {
+      repositoryId: '1',
+      repo: 'example/widgets',
+      number: 1,
+      pr: pr(1, 2),
+      headSha: pr(1, 2).headSha,
+      baseSha: pr(1, 2).baseSha,
+      preview: true,
+      trigger: 'automatic' as const,
+      providerId: 'p',
+      model: 'm',
+      runKey: 'k1',
+    }
+    const [first, second, cursor] = await withStore(file, (store) =>
+      Effect.all([
+        store.insertReview({ ...row, id: 'a' }),
+        store.insertReview({ ...row, id: 'b' }),
+        store.cursor,
+      ]),
+    )
+    expect(first?.id).toBe('a')
+    expect(second).toBeUndefined()
+    expect(typeof cursor).toBe('number')
+    expect(cursor).toBeGreaterThan(0)
+  })
+})
+
+describe('provider limit migration', () => {
+  it('adds unset limit columns to existing providers and keeps their data', async () => {
+    const dir = tempDir()
+    dirs.push(dir)
+    const file = join(dir, 'rook.sqlite')
+    // A database created by the first release: only the initial migration applied.
+    const legacy = join(dir, 'legacy-migrations')
+    cpSync(join(migrationsFolder, '20261213014203_init'), join(legacy, '20261213014203_init'), {
+      recursive: true,
+    })
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(SqliteClient.layer({ filename: file }))
+          const store = yield* makeStore.pipe(Effect.provide(context))
+          yield* migrate(store.db, { migrationsFolder: legacy })
+        }),
+      ),
+    )
+    const raw = new DatabaseSync(file)
+    raw
+      .prepare(
+        "insert into providers (id, name, base_url, model, api_key_sealed, created_at) values ('p', 'Old', 'http://127.0.0.1:9/v1', 'm', 'sealed', '2026-01-01T00:00:00.000Z')",
+      )
+      .run()
+    raw.close()
+
+    const [rows, dto] = await withStore(file, (store) =>
+      Effect.map(store.providers, (all) => [all, all.map(store.toProvider)] as const),
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      id: 'p',
+      name: 'Old',
+      apiKeySealed: 'sealed',
+      contextWindowTokens: null,
+      maxInputTokens: null,
+      maxOutputTokens: null,
+      detectedContextWindowTokens: null,
+      detectedMaxInputTokens: null,
+      detectedMaxOutputTokens: null,
+    })
+    expect(dto).toEqual([
+      { id: 'p', name: 'Old', baseUrl: 'http://127.0.0.1:9/v1', model: 'm', hasKey: true },
+    ])
+    // Re-opening applies nothing twice.
+    expect(await withStore(file, (store) => store.providers)).toHaveLength(1)
+  })
+
+  it('only writes detected limits for the exact profile that was asked', async () => {
+    const dir = tempDir()
+    dirs.push(dir)
+    const file = join(dir, 'rook.sqlite')
+    const base = {
+      id: 'p',
+      name: 'P',
+      baseUrl: 'http://127.0.0.1:9/v1',
+      model: 'm',
+      apiKeySealed: 'k1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }
+    const results = await withStore(file, (store) =>
+      Effect.gen(function* () {
+        yield* store.upsertProvider(base)
+        const wrongModel = yield* store.saveDetectedLimits(
+          { ...base, model: 'other' },
+          { contextWindowTokens: 9000 },
+        )
+        const wrongKey = yield* store.saveDetectedLimits(
+          { ...base, apiKeySealed: null },
+          { contextWindowTokens: 9000 },
+        )
+        const afterMismatch = yield* store.provider('p')
+        const matched = yield* store.saveDetectedLimits(base, { contextWindowTokens: 9000 })
+        // A plain edit keeps detections; an endpoint change resets them.
+        yield* store.upsertProvider({ ...base, name: 'Renamed', maxOutputTokens: 512 })
+        const kept = yield* store.provider('p')
+        yield* store.upsertProvider({ ...base, baseUrl: 'http://127.0.0.1:9/v2' }, true)
+        const reset = yield* store.provider('p')
+        return { wrongModel, wrongKey, afterMismatch, matched, kept, reset }
+      }),
+    )
+    expect(results.wrongModel).toBe(false)
+    expect(results.wrongKey).toBe(false)
+    expect(results.afterMismatch?.detectedContextWindowTokens).toBeNull()
+    expect(results.matched).toBe(true)
+    expect(results.kept).toMatchObject({ detectedContextWindowTokens: 9000, maxOutputTokens: 512 })
+    expect(results.reset).toMatchObject({
+      detectedContextWindowTokens: null,
+      maxOutputTokens: null,
+    })
+  })
+})

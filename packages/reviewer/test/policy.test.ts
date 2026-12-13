@@ -1,0 +1,271 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildPolicy,
+  defaultBudget,
+  exclusionReason,
+  explainPolicyLines,
+  guidanceFor,
+  policyFiles,
+} from '../src/policy'
+
+const v2 = `language: de-DE
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "src/**"
+    - "!**/generated/**"
+    - ".github/**"
+  path_instructions:
+    - path: "src/api/**"
+      instructions: "Validate every input."
+`
+const v3 = `version: 3
+language: de-DE
+reviews:
+  behavior:
+    profile: chill
+    path_filters:
+      - "!**/generated/**"
+      - "src/**"
+      - ".github/**"
+  auto_review:
+    enabled: true
+    drafts: false
+`
+const v3Doc = `---
+id: api-input
+name: API input
+paths:
+  - "src/api/**"
+---
+Validate every input.
+`
+
+const probe = [
+  'src/a.ts',
+  'SRC/B.TS',
+  'src/generated/x.ts',
+  'src/Generated/y.ts',
+  'docs/readme.md',
+  '.github/workflows/ci.yml',
+  'src/.hidden.ts',
+]
+
+describe('CodeRabbit adapter', () => {
+  it('treats equivalent V2 and V3 configurations the same way', () => {
+    const p2 = buildPolicy(new Map([['.coderabbit.yaml', v2]]))
+    const p3 = buildPolicy(
+      new Map([
+        ['.coderabbit.yaml', v3],
+        ['.coderabbit/instructions/api.md', v3Doc],
+      ]),
+    )
+    for (const p of [p2, p3]) {
+      expect(p.errors).toEqual([])
+      expect(p.warnings).toEqual([])
+    }
+    const access = (p: typeof p2) => probe.map((path) => exclusionReason(p, path) === undefined)
+    // Exclusions win regardless of order, matching is case-insensitive, dotfiles are included, and
+    // includes form an allowlist.
+    expect(access(p2)).toEqual([true, true, false, false, false, true, true])
+    expect(access(p3)).toEqual(access(p2))
+    const settings = (p: typeof p2) => Object.fromEntries(p.settings.map((s) => [s.key, s.value]))
+    expect(settings(p2)).toEqual({
+      language: 'de-DE',
+      profile: 'chill',
+      autoReview: 'true',
+      drafts: 'false',
+    })
+    expect(settings(p3)).toEqual(settings(p2))
+    expect(guidanceFor(p2, 'src/api/user.ts').map((g) => g.text)).toEqual(['Validate every input.'])
+    expect(guidanceFor(p3, 'src/api/user.ts').map((g) => g.text)).toEqual(['Validate every input.'])
+    expect(guidanceFor(p3, 'src/web/page.ts')).toEqual([])
+  })
+
+  it.each([
+    ['reviews:\n  high_level_summary: false', 'off'],
+    ['reviews:\n  high_level_summary_in_walkthrough: true', 'walkthrough'],
+    [
+      'reviews:\n  high_level_summary: true\n  high_level_summary_in_walkthrough: false',
+      'description',
+    ],
+    ['version: 3\nreviews:\n  output:\n    summary:\n      placement: description', 'description'],
+    ['version: 3\nreviews:\n  output:\n    summary:\n      placement: walkthrough', 'walkthrough'],
+    ['version: 3\nreviews:\n  output:\n    summary:\n      placement: off', 'off'],
+  ])('supports trusted CodeRabbit summary placement: %s', (yaml, value) => {
+    const policy = buildPolicy(new Map([['.coderabbit.yml', yaml]]))
+    expect(policy.settings).toContainEqual(
+      expect.objectContaining({ key: 'summaryPlacement', value }),
+    )
+    expect(policy.warnings).toEqual([])
+  })
+  it('keeps malformed placement directives out of the PR description', () => {
+    const policy = buildPolicy(
+      new Map([['.coderabbit.yaml', 'reviews:\n  high_level_summary_in_walkthrough: "false"']]),
+    )
+    expect(policy.settings).toContainEqual(
+      expect.objectContaining({ key: 'summaryPlacement', value: 'walkthrough' }),
+    )
+    expect(policy.warnings[0]).toContain('booleans')
+  })
+
+  it('selects .yaml over .yml and reports ignored settings', () => {
+    const p = buildPolicy(
+      new Map([
+        [
+          '.coderabbit.yaml',
+          'reviews:\n  poem: true\n  profile: loud\nchat:\n  auto_reply: true\n',
+        ],
+        ['.coderabbit.yml', 'reviews:\n  path_filters: ["!**"]\n'],
+      ]),
+    )
+    expect(p.errors).toEqual([])
+    expect(p.warnings).toEqual([
+      '.coderabbit.yml ignored because .coderabbit.yaml takes precedence',
+      '.coderabbit.yaml (CodeRabbit V2): ignored reviews.profile="loud" (expected chill | assertive)',
+      '.coderabbit.yaml (CodeRabbit V2): ignored unsupported setting reviews.poem',
+      '.coderabbit.yaml (CodeRabbit V2): ignored unsupported setting chat.auto_reply',
+    ])
+  })
+
+  it('blocks on anything that would change file access ambiguously', () => {
+    const cases: Array<[string, RegExp]> = [
+      ['version: "3"\n', /unsupported version "3"/],
+      ['version: 4\n', /unsupported version 4/],
+      ['reviews: [\n', /cannot parse YAML/],
+      ['reviews:\n  path_filters: "!dist/**"\n', /must be a list/],
+      ['reviews:\n  path_filters: ["", 3]\n', /invalid pattern/],
+      ['version: 3\nreviews:\n  path_filters: ["!x/**"]\n', /not valid for this version/],
+      ['a: 1\na: 2\n', /cannot parse YAML/],
+    ]
+    for (const [yaml, error] of cases) {
+      const p = buildPolicy(new Map([['.coderabbit.yaml', yaml]]))
+      expect(p.errors.join('\n'), yaml).toMatch(error)
+    }
+  })
+
+  it('excludes both Bun lock formats by default, but not unrelated names', () => {
+    const defaults = buildPolicy(new Map())
+    for (const name of ['bun.lock', 'web/bun.lock', 'web/bun.lockb']) {
+      expect(exclusionReason(defaults, name)).toMatch(/lock file/)
+    }
+    expect(exclusionReason(defaults, 'src/bun.lock.ts')).toBeUndefined()
+    const enabled = buildPolicy(
+      new Map([['.coderabbit.yaml', 'reviews:\n  path_filters: ["**/bun.lock"]\n']]),
+    )
+    expect(exclusionReason(enabled, 'web/bun.lock')).toBeUndefined()
+    expect(exclusionReason(enabled, 'web/bun.lockb')).toMatch(/lock file/)
+  })
+
+  it('re-includes a default exclusion only on an exact match', () => {
+    const exact = buildPolicy(
+      new Map([['.coderabbit.yaml', 'reviews:\n  path_filters: ["**/dist/**"]\n']]),
+    )
+    expect(exclusionReason(exact, 'pkg/dist/a.js')).toBeUndefined()
+    expect(exclusionReason(exact, 'src/a.ts')).toBeUndefined()
+    const narrower = buildPolicy(
+      new Map([['.coderabbit.yaml', 'reviews:\n  path_filters: ["pkg/dist/**"]\n']]),
+    )
+    expect(exclusionReason(narrower, 'pkg/dist/a.js')).toMatch(/generated/)
+    expect(exclusionReason(narrower, 'src/a.ts')).toMatch(/not matched by any include/)
+  })
+
+  it('never lets repository configuration re-include secrets', () => {
+    const p = buildPolicy(
+      new Map([
+        ['.coderabbit.yaml', 'reviews:\n  path_filters: ["**/.env", "**/*.pem"]\n'],
+        ['.rook.yaml', 'include: ["**/.env"]\n'],
+      ]),
+    )
+    expect(exclusionReason(p, '.env')).toMatch(/secret/)
+    expect(exclusionReason(p, 'certs/PROD.PEM')).toMatch(/secret/)
+  })
+
+  it('reads V3 instruction documents with scope and exclusions relative to their directory', () => {
+    const doc = `---\nid: svc\npaths: ["src/**"]\nexclude: ["**/*.test.ts"]\n---\nUse the service logger.\n`
+    const p = buildPolicy(
+      new Map([
+        ['services/api/.coderabbit/instructions/logging.md', doc],
+        ['.coderabbit/instructions/bad.md', '---\nid: x\nglobs: ["**"]\n---\nnope\n'],
+        ['.coderabbit/instructions/off.md', '---\nid: off\nenabled: false\n---\noff\n'],
+      ]),
+    )
+    expect(guidanceFor(p, 'services/api/src/a.ts').map((g) => g.text)).toEqual([
+      'Use the service logger.',
+    ])
+    expect(guidanceFor(p, 'services/api/src/a.test.ts')).toEqual([])
+    expect(guidanceFor(p, 'src/a.ts')).toEqual([])
+    expect(p.warnings).toEqual([
+      '.coderabbit/instructions/bad.md: ignored instruction document with unknown fields globs',
+    ])
+  })
+})
+
+describe('.rook.yaml and scoped guidance', () => {
+  it('can only reduce budgets and rejects unknown keys', () => {
+    const p = buildPolicy(
+      new Map([
+        [
+          '.rook.yaml',
+          'budget:\n  maxToolCalls: 10\n  maxRequests: 1000\nexclude: ["fixtures/**"]\nfoo: 1\n',
+        ],
+      ]),
+    )
+    expect(p.budget.maxToolCalls).toBe(10)
+    expect(p.budget.maxRequests).toBe(defaultBudget.maxRequests)
+    expect(p.warnings).toEqual([
+      '.rook.yaml: budget.maxRequests=1000 ignored; repositories can only reduce budgets',
+    ])
+    expect(p.errors).toEqual(['.rook.yaml: unknown key foo'])
+    expect(exclusionReason(p, 'fixtures/a.json')).toMatch(/\.rook\.yaml/)
+  })
+
+  it('scopes AGENTS.md, REVIEW.md and CLAUDE.md to their directory and deduplicates', () => {
+    const files = policyFiles([
+      'AGENTS.md',
+      'pkg/a/CLAUDE.md',
+      'pkg/a/REVIEW.md',
+      'pkg/b/AGENTS.md',
+      'node_modules/x/AGENTS.md',
+      'README.md',
+      '.coderabbit/instructions/README.md',
+    ])
+    expect(files).toEqual([
+      'AGENTS.md',
+      'pkg/a/CLAUDE.md',
+      'pkg/a/REVIEW.md',
+      'pkg/b/AGENTS.md',
+      'node_modules/x/AGENTS.md',
+    ])
+    const p = buildPolicy(
+      new Map([
+        ['AGENTS.md', 'Root rule.'],
+        ['pkg/a/CLAUDE.md', 'Root rule.'],
+        ['pkg/a/REVIEW.md', 'A rule.'],
+        ['pkg/b/AGENTS.md', 'B rule.'],
+        ['node_modules/x/AGENTS.md', 'Vendored rule.'],
+      ]),
+    )
+    expect(guidanceFor(p, 'pkg/a/x.ts').map((g) => [g.source, g.text])).toEqual([
+      ['pkg/a/CLAUDE.md', 'Root rule.'],
+      ['pkg/a/REVIEW.md', 'A rule.'],
+    ])
+    expect(guidanceFor(p, 'pkg/b/x.ts').map((g) => g.text)).toEqual(['B rule.'])
+    expect(guidanceFor(p, 'other.ts').map((g) => g.text)).toEqual([])
+    expect(p.guidance.some((g) => g.text === 'Vendored rule.')).toBe(false)
+  })
+
+  it('explains the effective policy with provenance', () => {
+    const p = buildPolicy(new Map([['.coderabbit.yaml', v2]]))
+    const lines = explainPolicyLines(p, 'src/generated/x.ts')
+    expect(lines).toContain(
+      '  exclude **/generated/**  [.coderabbit.yaml (CodeRabbit V2) reviews.path_filters]',
+    )
+    expect(lines.at(-1)).toBe(
+      'path src/generated/x.ts: excluded: excluded by path filter (**/generated/** from .coderabbit.yaml (CodeRabbit V2) reviews.path_filters)',
+    )
+  })
+})

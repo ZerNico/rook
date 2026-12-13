@@ -1,0 +1,216 @@
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { KeyRoundIcon, LogOutIcon, MountainIcon, PaletteIcon, UserIcon } from 'lucide-react'
+import { PageBody, PageHeader } from '../../components/shell'
+import { ReviewLimits } from '../../components/review-limits'
+import { ErrorPanel } from '../../components/route-states'
+import { Sheet, SheetRow, SheetSection } from '../../components/settings-sheet'
+import { Button } from '../../components/ui/button'
+import { Kbd } from '../../components/ui/kbd'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select'
+import { Spinner } from '../../components/ui/spinner'
+import { Switch } from '../../components/ui/switch'
+import { errorMessage } from '../../lib/api'
+import { setLandscape, useLandscape } from '../../lib/landscape'
+import { statusQuery, useAuthMutations } from '../../lib/queries'
+import { setTheme, useThemePref } from '../../lib/theme'
+import type { ThemePref } from '../../lib/theme'
+
+export const Route = createFileRoute('/_app/settings')({
+  component: SettingsPage,
+})
+
+const THEMES: Array<{ value: ThemePref; label: string }> = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+]
+
+const isThemePref = (v: unknown): v is ThemePref => THEMES.some((t) => t.value === v)
+
+function SettingsPage() {
+  const status = useQuery(statusQuery)
+  const pref = useThemePref()
+  const landscape = useLandscape()
+  const { logout } = useAuthMutations()
+  const s = status.data
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <PageHeader title="Settings" />
+      <PageBody>
+        {status.isError && !s ? (
+          <ErrorPanel error={status.error} onRetry={() => void status.refetch()} />
+        ) : (
+          <>
+            <SheetSection title="Appearance">
+              <Sheet>
+                <SheetRow icon={PaletteIcon} title="Theme">
+                  <Select
+                    items={THEMES}
+                    value={pref}
+                    onValueChange={(v) => {
+                      if (isThemePref(v)) {
+                        setTheme(v)
+                      }
+                    }}
+                  >
+                    <SelectTrigger aria-label="Theme" className="h-9 w-36">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {THEMES.map((t) => (
+                        <SelectItem key={t.value} value={t.value}>
+                          {t.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </SheetRow>
+                <SheetRow
+                  icon={MountainIcon}
+                  title="Landscape"
+                  description="Show it above the review inbox."
+                >
+                  <Switch
+                    aria-label="Landscape"
+                    checked={landscape}
+                    onCheckedChange={(v) => setLandscape(Boolean(v))}
+                  />
+                </SheetRow>
+              </Sheet>
+              <p className="mt-2 text-[0.8rem] text-muted-foreground">
+                Stored in this browser. Press <Kbd>?</Kbd> for keyboard shortcuts.
+              </p>
+            </SheetSection>
+
+            <SheetSection title="Review limits">
+              <ReviewLimits />
+            </SheetSection>
+
+            <SheetSection title="GitHub">
+              <Sheet>
+                <SheetRow
+                  icon={KeyRoundIcon}
+                  title={s?.github ? 'GitHub App connected' : 'GitHub App not connected'}
+                  description={
+                    s?.github ? (
+                      <>
+                        <span className="font-mono">{s.github.slug}</span> · App ID {s.github.appId}
+                      </>
+                    ) : (
+                      'Connect an App to review pull requests from GitHub.'
+                    )
+                  }
+                >
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    render={<Link to="/repositories" search={{}} />}
+                  >
+                    {s?.github ? 'Manage repositories' : 'Connect a GitHub App'}
+                  </Button>
+                </SheetRow>
+              </Sheet>
+            </SheetSection>
+
+            <SheetSection title="Account">
+              <Sheet>
+                <SheetRow
+                  icon={UserIcon}
+                  title={<span className="font-mono">{s?.username ?? '–'}</span>}
+                  description={
+                    s?.mode === 'trusted-proxy'
+                      ? 'Signed in through your authentication proxy. Sign out there.'
+                      : 'Local administrator account'
+                  }
+                >
+                  {s?.mode === 'local' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={logout.isPending}
+                      onClick={() => logout.mutate()}
+                    >
+                      {logout.isPending ? <Spinner /> : <LogOutIcon data-icon="inline-start" />}
+                      Sign out
+                    </Button>
+                  )}
+                </SheetRow>
+              </Sheet>
+              {logout.isError && (
+                <p role="alert" className="mt-2 text-[0.84rem] text-destructive">
+                  {errorMessage(logout.error)}
+                </p>
+              )}
+            </SheetSection>
+            <BuildInfo />
+          </>
+        )}
+      </PageBody>
+    </div>
+  )
+}
+
+function BuildInfo() {
+  const build = import.meta.env.ROOK_BUILD
+  if (!build) {
+    return null
+  }
+  const origin = build.repository ? `https://github.com/${build.repository}` : undefined
+  const label =
+    build.channel === 'release'
+      ? `v${build.version}`
+      : `v${build.version} · ${build.channel}${build.sha ? ' ' + build.sha.slice(0, 7) : ''}`
+  return (
+    <footer className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-2 text-[.82rem] text-muted-foreground">
+      <span>
+        Rook <span className="font-mono">{label}</span>
+      </span>
+      <a
+        className="hover:underline"
+        href={import.meta.env.DEV ? 'https://www.gnu.org/licenses/agpl-3.0.html' : '/LICENSE.txt'}
+        target="_blank"
+        rel="noreferrer"
+      >
+        AGPL-3.0
+      </a>
+      {origin && (
+        <>
+          <a
+            className="hover:underline"
+            href={build.sha ? `${origin}/tree/${build.sha}` : origin}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Source code
+          </a>
+          {build.channel === 'release' && (
+            <a
+              className="hover:underline"
+              href={`${origin}/releases/tag/v${build.version}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Release notes
+            </a>
+          )}
+          <a
+            className="text-primary hover:underline"
+            href={`${origin}/releases/latest`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Check for updates ↗
+          </a>
+        </>
+      )}
+    </footer>
+  )
+}

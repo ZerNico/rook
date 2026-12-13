@@ -1,0 +1,540 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { Schema } from 'effect'
+import { RepositoryFlags } from '@rook/api'
+import type { Provider, Repository, ReviewSettings, Snapshot, Status } from '@rook/core'
+import { createAppRouter } from '../router'
+import {
+  FakeEventSource,
+  installBrowserStubs,
+  jsonResponse,
+  requestBody,
+  requestUrl,
+} from '../test/dom'
+
+const DescriptionSummaryBody = Schema.Struct({
+  descriptionSummary: Schema.Boolean,
+  summaryDisabled: Schema.optionalKey(Schema.Boolean),
+})
+
+const connected: Status = {
+  auth: 'authenticated',
+  mode: 'local',
+  username: 'operator',
+  github: { appId: '4242', slug: 'rook-app' },
+}
+
+const repo = (over: Partial<Repository> & Pick<Repository, 'id' | 'fullName'>): Repository => ({
+  installationId: 1,
+  enabled: false,
+  publish: false,
+  ...over,
+})
+
+const provider = (over: Partial<Provider> & Pick<Provider, 'id' | 'name'>): Provider => ({
+  baseUrl: 'https://llm.example.com/v1',
+  model: 'm-large',
+  hasKey: true,
+  ...over,
+})
+
+const settings: ReviewSettings = {
+  wallSeconds: { value: 600, source: 'default' },
+  maxRequests: { value: 40, source: 'default' },
+  maxToolCalls: { value: 80, source: 'default' },
+  maxFindings: { value: 10, source: 'default' },
+  maxFiles: { value: 200, source: 'default' },
+  maxTokens: { value: 400_000, source: 'default' },
+}
+
+interface World {
+  status: Status
+  repositories: Array<Repository>
+  providers: Array<Provider>
+  patches: Array<{ id: string; flags: unknown }>
+  descriptionPatches: Array<{ id: string; body: unknown }>
+  /** Provider ids made the default for automatic reviews. */
+  defaulted: Array<string>
+  /** Makes the description-summary endpoint fail. */
+  failDescription?: boolean
+}
+
+function mount(path: string, world: Partial<World> = {}) {
+  const state: World = {
+    status: connected,
+    repositories: [],
+    providers: [],
+    patches: [],
+    descriptionPatches: [],
+    defaulted: [],
+    ...world,
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input)
+      const method = init?.method ?? 'GET'
+      if (url === '/api/status') {
+        return jsonResponse(state.status)
+      }
+      if (url.startsWith('/api/snapshot')) {
+        const snapshot: Snapshot = {
+          cursor: 1,
+          reviews: [],
+          repositories: state.repositories,
+          providers: state.providers,
+        }
+        return jsonResponse(snapshot)
+      }
+      if (url === '/api/settings') {
+        return jsonResponse(settings)
+      }
+      const makeDefault = /^\/api\/providers\/([^/]+)\/default$/.exec(url)
+      if (method === 'POST' && makeDefault) {
+        const id = decodeURIComponent(makeDefault[1] ?? '')
+        const chosen = state.providers.find((p) => p.id === id)
+        if (!chosen) {
+          return jsonResponse({ error: 'missing' }, 404)
+        }
+        state.defaulted.push(id)
+        // The first saved provider is the default for automatic reviews.
+        state.providers = [chosen, ...state.providers.filter((p) => p.id !== id)]
+        return jsonResponse(chosen)
+      }
+      const summary = /^\/api\/repositories\/([^/]+)\/description-summary$/.exec(url)
+      if (method === 'PATCH' && summary) {
+        if (state.failDescription) {
+          return jsonResponse({ error: 'Rook could not save that.' }, 409)
+        }
+        const id = decodeURIComponent(summary[1] ?? '')
+        const body = requestBody(init, DescriptionSummaryBody)
+        state.descriptionPatches.push({ id, body })
+        const index = state.repositories.findIndex((r) => r.id === id)
+        const current = state.repositories[index]
+        if (!current || !body) {
+          return jsonResponse({ error: 'missing' }, 404)
+        }
+        const { summaryDisabled: _previous, ...rest } = current
+        const next = {
+          ...rest,
+          descriptionSummary: body.descriptionSummary,
+          ...(body.summaryDisabled ? { summaryDisabled: true } : null),
+        }
+        state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
+        return jsonResponse(next)
+      }
+      const patch = /^\/api\/repositories\/([^/]+)$/.exec(url)
+      if (method === 'PATCH' && patch) {
+        const id = decodeURIComponent(patch[1] ?? '')
+        const flags = requestBody(init, RepositoryFlags)
+        state.patches.push({ id, flags })
+        const next = state.repositories.find((r) => r.id === id)
+        return next ? jsonResponse({ ...next, ...flags }) : jsonResponse({ error: 'missing' }, 404)
+      }
+      return jsonResponse({ error: `unmocked ${method} ${url}` }, 500)
+    }),
+  )
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider
+        router={createAppRouter(qc, createMemoryHistory({ initialEntries: [path] }))}
+      />
+    </QueryClientProvider>,
+  )
+  return state
+}
+
+beforeEach(() => {
+  installBrowserStubs({ desktop: true })
+  FakeEventSource.instances = []
+  vi.stubGlobal('EventSource', FakeEventSource)
+  window.localStorage.clear()
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const widgets = repo({ id: 'r1', fullName: 'acme/widgets' })
+const gadgets = repo({ id: 'r2', fullName: 'acme/gadgets', enabled: true })
+const poster = repo({ id: 'r3', fullName: 'acme/poster', enabled: true, publish: true })
+
+const modeFor = (name: string) => screen.findByRole('combobox', { name: `Reviews for ${name}` })
+const settingsFor = (name: string) => screen.findByRole('group', { name: `Settings for ${name}` })
+const choose = async (select: HTMLElement, option: RegExp) => {
+  fireEvent.keyDown(select, { key: 'ArrowDown' })
+  fireEvent.click(await screen.findByRole('option', { hidden: true, name: option }))
+}
+
+describe('Repositories', () => {
+  it('asks for a GitHub App before anything else when none is connected', async () => {
+    mount('/repositories', {
+      status: { auth: 'authenticated', mode: 'local', username: 'operator' },
+    })
+    expect(await screen.findByRole('heading', { name: 'Connect a GitHub App' })).toBeTruthy()
+    expect(screen.getByLabelText('App ID')).toBeTruthy()
+    // Registration is three steps, ending at the form.
+    const steps = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(steps).toEqual([
+      'Register an App on GitHub',
+      'Generate a private key and install the App',
+      'Paste the App ID and key',
+    ])
+    expect(screen.getByRole('link', { name: /Register read-only App/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /sync from github/i })).toBeNull()
+    expect(screen.queryByLabelText('Filter repositories')).toBeNull()
+  })
+
+  it('shows one mode select per repository, with no switches, and filters by name', async () => {
+    mount('/repositories', { repositories: [widgets, gadgets, poster] })
+    const list = await screen.findByRole('list', { name: 'Repositories' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByText('3 connected')).toBeTruthy()
+    expect(screen.getByText('Connected as')).toBeTruthy()
+    // Manual, private and posting are visibly different, and none is a native select or a switch.
+    expect((await modeFor('acme/widgets')).textContent).toContain('Manual only')
+    expect((await modeFor('acme/gadgets')).textContent).toContain('Automatic · Private')
+    expect((await modeFor('acme/poster')).textContent).toContain('Automatic · Publish to GitHub')
+    expect(within(list).getAllByRole('combobox')).toHaveLength(6)
+    expect(within(list).queryAllByRole('switch')).toHaveLength(0)
+    expect(document.querySelector('select')).toBeNull()
+    expect(screen.getByRole('link', { name: 'New review for acme/widgets' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'View reviews for acme/widgets' })).toBeTruthy()
+    expect(screen.getAllByText('Summary placement')).toHaveLength(3)
+    const filter = screen.getByLabelText('Filter repositories')
+    fireEvent.change(filter, { target: { value: 'GADG' } })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(list).getByText('acme/gadgets')).toBeTruthy()
+    expect(screen.getByText('1 of 3 shown')).toBeTruthy()
+
+    fireEvent.change(filter, { target: { value: 'nothing-like-this' } })
+    expect(screen.queryByRole('list', { name: 'Repositories' })).toBeNull()
+    expect(screen.getByText('No matching repositories.')).toBeTruthy()
+  })
+
+  it('turns on automatic private reviews without enabling posting', async () => {
+    const world = mount('/repositories', { repositories: [widgets] })
+    await choose(await modeFor('acme/widgets'), /^Automatic · Private/)
+    await waitFor(() => expect(world.patches).toHaveLength(1))
+    expect(world.patches[0]).toEqual({ id: 'r1', flags: { enabled: true, publish: false } })
+    expect(screen.queryByText('Let Rook post on this repository?')).toBeNull()
+  })
+
+  it('needs explicit confirmation before a repository may post', async () => {
+    const world = mount('/repositories', { repositories: [gadgets] })
+    const mode = await modeFor('acme/gadgets')
+
+    await choose(mode, /^Automatic · Publish to GitHub/)
+    expect(await screen.findByText('Let Rook post on this repository?')).toBeTruthy()
+    expect(screen.getByText(/The PR description won’t change/)).toBeTruthy()
+    expect(world.patches).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }))
+    await waitFor(() => expect(screen.queryByText('Let Rook post on this repository?')).toBeNull())
+    expect(world.patches).toEqual([])
+    expect(mode.textContent).toContain('Automatic · Private')
+
+    await choose(mode, /^Automatic · Publish to GitHub/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow posting', hidden: true }))
+    await waitFor(() => expect(world.patches).toHaveLength(1))
+    expect(world.patches[0]).toEqual({ id: 'r2', flags: { enabled: true, publish: true } })
+  })
+
+  it('explains the default PR description edit before enabling automatic posting', async () => {
+    const world = mount('/repositories', {
+      repositories: [{ ...widgets, descriptionSummary: true }],
+    })
+    await choose(await modeFor('acme/widgets'), /^Automatic · Publish to GitHub/)
+    expect(await screen.findByText('Let Rook post on this repository?')).toBeTruthy()
+    expect(screen.getByText(/add or update its summary section in the PR description/)).toBeTruthy()
+    expect(world.patches).toEqual([])
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow posting', hidden: true }))
+    await waitFor(() => expect(world.patches).toHaveLength(1))
+    expect(world.patches[0]).toEqual({ id: 'r1', flags: { enabled: true, publish: true } })
+  })
+
+  it('stops posting at once when leaving publish, and posting never survives manual', async () => {
+    const world = mount('/repositories', { repositories: [poster] })
+    await choose(await modeFor('acme/poster'), /^Automatic · Private/)
+    await waitFor(() => expect(world.patches).toHaveLength(1))
+    expect(world.patches[0]).toEqual({ id: 'r3', flags: { enabled: true, publish: false } })
+  })
+
+  it('turns everything off with Manual only, never leaving posting on', async () => {
+    const world = mount('/repositories', { repositories: [poster] })
+    await choose(await modeFor('acme/poster'), /^Manual only/)
+    await waitFor(() => expect(world.patches).toHaveLength(1))
+    expect(world.patches[0]).toEqual({ id: 'r3', flags: { enabled: false, publish: false } })
+  })
+
+  it('opens the filters editor directly from the repository', async () => {
+    const world = mount('/repositories', {
+      repositories: [
+        widgets,
+        repo({ id: 'r4', fullName: 'acme/filtered', pathFilters: ['src/**', '!**/*.snap'] }),
+      ],
+    })
+    const panel = await settingsFor('acme/filtered')
+    expect(panel.textContent).toContain('2 path filters')
+    expect(within(panel).getByText('Path filters')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /^Edit path filters for/ })).toHaveLength(2)
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'Edit path filters for acme/filtered' }),
+    )
+    const box = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Patterns',
+      hidden: true,
+    })
+    expect(box.value).toBe('src/**\n!**/*.snap')
+    // Opening the editor never touches the posting flags.
+    expect(world.patches).toEqual([])
+  })
+})
+
+const placementFor = async (name: string) => {
+  const panel = await settingsFor(name)
+  return within(panel).getByRole('combobox', { name: 'Summary placement' })
+}
+
+describe('Repositories: summary placement', () => {
+  const dialogTitle = 'Add the summary to PR descriptions?'
+
+  it('keeps legacy repositories comment-only and shows each stored state independently of posting', async () => {
+    mount('/repositories', {
+      repositories: [
+        widgets,
+        poster,
+        repo({ id: 'r5', fullName: 'acme/described', descriptionSummary: true }),
+        repo({ id: 'r6', fullName: 'acme/quiet', enabled: true, summaryDisabled: true }),
+      ],
+    })
+    // Absent means the walkthrough comment, usable even though auto-review and posting are off.
+    const off = await placementFor('acme/widgets')
+    expect(off.textContent).toContain('Walkthrough comment')
+    expect(off.hasAttribute('disabled') || off.getAttribute('aria-disabled') === 'true').toBe(false)
+    expect(screen.getAllByText(/One updatable comment/).length).toBeGreaterThan(0)
+    expect((await placementFor('acme/poster')).textContent).toContain('Walkthrough comment')
+    expect((await placementFor('acme/described')).textContent).toContain('PR description')
+    expect((await placementFor('acme/quiet')).textContent).toContain('Disabled')
+    expect((await modeFor('acme/poster')).textContent).toContain('Publish to GitHub')
+  })
+
+  it('asks for explicit confirmation, explaining scope, before PR description edits turn on', async () => {
+    const world = mount('/repositories', { repositories: [widgets] })
+    const control = await placementFor('acme/widgets')
+
+    await choose(control, /^PR description/)
+    expect(await screen.findByText(dialogTitle)).toBeTruthy()
+    const dialog = screen.getByRole('dialog', { hidden: true })
+    const text = dialog.textContent ?? ''
+    expect(text).toContain('acme/widgets')
+    expect(text).toContain('only when a review is published')
+    expect(text).toContain('only its own marked section')
+    expect(text).toContain('never turns on automatic posting')
+    expect(text).toContain('leaves the text already in descriptions as it is')
+    expect(world.descriptionPatches).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }))
+    await waitFor(() => expect(screen.queryByText(dialogTitle)).toBeNull())
+    expect(world.descriptionPatches).toEqual([])
+    expect(control.textContent).toContain('Walkthrough comment')
+  })
+
+  it('saves only the placement and shows the stored state', async () => {
+    const world = mount('/repositories', { repositories: [gadgets] })
+    await choose(await placementFor('acme/gadgets'), /^PR description/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on', hidden: true }))
+    await waitFor(() => expect(world.descriptionPatches).toHaveLength(1))
+    // summaryDisabled is omitted, not sent as false.
+    expect(world.descriptionPatches[0]).toEqual({ id: 'r2', body: { descriptionSummary: true } })
+    // Never touches the auto-review or posting flags.
+    expect(world.patches).toEqual([])
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Summary placement' }).textContent).toContain(
+        'PR description',
+      ),
+    )
+    await waitFor(() => expect(screen.queryByText(dialogTitle)).toBeNull())
+    expect((await modeFor('acme/gadgets')).textContent).toContain('Automatic · Private')
+  })
+
+  it('disables only the high-level summary, without a confirmation or touching posting', async () => {
+    const world = mount('/repositories', { repositories: [poster] })
+    await choose(await placementFor('acme/poster'), /^Disabled/)
+    await waitFor(() => expect(world.descriptionPatches).toHaveLength(1))
+    expect(world.descriptionPatches[0]).toEqual({
+      id: 'r3',
+      body: { descriptionSummary: false, summaryDisabled: true },
+    })
+    expect(screen.queryByText(dialogTitle)).toBeNull()
+    expect(world.patches).toEqual([])
+    await waitFor(() => expect(screen.getByText(/Inline comments still post/)).toBeTruthy())
+    // Posting stays on.
+    expect((await modeFor('acme/poster')).textContent).toContain('Publish to GitHub')
+  })
+
+  it('returns to the walkthrough comment at once, clearing the description setting', async () => {
+    const world = mount('/repositories', {
+      repositories: [{ ...poster, descriptionSummary: true }],
+    })
+    await choose(await placementFor('acme/poster'), /^Walkthrough comment/)
+    await waitFor(() => expect(world.descriptionPatches).toHaveLength(1))
+    expect(world.descriptionPatches[0]).toEqual({ id: 'r3', body: { descriptionSummary: false } })
+    expect(screen.queryByText(dialogTitle)).toBeNull()
+    expect(world.patches).toEqual([])
+    await waitFor(() =>
+      expect(screen.getAllByText(/One updatable comment/).length).toBeGreaterThan(0),
+    )
+  })
+
+  it('leaving Disabled for the description still asks first', async () => {
+    const world = mount('/repositories', {
+      repositories: [repo({ id: 'r6', fullName: 'acme/quiet', summaryDisabled: true })],
+    })
+    await choose(await placementFor('acme/quiet'), /^PR description/)
+    expect(await screen.findByText(dialogTitle)).toBeTruthy()
+    expect(world.descriptionPatches).toEqual([])
+  })
+
+  it('keeps the old placement and shows the error when saving fails', async () => {
+    const world = mount('/repositories', { repositories: [widgets], failDescription: true })
+    const control = await placementFor('acme/widgets')
+    await choose(control, /^PR description/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on', hidden: true }))
+    const alert = await within(screen.getByRole('dialog', { hidden: true })).findByRole('alert', {
+      hidden: true,
+    })
+    expect(alert.textContent).toContain('Rook could not save that.')
+    expect(world.descriptionPatches).toEqual([])
+    expect(control.textContent).toContain('Walkthrough comment')
+  })
+})
+
+describe('Providers', () => {
+  it('lists each provider with its model limits, values and sources, and marks the default', async () => {
+    mount('/providers', {
+      providers: [
+        provider({ id: 'p1', name: 'Main' }),
+        provider({
+          id: 'p2',
+          name: 'Local',
+          baseUrl: 'http://localhost:11434/v1',
+          hasKey: false,
+          contextWindowTokens: 65_536,
+        }),
+      ],
+    })
+    const list = await screen.findByRole('list', { name: 'Providers' })
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('Default')).toBeTruthy()
+    expect(within(rows[1]).queryByText('Default')).toBeNull()
+    // Model, host and context are the whole summary; input and output details live in the editor.
+    expect(rows[0].textContent).toContain('m-large')
+    expect(rows[0].textContent).toContain('llm.example.com')
+    expect(rows[0].textContent).toContain('32,768 context · default')
+    expect(rows[1].textContent).toContain('localhost:11434')
+    expect(rows[1].textContent).toContain('65,536 context · manual')
+    for (const row of rows) {
+      expect(row.textContent).not.toMatch(/Output reserve|Input|Key saved/)
+    }
+    expect(within(rows[0]).queryByText('No key')).toBeNull()
+    expect(within(rows[1]).getByText('No key')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Edit Main' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete Local' })).toBeTruthy()
+    expect(within(rows[0]).getByRole('button', { name: 'Test' })).toBeTruthy()
+    // Only a provider that is not the default can be promoted.
+    expect(within(rows[0]).queryByRole('button', { name: /^Make .* the default$/ })).toBeNull()
+    expect(within(rows[1]).getByRole('button', { name: 'Make Local the default' })).toBeTruthy()
+  })
+
+  it('confirms the destination for code before another provider becomes the default', async () => {
+    const world = mount('/providers', {
+      providers: [
+        provider({ id: 'p1', name: 'Main' }),
+        provider({
+          id: 'p2',
+          name: 'Local',
+          baseUrl: 'http://localhost:11434/v1',
+          model: 'llama-local',
+        }),
+      ],
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Make Local the default' }))
+    expect(await screen.findByText('Make Local the default?')).toBeTruthy()
+    const dialog = screen.getByRole('dialog', { hidden: true })
+    const text = dialog.textContent ?? ''
+    expect(text).toContain('Automatic reviews will send selected code to localhost:11434')
+    expect(text).toContain('llama-local')
+    expect(text).toContain('instead of llm.example.com')
+    expect(world.defaulted).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }))
+    await waitFor(() => expect(screen.queryByText('Make Local the default?')).toBeNull())
+    expect(world.defaulted).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Make Local the default' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Make default', hidden: true }))
+    await waitFor(() => expect(world.defaulted).toEqual(['p2']))
+    // The snapshot is refetched: Local now leads the list and carries the Default chip.
+    await waitFor(() => {
+      const rows = within(screen.getByRole('list', { name: 'Providers' })).getAllByRole('listitem')
+      expect(rows[0].textContent).toContain('Local')
+      expect(within(rows[0]).getByText('Default')).toBeTruthy()
+    })
+    await waitFor(() => expect(screen.queryByText('Make Local the default?')).toBeNull())
+  })
+
+  it('offers adding the first provider when there are none', async () => {
+    mount('/providers')
+    expect(await screen.findByText('No providers yet')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add provider' })).toBeTruthy()
+  })
+})
+
+describe('Settings', () => {
+  it('chooses the theme with a UI SDK select, never a native one', async () => {
+    mount('/settings')
+    const theme = await screen.findByRole('combobox', { name: 'Theme' })
+    expect(theme.tagName).not.toBe('SELECT')
+    expect(document.querySelector('select')).toBeNull()
+  })
+
+  it('shows and stores the landscape preference', async () => {
+    mount('/settings')
+    const landscape = await screen.findByRole('switch', { name: 'Landscape' })
+    expect(landscape.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(landscape)
+    await waitFor(() => expect(landscape.getAttribute('aria-checked')).toBe('false'))
+    expect(window.localStorage.getItem('rook:landscape')).toBe('hidden')
+    fireEvent.click(landscape)
+    await waitFor(() => expect(landscape.getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('keeps posting per repository: there is no global posting or shortcut toggle', async () => {
+    mount('/settings')
+    await screen.findByRole('form', { name: 'Review limits' })
+    expect(screen.queryByRole('switch', { name: /post/i })).toBeNull()
+    expect(screen.queryByRole('switch', { name: /shortcut/i })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Manage repositories' })).toBeTruthy()
+    expect(screen.getByText('Local administrator account')).toBeTruthy()
+  })
+
+  it('points to the shortcut help once instead of repeating the shortcut table', async () => {
+    mount('/settings')
+    await screen.findByRole('form', { name: 'Review limits' })
+    expect(screen.getByText(/for keyboard shortcuts/)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Keyboard' })).toBeNull()
+    expect(screen.queryByText('Open the command palette')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Data flow' })).toBeNull()
+  })
+
+  it('keeps sign-out in Settings for the local account', async () => {
+    mount('/settings')
+    expect(await screen.findByRole('button', { name: 'Sign out' })).toBeTruthy()
+  })
+})

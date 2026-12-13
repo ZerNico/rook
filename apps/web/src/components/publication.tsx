@@ -1,0 +1,241 @@
+import { useId, useState } from 'react'
+import type { Publication } from '@rook/core'
+import { CheckIcon, FileTextIcon, LockIcon, TriangleAlertIcon } from 'lucide-react'
+import { RookMark } from './brand'
+import { Markdown } from '../lib/markdown'
+import { anchorState, lineText } from '../lib/diff'
+import type { DiffFile } from '../lib/diff'
+import { plural } from '../lib/format'
+import { hasDescription } from '../lib/publish'
+import { cn } from '../lib/utils'
+
+/**
+ * What Rook would post to GitHub, rendered from the same publication plan the publisher uses.
+ * A preview never writes; this view says so and checks each anchor against the actual diff.
+ */
+export function PublicationPreview({
+  appSlug,
+  publication,
+  files,
+  preview,
+}: {
+  publication: Publication
+  appSlug?: string
+  files: Array<DiffFile>
+  preview: boolean
+}) {
+  const [raw, setRaw] = useState(false)
+  const [rawDescription, setRawDescription] = useState(false)
+  const descriptionHeading = useId()
+  const commentHeading = useId()
+  // Only a non-blank description is a second write; absent keeps the comment-only preview.
+  const description = hasDescription(publication) ? publication.description : undefined
+  const grouped = new Map<string, Publication['comments']>()
+  for (const c of publication.comments) {
+    grouped.set(c.path, [...(grouped.get(c.path) ?? []), c])
+  }
+  const unanchored = publication.comments.filter(
+    (c) => files.length > 0 && anchorState(files, c.path, c.line) !== 'added',
+  )
+
+  return (
+    <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6">
+      <div className="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-[0.84rem] leading-snug">
+        <LockIcon aria-hidden className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
+        <p>
+          {preview
+            ? description
+              ? 'Private preview. Only Rook’s own section of the PR description will change.'
+              : 'Nothing here has been written to GitHub. Rook never approves or requests changes.'
+            : 'Review plan. GitHub may omit duplicate or outdated inline comments. See Activity for publication status.'}{' '}
+        </p>
+      </div>
+
+      {description !== undefined && (
+        <section className="mt-6" aria-labelledby={descriptionHeading}>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <h3 id={descriptionHeading} className="text-eyebrow text-muted-foreground">
+              PR description
+            </h3>
+            <FormatToggle
+              label="Description format"
+              raw={rawDescription}
+              onChange={setRawDescription}
+            />
+          </div>
+
+          <div
+            data-testid="description-preview"
+            className="overflow-hidden rounded-md border border-border"
+          >
+            <div className="flex items-center gap-2 border-b border-border bg-subtle px-3 py-1.5 text-[0.8rem]">
+              <FileTextIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              <span className="font-medium">Pull request description</span>
+              <span className="rounded-full border border-border px-1.5 text-[0.66rem] text-muted-foreground">
+                Rook’s section
+              </span>
+            </div>
+            <Body raw={rawDescription} source={description} />
+          </div>
+        </section>
+      )}
+
+      <section className="mt-6" aria-labelledby={commentHeading}>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <h3 id={commentHeading} className="text-eyebrow text-muted-foreground">
+            {description !== undefined ? 'Bot comment' : 'Summary comment'}
+          </h3>
+          <FormatToggle label="Summary format" raw={raw} onChange={setRaw} />
+        </div>
+        <CommentFrame appSlug={appSlug}>
+          <Body raw={raw} source={publication.body} />
+        </CommentFrame>
+      </section>
+
+      <section className="mt-8">
+        <h3 className="mb-2 text-eyebrow text-muted-foreground">
+          Inline comments{' '}
+          <span className="tnum text-muted-foreground/70">{publication.comments.length}</span>
+        </h3>
+        {publication.comments.length === 0 ? (
+          <p className="text-[0.88rem] text-muted-foreground">
+            No inline review would be posted. Supported findings without a reliable anchor appear in
+            the summary.
+          </p>
+        ) : (
+          <>
+            {unanchored.length > 0 && (
+              <p className="mb-3 flex items-start gap-1.5 text-[0.84rem] text-warning">
+                <TriangleAlertIcon aria-hidden className="mt-[2px] size-3.5 shrink-0" />
+                {plural(unanchored.length, 'comment')} would not anchor to an added line in this
+                diff. Review them before enabling posting.
+              </p>
+            )}
+            <div className="space-y-5">
+              {[...grouped].map(([path, comments]) => (
+                <div key={path}>
+                  <div
+                    className="mb-1.5 truncate font-mono text-[0.78rem] text-muted-foreground"
+                    title={path}
+                  >
+                    {path}
+                  </div>
+                  <div className="space-y-2.5">
+                    {comments.map((c, i) => (
+                      <InlineComment
+                        appSlug={appSlug}
+                        key={`${c.line}-${i}`}
+                        comment={c}
+                        files={files}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function FormatToggle({
+  label,
+  raw,
+  onChange,
+}: {
+  label: string
+  raw: boolean
+  onChange: (raw: boolean) => void
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex rounded-md bg-muted p-0.5 text-xs">
+      {(
+        [
+          ['Rendered', false],
+          ['Markdown', true],
+        ] as const
+      ).map(([name, value]) => (
+        <button
+          key={name}
+          type="button"
+          aria-pressed={raw === value}
+          onClick={() => onChange(value)}
+          className={cn(
+            'rounded-[3px] px-2 py-0.5 font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+            raw === value && 'bg-background text-foreground shadow-xs',
+          )}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function Body({ raw, source }: { raw: boolean; source: string }) {
+  return raw ? (
+    <pre className="overflow-x-auto px-3 py-2.5 font-mono text-[0.78rem] leading-relaxed whitespace-pre-wrap">
+      {source}
+    </pre>
+  ) : (
+    <div className="min-w-0 px-3 py-3 break-words">
+      <Markdown source={source} />
+    </div>
+  )
+}
+
+function CommentFrame({ children, appSlug }: { children: React.ReactNode; appSlug?: string }) {
+  return (
+    <div className="overflow-hidden rounded-md border border-border">
+      <div className="flex items-center gap-2 border-b border-border bg-subtle px-3 py-1.5 text-[0.8rem]">
+        <RookMark className="size-5" />
+        <span className="truncate font-medium">{appSlug ?? 'rook'}</span>
+        <span className="rounded-full border border-border px-1.5 text-[0.66rem] text-muted-foreground">
+          bot
+        </span>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function InlineComment({
+  appSlug,
+  comment,
+  files,
+}: {
+  appSlug?: string
+  comment: Publication['comments'][number]
+  files: Array<DiffFile>
+}) {
+  const state = files.length ? anchorState(files, comment.path, comment.line) : undefined
+  const code = lineText(files, comment.path, comment.line)
+  return (
+    <CommentFrame appSlug={appSlug}>
+      <div className="flex items-center gap-2 border-b border-border px-3 py-1 text-[0.74rem] text-muted-foreground">
+        <span className="font-mono">line {comment.line}</span>
+        {state === 'added' && (
+          <span className="ml-auto inline-flex items-center gap-1 text-success">
+            <CheckIcon aria-hidden className="size-3" /> anchors to an added line
+          </span>
+        )}
+        {state && state !== 'added' && (
+          <span className="ml-auto inline-flex items-center gap-1 text-warning">
+            <TriangleAlertIcon aria-hidden className="size-3" />
+            {state === 'context' ? 'unchanged line' : 'not in diff'}
+          </span>
+        )}
+      </div>
+      {code !== undefined && (
+        <pre className="overflow-x-auto border-b border-border bg-diff-add px-3 py-1 font-mono text-[0.74rem] leading-snug">
+          {code || ' '}
+        </pre>
+      )}
+      <div className="px-3 py-2.5">
+        <Markdown source={comment.body} className="text-[0.88rem]" />
+      </div>
+    </CommentFrame>
+  )
+}

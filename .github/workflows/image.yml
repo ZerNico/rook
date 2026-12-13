@@ -1,0 +1,100 @@
+name: Native image
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      revision:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+    outputs:
+      digest:
+        value: ${{ jobs.build.outputs.digest }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Validate release metadata
+        id: meta
+        env:
+          TAG: ${{ inputs.tag }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$REVISION" ]]
+          version="$(node -p 'require("./package.json").version')"
+          channel=edge
+          if [[ -n $TAG ]]; then
+            [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $TAG == "v$version" ]]
+            channel=release
+          else
+            version="edge-${REVISION:0:12}"
+          fi
+          {
+            echo "image=ghcr.io/${GITHUB_REPOSITORY,,}"
+            echo "version=$version"
+            echo "channel=$channel"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # No public tag yet. Smoke-test exactly this digest, not a second local build.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        id: push
+        with:
+          context: .
+          outputs: type=image,name=${{ steps.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            ROOK_BUILD_REPOSITORY=${{ github.repository }}
+            ROOK_BUILD_REVISION=${{ inputs.revision }}
+            ROOK_BUILD_CHANNEL=${{ steps.meta.outputs.channel }}
+          labels: |
+            org.opencontainers.image.title=Rook
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ inputs.revision }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+      - name: Verify the native production image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE@$DIGEST"
+          previous=()
+          if [[ -n $TAG ]]; then
+            prior=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+            if [[ -n $prior ]]; then
+              [[ $prior =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              docker pull "$IMAGE:${prior#v}"
+              previous+=("$IMAGE:${prior#v}")
+            fi
+          fi
+          bash scripts/smoke-image.sh "$IMAGE@$DIGEST" "${previous[@]}"

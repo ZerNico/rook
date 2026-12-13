@@ -1,0 +1,129 @@
+// A second look is not another coverage group. Keep the original file objects
+// and translate each new, local file number back to its original group.
+import type { ReviewStopCode } from '@rook/core'
+import { renderFile } from './diff'
+import type { FileDiff } from './diff'
+import type { Investigation } from './prompts'
+import type { ReviewGroup } from './planner'
+
+export interface CheckedGroup<P extends ReviewGroup> {
+  part: P
+  checked?: ReadonlySet<number>
+  stopped: ReviewStopCode | undefined
+  final: Investigation
+}
+
+export interface LostGroup<P extends ReviewGroup> {
+  part: P
+  reason: string
+  code: ReviewStopCode
+  error?: unknown
+  retry?: 'tool' | 'response'
+}
+
+type Target<P extends ReviewGroup> = {
+  part: P
+  checked: Set<number>
+  result?: CheckedGroup<P>
+  failure?: LostGroup<P>
+}
+
+export interface RetryBatch<P extends ReviewGroup> {
+  target: Target<P>
+  files: Array<FileDiff>
+  ids: Array<number>
+}
+
+/** Each pending entry appears at most once. Interleave original groups so that
+ * one broken response cannot use the entire retry allowance. Don't split a
+ * slice again here: a retry must be able to certify the same original entry. */
+export function recoveryBatches<P extends ReviewGroup>(
+  done: ReadonlyArray<CheckedGroup<P>>,
+  failed: ReadonlyArray<LostGroup<P>>,
+  maxBytes: number,
+  maxEntries: number,
+) {
+  const targets: Array<Target<P>> = []
+  for (const failure of failed) {
+    if (failure.retry) {
+      targets.push({ part: failure.part, failure, checked: new Set() })
+    }
+  }
+  for (const result of done) {
+    if (
+      result.stopped === 'needs-context' ||
+      result.stopped === 'invalid-output' ||
+      result.stopped === 'output'
+    ) {
+      targets.push({ part: result.part, checked: new Set(result.checked), result })
+    }
+  }
+  const waves: Array<Array<RetryBatch<P>>> = []
+  for (const target of targets) {
+    const cap = Math.max(1, Math.min(4, maxEntries, Math.ceil(target.part.files.length / 2)))
+    let wave = 0,
+      bytes = 0
+    let batch: RetryBatch<P> | undefined
+    for (const [index, file] of target.part.files.entries()) {
+      if (target.checked.has(index + 1)) {
+        continue
+      }
+      const cost = Buffer.byteLength(renderFile(file, 1)) + 2
+      if (!batch || batch.files.length >= cap || bytes + cost > maxBytes) {
+        batch = { target, files: [], ids: [] }
+        const row = waves[wave] ?? []
+        row.push(batch)
+        waves[wave++] = row
+        bytes = 0
+      }
+      batch.files.push(file)
+      batch.ids.push(index + 1)
+      bytes += cost
+    }
+  }
+  return waves.flat()
+}
+
+/** Merge new evidence without dropping earlier candidates or repeating already
+ * credited work. Preserve gaps, including when a later hunk succeeded first. */
+export function mergeRecovery<P extends ReviewGroup>(
+  batch: RetryBatch<P>,
+  answer: Omit<CheckedGroup<P>, 'part'>,
+  done: Array<CheckedGroup<P>>,
+  failed: Array<LostGroup<P>>,
+) {
+  const { target, ids } = batch
+  let recovered = 0
+  for (const [i, id] of ids.entries()) {
+    if (!answer.stopped || answer.checked?.has(i + 1)) {
+      target.checked.add(id)
+      recovered++
+    }
+  }
+  const old = target.result
+  const complete = target.checked.size === target.part.files.length
+  const final = old
+    ? {
+        summary: [old.final.summary, answer.final.summary].filter(Boolean).join('\n'),
+        walkthrough: [...old.final.walkthrough, ...answer.final.walkthrough],
+        candidates: [...old.final.candidates, ...answer.final.candidates],
+      }
+    : answer.final
+  if (!old && !recovered && !final.candidates.length) {
+    return 0
+  }
+  const result: CheckedGroup<P> = {
+    part: target.part,
+    checked: target.checked,
+    final,
+    stopped: complete ? undefined : 'needs-context',
+  }
+  if (old) {
+    done[done.indexOf(old)] = result
+  } else if (target.failure) {
+    failed.splice(failed.indexOf(target.failure), 1)
+    done.push(result)
+  }
+  target.result = result
+  return recovered
+}

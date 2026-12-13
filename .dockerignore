@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/coverage
+**/.git
+**/.env*
+**/*.secret
+**/*.key
+**/*.pem
+**/*.sqlite*
+**/*.db*
+**/.rook
+**/secrets
+**/data
+**/.cache
+**/.vite*
+**/test-results
+**/playwright-report

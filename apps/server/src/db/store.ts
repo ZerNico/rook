@@ -1,0 +1,1407 @@
+import { SqliteClient } from '@effect/sql-sqlite-node'
+import { hasCompleteCoverage } from '@rook/core'
+import type {
+  Activity,
+  AutoContinue,
+  ModelLimits,
+  Progress,
+  Phase,
+  Provider,
+  Repository,
+  Review,
+} from '@rook/core'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getColumns,
+  gt,
+  lt,
+  or,
+  inArray,
+  isNull,
+  ne,
+  notInArray,
+  sql,
+} from 'drizzle-orm'
+import { makeWithDefaults } from 'drizzle-orm/effect-sqlite-node'
+import { migrate } from 'drizzle-orm/effect-sqlite-node/migrator'
+import { Effect, Layer } from 'effect'
+import { fileURLToPath } from 'node:url'
+import {
+  DEAD_PHASES,
+  commands as commandsTable,
+  events as eventsTable,
+  githubApp as githubAppTable,
+  meta as metaTable,
+  providers as providersTable,
+  repositories as repositoriesTable,
+  reviews as reviewsTable,
+} from './schema'
+import type { Continuation, EventKind, SeriesProgress } from './schema'
+
+export const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url))
+
+const ACTIVE_PHASES: Array<Phase> = ['preparing', 'investigating', 'verifying', 'publishing']
+export const TERMINAL_PHASES: Array<Phase> = [
+  'completed',
+  'incomplete',
+  'failed',
+  'cancelled',
+  'superseded',
+]
+
+export type ReviewRow = typeof reviewsTable.$inferSelect
+export type { EventKind }
+export interface EventRow {
+  readonly id: number
+  readonly reviewId: string | null
+  readonly kind: EventKind
+}
+
+/** Meta key holding UI-set review limits as a JSON object. */
+const defaultProviderKey = 'settings.defaultProvider'
+const providerPriority = sql`CASE WHEN ${providersTable.id} = (SELECT value FROM meta WHERE key = ${defaultProviderKey}) THEN 0 ELSE 1 END`
+export const REVIEW_SETTINGS_KEY = 'settings.review'
+
+const now = () => new Date().toISOString()
+
+/** SQLite may hand back bigint for aggregates; keep JSON/SSE boundaries numeric. */
+export const toNumber = (value: unknown): number => {
+  if (typeof value === 'bigint') {
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new RangeError('integer exceeds safe range')
+    }
+    return Number(value)
+  }
+  if (typeof value === 'number') {
+    return value
+  }
+  if (value === null || value === undefined) {
+    return 0
+  }
+  return Number(value)
+}
+
+export type ProviderRow = typeof providersTable.$inferSelect
+
+/** Operator overrides of a provider row; unset columns are omitted. */
+export const manualLimits = (row: ProviderRow): ModelLimits => ({
+  ...(row.contextWindowTokens === null ? null : { contextWindowTokens: row.contextWindowTokens }),
+  ...(row.maxInputTokens === null ? null : { maxInputTokens: row.maxInputTokens }),
+  ...(row.maxOutputTokens === null ? null : { maxOutputTokens: row.maxOutputTokens }),
+})
+
+/** Endpoint-reported limits of a provider row; unset columns are omitted. */
+export const detectedLimits = (row: ProviderRow): ModelLimits => ({
+  ...(row.detectedContextWindowTokens === null
+    ? null
+    : { contextWindowTokens: row.detectedContextWindowTokens }),
+  ...(row.detectedMaxInputTokens === null ? null : { maxInputTokens: row.detectedMaxInputTokens }),
+  ...(row.detectedMaxOutputTokens === null
+    ? null
+    : { maxOutputTokens: row.detectedMaxOutputTokens }),
+})
+
+export const hasLimits = (limits: ModelLimits) => Object.keys(limits).length > 0
+
+const toRepository = (row: typeof repositoriesTable.$inferSelect): Repository => ({
+  id: row.id,
+  fullName: row.fullName,
+  installationId: toNumber(row.installationId),
+  enabled: row.enabled,
+  publish: row.publish,
+  ...(row.summaryDisabled ? { summaryDisabled: true } : null),
+  ...(row.descriptionSummary ? { descriptionSummary: true } : null),
+  ...(row.pathFilters && row.pathFilters.length > 0 ? { pathFilters: [...row.pathFilters] } : null),
+})
+
+/** Bound on the stored checkpoint; a larger one just makes the review non-continuable. */
+export const MAX_CHECKPOINT_JSON = 512 * 1024
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+/** Stored continuation, or undefined when absent or not a well-formed version 1 checkpoint. */
+export const continuationOf = (row: Pick<ReviewRow, 'continuation'>): Continuation | undefined => {
+  const stored: unknown = row.continuation
+  if (typeof stored !== 'object' || stored === null) {
+    return undefined
+  }
+  const { checkpoint: c, model, origin, pathFilters } = stored as Partial<Continuation>
+  if (
+    typeof model !== 'string' ||
+    typeof origin !== 'string' ||
+    !Array.isArray(pathFilters) ||
+    !pathFilters.every((f) => typeof f === 'string') ||
+    typeof c !== 'object' ||
+    c === null ||
+    c.version !== 1 ||
+    typeof c.key !== 'string' ||
+    !Array.isArray(c.files) ||
+    !c.files.every(
+      (f) => Array.isArray(f) && f.length === 2 && isCount(f[0]) && Number.isSafeInteger(f[1]),
+    ) ||
+    !isCount(c.completedFiles) ||
+    !isCount(c.totalFiles) ||
+    !isCount(c.reviewedLines) ||
+    typeof c.canContinue !== 'boolean'
+  ) {
+    return undefined
+  }
+  return { checkpoint: c, model, origin, pathFilters }
+}
+
+/** A run can be continued only from an incomplete result with a usable stored checkpoint. */
+export const continuable = (row: ReviewRow) =>
+  row.phase === 'incomplete' &&
+  row.series !== null &&
+  row.result !== null &&
+  continuationOf(row)?.checkpoint.canContinue === true
+
+const toActivity = (row: typeof eventsTable.$inferSelect): Activity => ({
+  phase: row.payload?.phase ?? 'queued',
+  message: row.payload?.message ?? '',
+  ...(row.payload?.tool ? { tool: row.payload.tool } : null),
+  ...(row.payload?.path ? { path: row.payload.path } : null),
+  ...(row.payload?.files ? { files: row.payload.files } : null),
+  ...(typeof row.payload?.completed === 'number' ? { completed: row.payload.completed } : null),
+  ...(typeof row.payload?.total === 'number' ? { total: row.payload.total } : null),
+  id: toNumber(row.id),
+  at: row.at,
+})
+
+/** Series link data resolved outside the row: the live child, if any. */
+type Next = string | undefined
+
+const toSeries = (row: ReviewRow, series: SeriesProgress, next: Next) => ({
+  pass: series.pass,
+  ...(row.parentId ? { previousId: row.parentId } : null),
+  ...(next ? { nextId: next } : null),
+  completedFiles: series.completedFiles,
+  totalFiles: series.totalFiles,
+  reviewedLines: series.reviewedLines,
+  priorFindings: series.priorFindings,
+  canContinue: next === undefined && continuable(row),
+})
+
+const toReview = (
+  row: ReviewRow,
+  activity: Array<Activity>,
+  detail: boolean,
+  next?: Next,
+): Review => ({
+  id: row.id,
+  repo: row.repo,
+  pr: row.pr,
+  phase: row.phase,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+  // The stored flag describes how the job started. Once the operator publishes
+  // it, expose its actual posting state, including pending and ambiguous writes.
+  preview: row.publication === 'none' && (row.preview || row.phase === 'completed'),
+  model: row.model,
+  ...(row.error ? { error: row.error } : null),
+  ...(row.result ? { result: row.result } : null),
+  activity,
+  ...(detail && row.diff !== null ? { diff: row.diff } : null),
+  ...(detail && row.policy ? { policy: row.policy } : null),
+  ...(row.series ? { series: toSeries(row, row.series, next) } : null),
+  ...(row.autoContinue ? { autoContinue: row.autoContinue } : null),
+})
+
+/** Bound on chain walks; automatic chains stop far earlier (see MAX_AUTO_PASSES in app.ts). */
+const MAX_CHAIN = 64
+
+export const makeStore = Effect.gen(function* () {
+  const db = yield* makeWithDefaults()
+  const client = yield* SqliteClient.SqliteClient
+
+  const append = (reviewId: string | null, kind: EventKind, payload?: Progress) =>
+    db
+      .insert(eventsTable)
+      .values({ reviewId, kind, payload: payload ?? null, at: now() })
+      .returning({ id: eventsTable.id })
+      .pipe(Effect.map((rows) => toNumber(rows[0]?.id)))
+
+  const activityFor = (reviewId: string) =>
+    db
+      .select()
+      .from(eventsTable)
+      .where(and(eq(eventsTable.reviewId, reviewId), eq(eventsTable.kind, 'activity')))
+      .orderBy(asc(eventsTable.id))
+      .pipe(Effect.map((rows) => rows.map(toActivity)))
+
+  const latestActivity = (q: Pick<typeof db, 'select'>, reviewIds: Array<string>) =>
+    reviewIds.length === 0
+      ? Effect.succeed(new Map<string, Activity>())
+      : q
+          .select()
+          .from(eventsTable)
+          .where(
+            inArray(
+              eventsTable.id,
+              q
+                .select({ id: sql<number>`max(${eventsTable.id})` })
+                .from(eventsTable)
+                .where(
+                  and(inArray(eventsTable.reviewId, reviewIds), eq(eventsTable.kind, 'activity')),
+                )
+                .groupBy(eventsTable.reviewId),
+            ),
+          )
+          .pipe(
+            Effect.map((rows) => new Map(rows.map((row) => [row.reviewId ?? '', toActivity(row)]))),
+          )
+
+  // Older zero-progress passes dropped their cursor even though the previous
+  // checkpoint was still valid. Reuse it only for the identical pinned change
+  // and cumulative totals. Never infer progress from a summary or skipped paths.
+  const restoreStalled = (q: Pick<typeof db, 'select'>, rows: Array<ReviewRow>) =>
+    Effect.gen(function* () {
+      const stalled = rows.filter(
+        (row) =>
+          row.parentId &&
+          row.phase === 'incomplete' &&
+          row.preview &&
+          row.trigger === 'manual' &&
+          row.series &&
+          row.continuation === null &&
+          row.result?.coverage?.reviewedLines === 0 &&
+          row.result.coverage.groupsCompleted === 0 &&
+          row.result.diagnostics?.stops.some(
+            (s) =>
+              s.stage === 'investigation' &&
+              [
+                'requests',
+                'tokens',
+                'time',
+                'tools',
+                'turns',
+                'budget-reserve',
+                'needs-context',
+                'invalid-output',
+              ].includes(s.code),
+          ),
+      )
+      if (stalled.length === 0) {
+        return rows
+      }
+      const parents = yield* q
+        .select({
+          id: reviewsTable.id,
+          repo: reviewsTable.repositoryId,
+          number: reviewsTable.number,
+          head: reviewsTable.headSha,
+          base: reviewsTable.baseSha,
+          provider: reviewsTable.providerId,
+          model: reviewsTable.model,
+          series: reviewsTable.series,
+          continuation: reviewsTable.continuation,
+        })
+        .from(reviewsTable)
+        .where(
+          and(
+            eq(reviewsTable.phase, 'incomplete'),
+            inArray(
+              reviewsTable.id,
+              stalled.flatMap((r) => (r.parentId ? [r.parentId] : [])),
+            ),
+          ),
+        )
+      const byId = new Map(parents.map((r) => [r.id, r]))
+      for (const row of stalled) {
+        const p = row.parentId ? byId.get(row.parentId) : undefined
+        if (
+          !p?.series ||
+          !row.series ||
+          p.series.pass + 1 !== row.series.pass ||
+          p.repo !== row.repositoryId ||
+          p.number !== row.number ||
+          p.head !== row.headSha ||
+          p.base !== row.baseSha ||
+          p.provider !== row.providerId ||
+          p.model !== row.model
+        ) {
+          continue
+        }
+        const prior = continuationOf(p)
+        if (
+          prior?.checkpoint.canContinue &&
+          prior.checkpoint.completedFiles === row.series.completedFiles &&
+          prior.checkpoint.reviewedLines === row.series.reviewedLines &&
+          prior.checkpoint.totalFiles === row.series.totalFiles
+        ) {
+          row.continuation = prior
+        }
+      }
+      return rows
+    })
+  const reviewById = (q: Pick<typeof db, 'select'>, id: string) =>
+    q
+      .select()
+      .from(reviewsTable)
+      .where(eq(reviewsTable.id, id))
+      .pipe(
+        Effect.flatMap((rows) => restoreStalled(q, rows)),
+        Effect.map((rows) => rows[0]),
+      )
+
+  /** Live (not failed/cancelled) continuation of each given review, by parent id. */
+  const liveChildren = (q: Pick<typeof db, 'select'>, ids: Array<string>) =>
+    ids.length === 0
+      ? Effect.succeed(new Map<string, string>())
+      : q
+          .select({ id: reviewsTable.id, parentId: reviewsTable.parentId })
+          .from(reviewsTable)
+          .where(
+            and(
+              inArray(reviewsTable.parentId, ids),
+              notInArray(reviewsTable.phase, [...DEAD_PHASES]),
+            ),
+          )
+          .pipe(
+            Effect.map(
+              (rows) =>
+                new Map(rows.flatMap((r) => (r.parentId ? [[r.parentId, r.id] as const] : []))),
+            ),
+          )
+
+  /** A child's state changed: its parent's continue/next link changed with it. */
+  const touchParent = (tx: Pick<typeof db, 'select' | 'insert'>, id: string, at: string) =>
+    Effect.gen(function* () {
+      const rows = yield* tx
+        .select({ parentId: reviewsTable.parentId })
+        .from(reviewsTable)
+        .where(eq(reviewsTable.id, id))
+      const parentId = rows[0]?.parentId
+      if (parentId) {
+        yield* tx.insert(eventsTable).values({ reviewId: parentId, kind: 'review', at })
+      }
+    })
+
+  type Tx = Pick<typeof db, 'select' | 'insert' | 'update'>
+
+  /**
+   * Budget status belongs to the whole automatic chain: copy a row's latest value to the earlier
+   * passes it was automatically continued from, so every pass shows the current spend and status.
+   * Stops at the root or at an explicit (unbudgeted) link.
+   */
+  const chainLink = (tx: Tx, reviewId: string) =>
+    tx
+      .select({ parentId: reviewsTable.parentId, autoContinue: reviewsTable.autoContinue })
+      .from(reviewsTable)
+      .where(eq(reviewsTable.id, reviewId))
+      .pipe(Effect.map((rows) => rows[0]))
+  const settleChain = (tx: Tx, id: string, value: AutoContinue, at: string) =>
+    Effect.gen(function* () {
+      let current = yield* chainLink(tx, id)
+      for (let step = 0; step < MAX_CHAIN && current?.parentId && current.autoContinue; step++) {
+        const parentId = current.parentId
+        const parent = yield* chainLink(tx, parentId)
+        if (parent?.autoContinue?.maxTotalTokens !== value.maxTotalTokens) {
+          return
+        }
+        yield* tx
+          .update(reviewsTable)
+          .set({ autoContinue: value })
+          .where(eq(reviewsTable.id, parentId))
+        yield* tx.insert(eventsTable).values({ reviewId: parentId, kind: 'review', at })
+        current = parent
+      }
+    })
+
+  /**
+   * Insert the next pass of an incomplete review as a private manual preview of the same pinned
+   * PR, provider and model. Shared by explicit and automatic continuation; only the latter passes
+   * `autoContinue`. The caller owns the transaction; a unique index backs the live-child check.
+   */
+  const insertChild = (tx: Tx, parentId: string, childId: string, autoContinue?: AutoContinue) =>
+    Effect.gen(function* () {
+      const parent = yield* reviewById(tx, parentId)
+      if (!parent) {
+        return { status: 'missing' as const }
+      }
+      const existing = (yield* liveChildren(tx, [parentId])).get(parentId)
+      if (existing) {
+        return { status: 'existing' as const, id: existing }
+      }
+      const continuation = continuationOf(parent)
+      if (!continuable(parent) || !continuation || !parent.series || !parent.result) {
+        return { status: 'unavailable' as const }
+      }
+      const at = now()
+      const inserted = yield* tx
+        .insert(reviewsTable)
+        .values({
+          id: childId,
+          repositoryId: parent.repositoryId,
+          repo: parent.repo,
+          number: parent.number,
+          pr: parent.pr,
+          headSha: parent.headSha,
+          baseSha: parent.baseSha,
+          phase: 'queued',
+          // Continuations are always private manual previews, whatever the parent was.
+          preview: true,
+          trigger: 'manual',
+          providerId: parent.providerId,
+          model: parent.model,
+          parentId,
+          series: {
+            pass: parent.series.pass + 1,
+            priorFindings: parent.series.priorFindings + parent.result.findings.length,
+            completedFiles: continuation.checkpoint.completedFiles,
+            totalFiles: continuation.checkpoint.totalFiles,
+            reviewedLines: continuation.checkpoint.reviewedLines,
+          },
+          ...(autoContinue ? { autoContinue } : null),
+          createdAt: at,
+          updatedAt: at,
+        })
+        .onConflictDoNothing()
+        .returning({ id: reviewsTable.id })
+      if (!inserted[0]) {
+        const raced = (yield* liveChildren(tx, [parentId])).get(parentId)
+        return raced
+          ? { status: 'existing' as const, id: raced }
+          : { status: 'unavailable' as const }
+      }
+      yield* tx.insert(eventsTable).values({ reviewId: childId, kind: 'review', at })
+      yield* tx.insert(eventsTable).values({ reviewId: parentId, kind: 'review', at })
+      return { status: 'created' as const, id: childId }
+    })
+
+  return {
+    db,
+
+    // --- meta ---
+    getMeta: (key: string) =>
+      db
+        .select()
+        .from(metaTable)
+        .where(eq(metaTable.key, key))
+        .pipe(Effect.map((rows) => rows[0]?.value)),
+    setMeta: (key: string, value: string) =>
+      db
+        .insert(metaTable)
+        .values({ key, value })
+        .onConflictDoUpdate({ target: metaTable.key, set: { value } }),
+
+    /** Replace the UI-set review limits and invalidate snapshots in one transaction. */
+    saveReviewSettings: (json: string) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          yield* tx
+            .insert(metaTable)
+            .values({ key: REVIEW_SETTINGS_KEY, value: json })
+            .onConflictDoUpdate({ target: metaTable.key, set: { value: json } })
+          yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+        }),
+      ),
+
+    // --- events ---
+    cursor: client<{ m: number | bigint | null }>`select max(id) as m from events`.pipe(
+      Effect.map((rows) => toNumber(rows[0]?.m)),
+    ),
+    eventsAfter: (after: number, limit: number) =>
+      db
+        .select({ id: eventsTable.id, reviewId: eventsTable.reviewId, kind: eventsTable.kind })
+        .from(eventsTable)
+        .where(gt(eventsTable.id, after))
+        .orderBy(asc(eventsTable.id))
+        .limit(limit)
+        .pipe(
+          Effect.map((rows): Array<EventRow> =>
+            rows.map((row) => ({
+              id: toNumber(row.id),
+              reviewId: row.reviewId,
+              kind: row.kind,
+            })),
+          ),
+        ),
+    oldestEventId: client<{ m: number | bigint | null }>`select min(id) as m from events`.pipe(
+      Effect.map((rows) => toNumber(rows[0]?.m)),
+    ),
+
+    // --- providers ---
+    providers: db
+      .select()
+      .from(providersTable)
+      .orderBy(providerPriority, asc(providersTable.createdAt), asc(providersTable.id)),
+    provider: (id: string) =>
+      db
+        .select()
+        .from(providersTable)
+        .where(eq(providersTable.id, id))
+        .pipe(Effect.map((rows) => rows[0])),
+    /**
+     * Insert or update a provider. Detected limits are only touched when `resetDetected` is set
+     * (the endpoint or model changed), so a concurrent provider test is never overwritten by a
+     * plain rename.
+     */
+    upsertProvider: (row: typeof providersTable.$inferInsert, resetDetected = false) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          yield* tx
+            .insert(providersTable)
+            .values(row)
+            .onConflictDoUpdate({
+              target: providersTable.id,
+              set: {
+                name: row.name,
+                baseUrl: row.baseUrl,
+                model: row.model,
+                apiKeySealed: row.apiKeySealed,
+                contextWindowTokens: row.contextWindowTokens ?? null,
+                maxInputTokens: row.maxInputTokens ?? null,
+                maxOutputTokens: row.maxOutputTokens ?? null,
+                ...(resetDetected
+                  ? {
+                      detectedContextWindowTokens: null,
+                      detectedMaxInputTokens: null,
+                      detectedMaxOutputTokens: null,
+                    }
+                  : null),
+              },
+            })
+          yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+        }),
+      ),
+    /**
+     * Store limits an endpoint reported, only if the profile is still exactly the one that was
+     * asked (id, endpoint, model, key). Returns whether anything changed; a stale answer from an
+     * edited profile is dropped without a write or notification.
+     */
+    saveDetectedLimits: (
+      expected: Pick<
+        typeof providersTable.$inferSelect,
+        'id' | 'baseUrl' | 'model' | 'apiKeySealed'
+      >,
+      detected: ModelLimits,
+    ) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const values = {
+            detectedContextWindowTokens: detected.contextWindowTokens ?? null,
+            detectedMaxInputTokens: detected.maxInputTokens ?? null,
+            detectedMaxOutputTokens: detected.maxOutputTokens ?? null,
+          }
+          const updated = yield* tx
+            .update(providersTable)
+            .set(values)
+            .where(
+              and(
+                eq(providersTable.id, expected.id),
+                eq(providersTable.baseUrl, expected.baseUrl),
+                eq(providersTable.model, expected.model),
+                expected.apiKeySealed === null
+                  ? isNull(providersTable.apiKeySealed)
+                  : eq(providersTable.apiKeySealed, expected.apiKeySealed),
+              ),
+            )
+            .returning({ id: providersTable.id })
+          if (updated.length > 0) {
+            yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          }
+          return updated.length > 0
+        }),
+      ),
+    setDefaultProvider: (id: string) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const [row] = yield* tx.select().from(providersTable).where(eq(providersTable.id, id))
+          if (!row) {
+            return undefined
+          }
+          yield* tx
+            .insert(metaTable)
+            .values({ key: defaultProviderKey, value: id })
+            .onConflictDoUpdate({ target: metaTable.key, set: { value: id } })
+          yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          return row
+        }),
+      ),
+    deleteProvider: (id: string) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const deleted = yield* tx
+            .delete(providersTable)
+            .where(eq(providersTable.id, id))
+            .returning({ id: providersTable.id })
+          if (deleted.length > 0) {
+            yield* tx
+              .delete(metaTable)
+              .where(and(eq(metaTable.key, defaultProviderKey), eq(metaTable.value, id)))
+            yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          }
+          return deleted.length > 0
+        }),
+      ),
+    toProvider: (row: ProviderRow): Provider => ({
+      id: row.id,
+      name: row.name,
+      baseUrl: row.baseUrl,
+      model: row.model,
+      hasKey: row.apiKeySealed !== null,
+      ...manualLimits(row),
+      ...(hasLimits(detectedLimits(row)) ? { detectedLimits: detectedLimits(row) } : null),
+    }),
+
+    // --- GitHub App ---
+    githubApp: db
+      .select()
+      .from(githubAppTable)
+      .where(eq(githubAppTable.id, 1))
+      .pipe(Effect.map((rows) => rows[0])),
+    // A rename updates neither credentials nor automation. A stale sync for a
+    // different App must never overwrite the newly connected identity.
+    refreshGithubSlug: (appId: string, slug: string) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const [changed] = yield* tx
+            .update(githubAppTable)
+            .set({ slug, updatedAt: now() })
+            .where(and(eq(githubAppTable.appId, appId), ne(githubAppTable.slug, slug)))
+            .returning({ id: githubAppTable.id })
+          if (changed) {
+            yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          }
+          return Boolean(changed)
+        }),
+      ),
+    saveGithubApp: (appId: string, slug: string, privateKeySealed: string) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const values = { id: 1, appId, slug, privateKeySealed, updatedAt: now() }
+          yield* tx
+            .insert(githubAppTable)
+            .values(values)
+            .onConflictDoUpdate({ target: githubAppTable.id, set: values })
+          yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+        }),
+      ),
+
+    // --- repositories ---
+    repositories: db
+      .select()
+      .from(repositoriesTable)
+      .where(eq(repositoriesTable.active, true))
+      .orderBy(asc(repositoriesTable.fullName))
+      .pipe(Effect.map((rows) => rows.map(toRepository))),
+    repository: (id: string) =>
+      db
+        .select()
+        .from(repositoriesTable)
+        .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
+        .pipe(Effect.map((rows) => (rows[0] ? toRepository(rows[0]) : undefined))),
+    repositoryRow: (id: string) =>
+      db
+        .select()
+        .from(repositoriesTable)
+        .where(eq(repositoriesTable.id, id))
+        .pipe(Effect.map((rows) => rows[0])),
+    /** Replace the accessible set. Existing flags are kept; vanished repos are deactivated and switched off. */
+    syncRepositories: (repos: Array<Repository>) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const ids = repos.map((r) => r.id)
+          for (const repo of repos) {
+            yield* tx
+              .insert(repositoriesTable)
+              .values({
+                id: repo.id,
+                fullName: repo.fullName,
+                installationId: repo.installationId,
+                enabled: false,
+                publish: false,
+                // First discovery only. Never change placement on resync or upgrade.
+                descriptionSummary: true,
+                active: true,
+              })
+              .onConflictDoUpdate({
+                target: repositoriesTable.id,
+                set: { fullName: repo.fullName, installationId: repo.installationId, active: true },
+              })
+          }
+          yield* tx
+            .update(repositoriesTable)
+            .set({
+              active: false,
+              enabled: false,
+              publish: false,
+              descriptionSummary: false,
+              summaryDisabled: false,
+            })
+            .where(ids.length > 0 ? sql`${repositoriesTable.id} not in ${ids}` : sql`1 = 1`)
+          yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+        }),
+      ),
+    setDescriptionSummary: (id: string, descriptionSummary: boolean, summaryDisabled = false) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const [row] = yield* tx
+            .update(repositoriesTable)
+            .set({ descriptionSummary, summaryDisabled })
+            .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
+            .returning()
+          if (!row) {
+            return undefined
+          }
+          yield* tx.insert(eventsTable).values({ kind: 'snapshot', at: now() })
+          return toRepository(row)
+        }),
+      ),
+    setRepositoryFlags: (id: string, enabled: boolean, publish: boolean) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const rows = yield* tx
+            .update(repositoriesTable)
+            .set({ enabled, publish })
+            .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
+            .returning()
+          if (rows[0]) {
+            yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          }
+          return rows[0] ? toRepository(rows[0]) : undefined
+        }),
+      ),
+    /** Replace a repository's path filters (already validated) and invalidate snapshots. */
+    setPathFilters: (id: string, pathFilters: Array<string>) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const rows = yield* tx
+            .update(repositoriesTable)
+            .set({ pathFilters: pathFilters.length > 0 ? pathFilters : null })
+            .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
+            .returning()
+          if (rows[0]) {
+            yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          }
+          return rows[0] ? toRepository(rows[0]) : undefined
+        }),
+      ),
+    markPolled: (id: string, at: string) =>
+      db
+        .update(repositoriesTable)
+        .set({ lastPolledAt: at, commandsSince: at })
+        .where(eq(repositoriesTable.id, id)),
+
+    // --- reviews ---
+    /** Keyset pagination stays stable when another run arrives. Only send the
+     * searchable identity and outcome, never review text, policy or patches. */
+    repositoryReviews: (repositoryId: string, query: string, after?: string) =>
+      Effect.gen(function* () {
+        const t = reviewsTable
+        const cursor = after
+          ? (yield* db
+              .select({ id: t.id, at: t.createdAt })
+              .from(t)
+              .where(and(eq(t.id, after), eq(t.repositoryId, repositoryId))))[0]
+          : undefined
+        if (after && !cursor) {
+          return undefined
+        }
+        const term = query.trim().toLowerCase()
+        const number = /^#?\d{1,15}$/.test(term) ? Number(term.replace('#', '')) : undefined
+        const search =
+          number !== undefined
+            ? eq(t.number, number)
+            : term
+              ? sql`instr(lower(json_extract(${t.pr},'$.title') || ' ' || json_extract(${t.pr},'$.head') || ' ' || json_extract(${t.pr},'$.author') || ' ' || ${t.headSha} || ' ' || ${t.model}),${term}) > 0`
+              : undefined
+        const rows = yield* db
+          .select({
+            id: t.id,
+            pr: t.pr,
+            phase: t.phase,
+            createdAt: t.createdAt,
+            model: t.model,
+            publication: t.publication,
+            preview: t.preview,
+            pass: sql<number | null>`json_extract(${t.series},'$.pass')`,
+            findings: sql<
+              number | null
+            >`json_array_length(${t.result},'$.findings') + coalesce(json_extract(${t.series},'$.priorFindings'),0)`,
+          })
+          .from(t)
+          .where(
+            and(
+              eq(t.repositoryId, repositoryId),
+              search,
+              cursor
+                ? or(
+                    lt(t.createdAt, cursor.at),
+                    and(eq(t.createdAt, cursor.at), lt(t.id, cursor.id)),
+                  )
+                : undefined,
+            ),
+          )
+          .orderBy(desc(t.createdAt), desc(t.id))
+          .limit(41)
+        return {
+          items: rows.slice(0, 40).map(({ publication, preview, pass, findings, ...row }) => ({
+            ...row,
+            preview: publication === 'none' && (preview || row.phase === 'completed'),
+            publicationIssue: publication === 'ambiguous',
+            ...(pass === null ? null : { pass: Number(pass) }),
+            ...(findings === null ? null : { findings: Number(findings) }),
+          })),
+          ...(rows.length > 40 ? { next: rows[39].id } : null),
+        }
+      }),
+    pullTarget: (id: string) =>
+      db
+        .select({ repositoryId: reviewsTable.repositoryId, number: reviewsTable.number })
+        .from(reviewsTable)
+        .where(eq(reviewsTable.id, id))
+        .pipe(Effect.map((rows) => rows[0])),
+    reviewRow: (id: string) => reviewById(db, id),
+    /** A manual preview is never a baseline, even if it reviewed the same PR.
+     * Scope validation in the reviewer gates reuse of any prior findings. */
+    automaticBaseline: (row: ReviewRow) =>
+      Effect.gen(function* () {
+        if (row.trigger !== 'automatic' || !row.runKey) {
+          return undefined
+        }
+        const t = reviewsTable
+        const [old] = yield* db
+          .select({ id: t.id, head: t.headSha, key: t.runKey, result: t.result, memory: t.memory })
+          .from(t)
+          .where(
+            and(
+              eq(t.repositoryId, row.repositoryId),
+              eq(t.number, row.number),
+              eq(t.baseSha, row.baseSha),
+              ne(t.headSha, row.headSha),
+              eq(t.trigger, 'automatic'),
+              eq(t.providerId, row.providerId),
+              eq(t.model, row.model),
+              eq(t.phase, 'completed'),
+              eq(t.preview, row.preview),
+              eq(t.publication, row.preview ? 'none' : 'published'),
+            ),
+          )
+          .orderBy(desc(t.createdAt), desc(t.id))
+          .limit(1)
+        if (
+          !old?.result ||
+          !hasCompleteCoverage(old.result) ||
+          old.key !== row.runKey.slice(0, -row.headSha.length) + old.head
+        ) {
+          return undefined
+        }
+        return {
+          head: old.head,
+          ...(old.memory
+            ? {
+                previousId: old.id,
+                memory: old.memory,
+                walkthrough: old.result.walkthrough,
+                issues: [
+                  ...old.result.findings,
+                  ...(old.result.followUp?.findings.filter((f) => f.status === 'unconfirmed') ??
+                    []),
+                ]
+                  .slice(0, 100)
+                  .map(({ path, line, title }) => ({ path, line, title })),
+              }
+            : null),
+          findingPaths: Array.from(new Set(old.result.findings.map((f) => f.path))),
+        }
+      }),
+    reviewDetail: (id: string) =>
+      Effect.gen(function* () {
+        const row = yield* reviewById(db, id)
+        if (!row) {
+          return undefined
+        }
+        const next = (yield* liveChildren(db, [id])).get(id)
+        return toReview(row, yield* activityFor(id), true, next)
+      }),
+    /** Consistent snapshot: cursor and rows from one read transaction. */
+    snapshot: (limit: number) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const cursorRows = yield* tx
+            .select({ m: sql<number | bigint | null>`max(${eventsTable.id})` })
+            .from(eventsTable)
+          const rows = yield* (
+            tx
+              // The inbox never returns patches or policy documents. Avoid
+              // materializing up to 200 multi-megabyte diffs on every live refresh.
+              .select({
+                ...getColumns(reviewsTable),
+                memory: sql<null>`null`,
+                diff: sql<null>`null`,
+                policy: sql<null>`null`,
+              })
+              .from(reviewsTable)
+              .orderBy(desc(reviewsTable.createdAt), desc(reviewsTable.id))
+              .limit(limit)
+          )
+          yield* restoreStalled(tx, rows)
+          const latest = yield* latestActivity(
+            tx,
+            rows.map((r) => r.id),
+          )
+          const next = yield* liveChildren(
+            tx,
+            rows.filter((r) => r.series !== null).map((r) => r.id),
+          )
+          const repositories = yield* tx
+            .select()
+            .from(repositoriesTable)
+            .where(eq(repositoriesTable.active, true))
+            .orderBy(asc(repositoriesTable.fullName))
+          const providers = yield* tx
+            .select()
+            .from(providersTable)
+            .orderBy(providerPriority, asc(providersTable.createdAt), asc(providersTable.id))
+          return {
+            cursor: toNumber(cursorRows[0]?.m),
+            reviews: rows.map((row) => {
+              const last = latest.get(row.id)
+              return toReview(row, last ? [last] : [], false, next.get(row.id))
+            }),
+            repositories: repositories.map(toRepository),
+            providers,
+          }
+        }),
+      ),
+
+    /**
+     * Insert a queued review and its first event. Automatic runs carry a unique
+     * run key; a duplicate key is a no-op and returns undefined.
+     */
+    insertReview: (
+      row: Omit<typeof reviewsTable.$inferInsert, 'createdAt' | 'updatedAt' | 'phase'>,
+    ) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          const inserted = yield* tx
+            .insert(reviewsTable)
+            .values({ ...row, phase: 'queued', createdAt: at, updatedAt: at })
+            .onConflictDoNothing()
+            .returning()
+          const created = inserted[0]
+          if (!created) {
+            return undefined
+          }
+          const interrupted: Array<string> = []
+          if (row.trigger !== 'manual') {
+            // A newer automatic/command request supersedes queued automatic work on the same PR.
+            const superseded = yield* tx
+              .update(reviewsTable)
+              .set({ phase: 'superseded', updatedAt: at })
+              .where(
+                and(
+                  eq(reviewsTable.repositoryId, row.repositoryId),
+                  eq(reviewsTable.number, row.number),
+                  ne(reviewsTable.id, created.id),
+                  eq(reviewsTable.phase, 'queued'),
+                  ne(reviewsTable.trigger, 'manual'),
+                ),
+              )
+              .returning({ id: reviewsTable.id })
+            for (const old of superseded) {
+              yield* tx.insert(eventsTable).values({ reviewId: old.id, kind: 'review', at })
+            }
+            // Abort only after this transaction commits. A GitHub write already
+            // in flight is reconciled by the publisher, never retried here.
+            const stale = yield* tx
+              .update(reviewsTable)
+              .set({ cancelRequested: true, updatedAt: at })
+              .where(
+                and(
+                  eq(reviewsTable.repositoryId, row.repositoryId),
+                  eq(reviewsTable.number, row.number),
+                  ne(reviewsTable.id, created.id),
+                  inArray(reviewsTable.phase, ['preparing', 'investigating', 'verifying']),
+                  ne(reviewsTable.trigger, 'manual'),
+                  ne(reviewsTable.headSha, row.headSha),
+                ),
+              )
+              .returning({ id: reviewsTable.id })
+            interrupted.push(...stale.map((r) => r.id))
+          }
+          yield* tx.insert(eventsTable).values({ reviewId: created.id, kind: 'review', at })
+          return { ...created, interrupted }
+        }),
+      ),
+
+    liveChild: (parentId: string) =>
+      liveChildren(db, [parentId]).pipe(Effect.map((children) => children.get(parentId))),
+    /**
+     * Queue the next pass of an incomplete review as a private manual preview of the same pinned
+     * PR, provider and model. Check and insert share one transaction and a unique index backs
+     * them, so duplicate or concurrent requests (and replays after a restart) resolve to the one
+     * live child: `created` tells whether this call made it.
+     */
+    insertContinuation: (parentId: string, childId: string) =>
+      db.transaction((tx) => insertChild(tx, parentId, childId)),
+    /**
+     * Commit a budgeted pass's incomplete result and, in the same transaction, queue its automatic
+     * continuation. A cancellation recorded meanwhile, or a parent that can no longer continue,
+     * stops the chain instead. The chain's budget status is copied to earlier passes. Returns the
+     * queued child id, if any.
+     */
+    continueAutomatically: (
+      id: string,
+      update: Partial<
+        Pick<ReviewRow, 'error' | 'result' | 'diff' | 'policy' | 'series' | 'continuation'>
+      >,
+      autoContinue: AutoContinue,
+      childId: string,
+    ) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          yield* tx
+            .update(reviewsTable)
+            .set({ ...update, phase: 'incomplete', autoContinue, updatedAt: at })
+            .where(eq(reviewsTable.id, id))
+          const [row] = yield* tx
+            .select({ cancelRequested: reviewsTable.cancelRequested })
+            .from(reviewsTable)
+            .where(eq(reviewsTable.id, id))
+          const outcome =
+            row && !row.cancelRequested
+              ? yield* insertChild(tx, id, childId, autoContinue)
+              : undefined
+          // A repeated call finds the pass it queued before; nothing is queued or charged twice.
+          const queued =
+            outcome?.status === 'created' || outcome?.status === 'existing' ? outcome.id : undefined
+          const value: AutoContinue = queued ? autoContinue : { ...autoContinue, status: 'stopped' }
+          if (!queued) {
+            yield* tx
+              .update(reviewsTable)
+              .set({ autoContinue: value })
+              .where(eq(reviewsTable.id, id))
+          }
+          yield* tx.insert(eventsTable).values({
+            reviewId: id,
+            kind: 'activity',
+            payload: {
+              phase: 'incomplete',
+              message: queued
+                ? 'Review incomplete; continuing automatically within the token budget'
+                : 'Review incomplete; automatic continuation stopped',
+            },
+            at,
+          })
+          yield* settleChain(tx, id, value, at)
+          return queued
+        }),
+      ),
+
+    /** Atomically claim the oldest queued review (raw SQL: single UPDATE ... RETURNING). */
+    claim: Effect.gen(function* () {
+      const at = now()
+      const rows = yield* client<{ id: string }>`
+          update reviews set phase = 'preparing', attempts = attempts + 1, updated_at = ${at}
+          where id = (
+            select id from reviews where phase = 'queued' and cancel_requested = 0
+            order by created_at asc, id asc limit 1
+          ) and phase = 'queued'
+          returning id`
+      const id = rows[0]?.id
+      if (!id) {
+        return undefined
+      }
+      yield* append(id, 'activity', {
+        phase: 'preparing',
+        message: 'Preparing repository snapshot',
+      })
+      return id
+    }),
+    /** One outstanding explicit publication per review. Claim and notify in
+     * one transaction before any GitHub I/O. Restart treats it as ambiguous. */
+    claimPublication: (
+      id: string,
+      updatedAt: string,
+      descriptionSummary = false,
+      summaryDisabled = false,
+    ) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          const [claimed] = yield* tx
+            .update(reviewsTable)
+            .set({
+              phase: 'publishing',
+              publication: 'pending',
+              descriptionSummary,
+              summaryDisabled,
+              updatedAt: at,
+            })
+            .where(
+              and(
+                eq(reviewsTable.id, id),
+                eq(reviewsTable.phase, 'completed'),
+                eq(reviewsTable.publication, 'none'),
+                eq(reviewsTable.updatedAt, updatedAt),
+                eq(reviewsTable.cancelRequested, false),
+                isNull(reviewsTable.error),
+              ),
+            )
+            .returning({ id: reviewsTable.id })
+          if (!claimed) {
+            return false
+          }
+          yield* tx.insert(eventsTable).values({
+            reviewId: id,
+            kind: 'activity',
+            at,
+            payload: { phase: 'publishing', message: 'Publishing confirmed review to GitHub' },
+          })
+          return true
+        }),
+      ),
+    /** Update review state and log an activity entry in the same transaction. */
+    transition: (
+      id: string,
+      update: Partial<
+        Pick<
+          ReviewRow,
+          | 'phase'
+          | 'error'
+          | 'result'
+          | 'memory'
+          | 'diff'
+          | 'policy'
+          | 'publication'
+          | 'descriptionSummary'
+          | 'summaryDisabled'
+          | 'series'
+          | 'continuation'
+          | 'autoContinue'
+        >
+      >,
+      activity?: Omit<Activity, 'id' | 'at'>,
+    ) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          yield* tx
+            .update(reviewsTable)
+            .set({ ...update, updatedAt: at })
+            .where(eq(reviewsTable.id, id))
+          if (update.phase && (DEAD_PHASES as ReadonlyArray<string>).includes(update.phase)) {
+            yield* touchParent(tx, id, at)
+          }
+          if (update.autoContinue) {
+            yield* settleChain(tx, id, update.autoContinue, at)
+          }
+          if (activity) {
+            yield* tx
+              .insert(eventsTable)
+              .values({ reviewId: id, kind: 'activity', payload: activity, at })
+          } else {
+            yield* tx.insert(eventsTable).values({ reviewId: id, kind: 'review', at })
+          }
+        }),
+      ),
+    /**
+     * Cancel a review. Queued work is cancelled immediately; running work is flagged for the
+     * worker. A finished pass of an automatic chain (for example from a stale page) cancels the
+     * chain's live automatic pass instead; explicit continuations are never touched. `id` is the
+     * review that was actually cancelled or flagged.
+     */
+    requestCancel: (id: string) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          const cancelOne = (target: string) =>
+            Effect.gen(function* () {
+              const queued = yield* tx
+                .update(reviewsTable)
+                .set({ phase: 'cancelled', cancelRequested: true, updatedAt: at })
+                .where(and(eq(reviewsTable.id, target), eq(reviewsTable.phase, 'queued')))
+                .returning({ id: reviewsTable.id, autoContinue: reviewsTable.autoContinue })
+              if (queued[0]) {
+                yield* tx.insert(eventsTable).values({
+                  reviewId: target,
+                  kind: 'activity',
+                  payload: { phase: 'cancelled', message: 'Cancelled' },
+                  at,
+                })
+                yield* touchParent(tx, target, at)
+                const auto = queued[0].autoContinue
+                if (auto) {
+                  // Nothing ran, so the spend recorded at queue time stays exact.
+                  const value: AutoContinue = { ...auto, status: 'stopped' }
+                  yield* tx
+                    .update(reviewsTable)
+                    .set({ autoContinue: value })
+                    .where(eq(reviewsTable.id, target))
+                  yield* settleChain(tx, target, value, at)
+                }
+                return 'cancelled' as const
+              }
+              const running = yield* tx
+                .update(reviewsTable)
+                .set({ cancelRequested: true, updatedAt: at })
+                .where(
+                  and(
+                    eq(reviewsTable.id, target),
+                    inArray(reviewsTable.phase, ['preparing', 'investigating', 'verifying']),
+                  ),
+                )
+                .returning({ id: reviewsTable.id })
+              if (running.length > 0) {
+                yield* tx.insert(eventsTable).values({ reviewId: target, kind: 'review', at })
+              }
+              return running.length > 0 ? ('requested' as const) : ('noop' as const)
+            })
+          let target = id
+          for (let step = 0; step < MAX_CHAIN; step++) {
+            const outcome = yield* cancelOne(target)
+            if (outcome !== 'noop') {
+              return { outcome, id: target }
+            }
+            const [row] = yield* tx
+              .select({ phase: reviewsTable.phase, autoContinue: reviewsTable.autoContinue })
+              .from(reviewsTable)
+              .where(eq(reviewsTable.id, target))
+            if (row?.phase !== 'incomplete' || !row.autoContinue) {
+              break
+            }
+            const childId = (yield* liveChildren(tx, [target])).get(target)
+            const [child] = childId
+              ? yield* tx
+                  .select({ autoContinue: reviewsTable.autoContinue })
+                  .from(reviewsTable)
+                  .where(eq(reviewsTable.id, childId))
+              : []
+            // Only follow links this chain created automatically.
+            if (!childId || !child?.autoContinue) {
+              break
+            }
+            target = childId
+          }
+          return { outcome: 'noop' as const, id }
+        }),
+      ),
+    newerReviewExists: (row: ReviewRow) =>
+      db
+        .select({ id: reviewsTable.id })
+        .from(reviewsTable)
+        .where(
+          and(
+            eq(reviewsTable.repositoryId, row.repositoryId),
+            eq(reviewsTable.number, row.number),
+            ne(reviewsTable.id, row.id),
+            ne(reviewsTable.trigger, 'manual'),
+            gt(reviewsTable.createdAt, row.createdAt),
+          ),
+        )
+        .limit(1)
+        .pipe(Effect.map((rows) => rows.length > 0)),
+
+    /**
+     * Startup recovery. Work interrupted before publishing is requeued (bounded
+     * attempts). Interrupted publication is never retried blindly; it is marked
+     * ambiguous for operator inspection.
+     */
+    recover: (maxAttempts: number, development = false) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          const rows = yield* tx
+            .select()
+            .from(reviewsTable)
+            .where(inArray(reviewsTable.phase, ACTIVE_PHASES))
+          for (const row of rows) {
+            let update: Partial<ReviewRow>
+            let message: string
+            let phase: Phase
+            if (row.phase === 'publishing') {
+              phase = 'completed'
+              update = {
+                phase,
+                publication: 'ambiguous',
+                error:
+                  'Publication was interrupted. Inspect the pull request on GitHub before retrying.',
+              }
+              message = 'Publication interrupted by restart; not retried automatically'
+            } else if (row.cancelRequested) {
+              phase = 'cancelled'
+              update = {
+                phase,
+                ...(row.autoContinue
+                  ? { autoContinue: { ...row.autoContinue, usedTokens: null, status: 'stopped' } }
+                  : null),
+              }
+              message = 'Cancelled'
+            } else if (row.autoContinue) {
+              // The interrupted pass may already have spent tokens, but how many is unknown.
+              // Replaying it could exceed the operator's total budget, so it is never requeued.
+              phase = 'failed'
+              update = {
+                phase,
+                error:
+                  'Interrupted by a restart; its token spend is unknown, so the budgeted review was not resumed',
+                autoContinue: { ...row.autoContinue, usedTokens: null, status: 'unknown' },
+              }
+              message = 'Interrupted by restart; budgeted review not resumed'
+            } else if (development) {
+              // Watch mode can restart on every backend edit. Replaying a paid
+              // investigation on each save could spend several review budgets.
+              phase = 'failed'
+              message =
+                'Development server restarted. Review interrupted; not retried automatically.'
+              update = { phase, error: message }
+            } else if (row.attempts >= maxAttempts) {
+              phase = 'failed'
+              update = { phase, error: 'Interrupted too many times' }
+              message = 'Failed after repeated interruptions'
+            } else {
+              phase = 'queued'
+              update = { phase }
+              message = 'Requeued after restart'
+            }
+            yield* tx
+              .update(reviewsTable)
+              .set({ ...update, leaseUntil: null, updatedAt: at })
+              .where(eq(reviewsTable.id, row.id))
+            yield* tx
+              .insert(eventsTable)
+              .values({ reviewId: row.id, kind: 'activity', payload: { phase, message }, at })
+            if (phase === 'failed' || phase === 'cancelled') {
+              yield* touchParent(tx, row.id, at)
+            }
+            if (update.autoContinue) {
+              yield* settleChain(tx, row.id, update.autoContinue, at)
+            }
+          }
+          return rows.length
+        }),
+      ),
+
+    // --- commands ---
+    recordCommand: (id: string, repositoryId: string, number: number, createdAt: string) =>
+      db
+        .insert(commandsTable)
+        .values({ id, repositoryId, number, createdAt })
+        .onConflictDoNothing()
+        .returning({ id: commandsTable.id })
+        .pipe(Effect.map((rows) => rows.length > 0)),
+    linkCommand: (id: string, reviewId: string) =>
+      db.update(commandsTable).set({ reviewId }).where(eq(commandsTable.id, id)),
+  }
+})
+
+export type Store = Effect.Success<typeof makeStore>
+
+/** Open the SQLite database (WAL), apply reviewed migrations and build the store. */
+/** Requires a Scope: the connection closes when the scope closes. */
+export const openStore = (filename: string) =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(SqliteClient.layer({ filename }))
+    const store = yield* makeStore.pipe(Effect.provide(context))
+    yield* migrate(store.db, { migrationsFolder })
+    return store
+  })

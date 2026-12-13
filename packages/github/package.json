@@ -1,0 +1,15 @@
+{
+  "name": "@rook/github",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@octokit/auth-app": "8.3.1",
+    "@octokit/core": "7.0.8",
+    "@octokit/request-error": "7.1.2",
+    "@rook/core": "workspace:*"
+  }
+}
