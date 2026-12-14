@@ -1002,7 +1002,33 @@ export const makeRook = (deps: RookDeps) => {
     createHmac('sha256', keys.description).update(text).digest('hex')
   const canCreateSummary = (repo: Repository, number: number) => async () =>
     !(await Effect.runPromise(store.unresolvedComment(repo.id, number)))
-  const publishReview = (id: string, confirmation: string) =>
+  /** The automatic review this continuation series started from, when that
+   * review was allowed to post and nothing newer has replaced it. */
+  const publishingRoot = (row: ReviewRow, repo: Repository) =>
+    Effect.gen(function* () {
+      let root = row
+      for (let step = 0; step < 64 && root.parentId; step++) {
+        const parent = yield* q(store.reviewRow(root.parentId))
+        if (!parent) {
+          return false
+        }
+        root = parent
+      }
+      return (
+        !root.parentId &&
+        root.trigger !== 'manual' &&
+        !root.preview &&
+        root.publication === 'none' &&
+        root.headSha === row.headSha &&
+        root.baseSha === row.baseSha &&
+        !row.cancelRequested &&
+        repo.enabled &&
+        repo.publish &&
+        !(yield* q(store.newerReviewExists(root)))
+      )
+    })
+
+  const publishReview = (id: string, confirmation: string, automatic = false) =>
     Effect.gen(function* () {
       const { row, repo, plan, target } = yield* publicationPlan(id)
       if (!repo || !plan.confirmation || plan.confirmation !== confirmation) {
@@ -1069,7 +1095,12 @@ export const makeRook = (deps: RookDeps) => {
           'Publishing could not be confirmed. Check the pull request on GitHub.',
         )
       }
-      yield* finish(id, { publication: 'published' }, 'Published to GitHub by request', 'completed')
+      yield* finish(
+        id,
+        { publication: 'published' },
+        automatic ? 'Published' : 'Published to GitHub by request',
+        'completed',
+      )
       return yield* review(id)
     }).pipe(Effect.uninterruptible)
 
@@ -1326,7 +1357,7 @@ export const makeRook = (deps: RookDeps) => {
           !mayPublish(latest, repoNow) ||
           (yield* q(store.newerReviewExists(latest)))
         ) {
-          return yield* finish(
+          const done = yield* finish(
             id,
             { ...committed, ...(nextAuto ? { autoContinue: nextAuto } : null) },
             row.preview
@@ -1334,6 +1365,24 @@ export const makeRook = (deps: RookDeps) => {
               : 'Review complete. Publishing is off for this repository.',
             'completed',
           )
+          // A continuation of an automatic review that was allowed to post
+          // finishes what that review started. The one-time publisher
+          // rebuilds the whole series and rechecks the live pull request.
+          if (
+            latest?.parentId &&
+            repoNow &&
+            activeHost &&
+            connectionKey(activeHost) === connectionKey(config) &&
+            repoNow?.installationId === repo.installationId &&
+            repoNow.fullName === row.repo &&
+            (yield* publishingRoot(latest, repoNow))
+          ) {
+            const plan = yield* publicationPlan(id).pipe(Effect.option)
+            if (plan._tag === 'Some' && plan.value.plan.confirmation) {
+              yield* publishReview(id, plan.value.plan.confirmation, true).pipe(Effect.ignore)
+            }
+          }
+          return done
         }
         yield* notify(
           q(

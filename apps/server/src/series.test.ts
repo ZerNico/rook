@@ -137,6 +137,38 @@ const incomplete = async () => {
   return { ...ctx, first }
 }
 
+/** Two consistent passes over a two-file change: the first stops after one file. */
+const twoPasses = (state: FakeState) => {
+  let pass = 0
+  state.reviewImpl = async (input, _signal, options) => {
+    pass++
+    const n = ((pass - 1) % 2) + 1
+    const path = `src/file-${n}.ts`
+    input.onContext?.({
+      diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n+change${n}\n`,
+      policy: [],
+    })
+    options.onCheckpoint?.({ ...checkpoint(n, n, n === 1), totalFiles: 2 })
+    const base = result(n === 2)
+    return {
+      ...base,
+      summary: n === 1 ? 'Introduces lookup.' : 'Adds a consumer.',
+      findings: [{ ...base.findings[0], path, line: 1, title: `Issue ${n}` }],
+      walkthrough: [{ path, description: `change${n}` }],
+      coverage: {
+        filesPlanned: 1,
+        filesCompleted: 1,
+        changedLines: 1,
+        reviewedLines: 1,
+        groupsPlanned: 1,
+        groupsCompleted: 1,
+        contextRetries: 0,
+        contextWindowTokens: 32_768,
+      },
+    }
+  }
+}
+
 describe('multi-pass reviews', () => {
   it('reuses scoped memory across SQLite restart without exposing it through the API', async () => {
     const { dir, running, client, state } = await ready()
@@ -360,35 +392,69 @@ describe('multi-pass reviews', () => {
     expect(bodies).not.toContain('files')
   })
 
-  it('keeps a continuation private even when the parent was automatic and publishing is on', async () => {
+  it('publishes a finished continuation of an automatic review that was allowed to post', async () => {
     const { client, running, state } = await ready()
     await client.patch('/api/repositories/101', { enabled: true, publish: true })
-    script(state, [
-      { cp: checkpoint(1, 10), complete: false },
-      { cp: checkpoint(3, 30, false), complete: true },
-    ])
+    twoPasses(state)
     await Effect.runPromise(running.rook.pollOnce)
     await drain(running)
     const [parent] = (await client.get('/api/snapshot')).json.reviews
     expect(parent).toMatchObject({ phase: 'incomplete', preview: false })
+    expect(state.published).toHaveLength(0)
 
     const child = await client.post(`/api/reviews/${parent.id}/continue`)
     expect(child.json.preview).toBe(true)
-    // A later poll must not supersede or cancel the manual continuation.
+    // A later poll of the same head must not supersede or cancel the continuation.
     await Effect.runPromise(running.rook.pollOnce)
     await drain(running)
     const done = await get(client, child.json.id)
-    expect(done).toMatchObject({ phase: 'completed', preview: true })
-    expect(done.activity.at(-1).message).toBe('Review complete')
-    expect(state.published).toHaveLength(0)
-    const row = new DatabaseSync(join(running.rook.deps.config.dataDir, DB_FILE), {
-      readOnly: true,
-    })
-    expect(
-      row.prepare('select trigger, preview, publication from reviews where id = ?').get(done.id),
-    ).toEqual({ trigger: 'manual', preview: 1, publication: 'none' })
-    row.close()
+    expect(done).toMatchObject({ phase: 'completed', preview: false })
+    expect(done.activity.at(-1).message).toBe('Published')
+    // One publication of the whole series, through the one-time publisher.
+    expect(state.published).toHaveLength(1)
+    expect(state.published[0].result?.findings).toHaveLength(2)
+    expect(state.published[0].diff).toContain('change1')
+    await drain(running)
+    expect(state.published).toHaveLength(1)
   })
+
+  it.each([
+    ['private automatic review', { enabled: true, publish: false }, undefined],
+    [
+      'posting turned off before the series finished',
+      { enabled: true, publish: true },
+      { enabled: true, publish: false },
+    ],
+    ['a newer push', { enabled: true, publish: true }, 'push'],
+  ] as const)(
+    'keeps a finished continuation private after a %s',
+    async (_name, initial, change) => {
+      const { client, running, state } = await ready()
+      await client.patch('/api/repositories/101', initial)
+      twoPasses(state)
+      await Effect.runPromise(running.rook.pollOnce)
+      await drain(running)
+      const [parent] = (await client.get('/api/snapshot')).json.reviews
+      const child = await client.post(`/api/reviews/${parent.id}/continue`)
+      if (change === 'push') {
+        state.pulls = [pr(5, 9)]
+        await Effect.runPromise(running.rook.pollOnce)
+      } else if (change) {
+        await client.patch('/api/repositories/101', change)
+      }
+      await drain(running)
+      const done = await get(client, child.json.id)
+      expect(done).toMatchObject({ phase: 'completed', preview: true })
+      expect(state.published.filter((r) => r.series)).toHaveLength(0)
+      const row = new DatabaseSync(join(running.rook.deps.config.dataDir, DB_FILE), {
+        readOnly: true,
+      })
+      expect(row.prepare('select publication from reviews where id = ?').get(done.id)).toEqual({
+        publication: 'none',
+      })
+      row.close()
+    },
+  )
 
   it('resolves duplicate and concurrent continue requests to one child, across restarts', async () => {
     const { dir, client, running, state, providerId } = await ready()

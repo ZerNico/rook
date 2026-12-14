@@ -118,7 +118,7 @@ The preview shows the connected GitHub App slug on both summary and inline comme
 
 The inbox groups attempts by repository and PR. Use **History** in the review header to open an earlier push, retry or pass without starting new work. The picker covers the most recent 200 runs across the instance; older direct review links still work. For a searchable list of **all** runs, choose **Repositories → View reviews** or the repository name in a review header. Search by `#number`, title, branch, author, SHA or model.
 
-Manual reviews, retries and continuations stay private until you explicitly publish the completed review. When publishing is enabled, Rook rechecks the live revision before writing, maintains one bot-owned summary and checks existing bot-owned inline comments for duplicates.
+Manual reviews and retries stay private until you explicitly publish the completed review. Continuing an automatic review that was allowed to post publishes the whole review once it finishes, if the pull request has no newer commits and posting is still on. Other continuations stay private. When publishing is enabled, Rook rechecks the live revision before writing, maintains one bot-owned summary and checks existing bot-owned inline comments for duplicates.
 
 ### Repository scope
 

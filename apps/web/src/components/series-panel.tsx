@@ -117,8 +117,12 @@ export function SeriesPanel({
             )}
             <p className="text-sm text-muted-foreground">
               Your provider may charge for this pass
-              {budget !== undefined ? ' and each additional pass' : ''}. Nothing is posted to
-              GitHub.
+              {budget !== undefined ? ' and each additional pass' : ''}.{' '}
+              {!review.preview
+                ? 'When the whole review is done, Rook posts it to GitHub like the original automatic review.'
+                : review.series && review.series.pass > 1
+                  ? 'If this review started automatically with posting on, Rook posts it to GitHub once it is done.'
+                  : 'Nothing is posted to GitHub.'}
             </p>
           </ConfirmDialog>
         </>

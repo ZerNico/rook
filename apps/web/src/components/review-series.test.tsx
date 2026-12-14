@@ -77,6 +77,28 @@ describe('review series', () => {
     expect(screen.queryByRole('button', { name: 'Continue review' })).toBeNull()
   })
 
+  it('says whether continuing will post to GitHub', async () => {
+    mount(
+      seeded('seed-incomplete', {
+        series: series({ pass: 1, previousId: undefined }),
+        preview: false,
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Continue review' }))
+    expect(
+      await screen.findByText(/posts it to GitHub like the original automatic review/),
+    ).toBeTruthy()
+    cleanup()
+    mount(
+      seeded('seed-incomplete', {
+        series: series({ pass: 1, previousId: undefined }),
+        preview: true,
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Continue review' }))
+    expect(await screen.findByText(/Nothing is posted to GitHub/)).toBeTruthy()
+  })
+
   it('asks before spending: cancelling the confirmation starts nothing', async () => {
     const actions = mount(seeded('seed-incomplete', { series: series() }))
     fireEvent.click(screen.getByRole('button', { name: 'Continue review' }))
@@ -84,7 +106,7 @@ describe('review series', () => {
     expect(screen.getByText(/Review the remaining changes at/)).toBeTruthy()
     expect(screen.getByText(/fresh budget/)).toBeTruthy()
     expect(screen.getByText(/may charge for this pass/)).toBeTruthy()
-    expect(screen.getByText(/Nothing is posted to GitHub/)).toBeTruthy()
+    expect(screen.getByText(/If this review started automatically with posting on/)).toBeTruthy()
     expect(actions.continueReview).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }))
