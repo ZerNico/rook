@@ -4,11 +4,19 @@ The first screenful should answer two questions: **What changed? What should I l
 
 New repositories default to PR description placement. Existing settings are preserved, and GitHub posting still requires confirmation. When enabled for a publication, the change summary moves to a signed Rook section and the walkthrough remains in the bot comment. The preview and confirmation explicitly distinguish the two writes. Repository configuration cannot opt the operator into editing the description.
 
-## Three surfaces, one result
+## Four surfaces, one result
 
 1. **One bot-owned summary comment per PR.** Show the outcome and a concise explanation of changed behavior even when no defects were found. Include a collapsed walkthrough, coverage exceptions and the exact reviewed revision. Update the same comment on subsequent runs. Do not link the private dashboard, include model names, or expose internal paths. Do not write anything for a private preview.
 2. **A GitHub review only for new inline findings.** Batch findings, put a short count on the review, and keep the details beside the code. A second commit should not notify the author about the same issue again. If a valid finding cannot be anchored, list it separately in the summary instead of guessing the nearest line.
 3. **Private workspace.** Show pending work, tool activity, per-file changes, discarded claims, model usage and an accurate preview of the intended comment. Do not interpret an unfinished review as a clean one. Visible events describe work, not private reasoning.
+
+4. **Native check.** `Rook / Code review` belongs to the Rook App and exact head commit. It never writes to CI providers’ checks, installs a workflow or changes branch rules. GitHub can still aggregate it into PR status. Neutral is advisory, not a way to reject a merge with findings.
+
+## While a review runs
+
+For a repository with automatic posting enabled, the status check and the in-place progress comment can each be turned off. Grant **Checks: write** for the check; comment-only operation does not require that permission. The progress comment is a temporary section of the same bot-owned walkthrough, not a new conversation for every step. When a run stops, Rook restores prior completed content or leaves a brief stop notice if there was none. No final findings are published for an incomplete run. Final publishing and progress share a PR lock. An ambiguous create is reconciled, not blindly repeated.
+
+Progress is best effort. Revoking access or turning off a channel stops further writes, so a previously sent status may remain visible. Cancellation and supersession close open checks when the App still has access. Very short runs may go directly to a terminal check. The private dashboard never has to be exposed to GitHub.
 
 ## Reading order
 

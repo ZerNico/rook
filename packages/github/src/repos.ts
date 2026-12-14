@@ -9,8 +9,10 @@ const MAX_INSTALLATION_PAGES = 10
 const MAX_REPOSITORY_PAGES = 50
 const MAX_PULL_PAGES = 20
 
-/** Write permissions Rook refuses to run with (PLAN: no contents/administration/checks write in v0.1). */
+/** Write permissions Rook accepts. Everything else (contents, administration, …) is refused. */
 const ALLOWED_WRITE_PERMISSIONS = new Set(['pull_requests', 'issues'])
+/** Optional: lets live progress use one check run. Write only, never admin. */
+const OPTIONAL_WRITE_PERMISSIONS = new Set(['checks'])
 
 const APP_MEMO_MS = 600_000
 
@@ -41,7 +43,10 @@ export async function connect(
   const excessive = Object.entries(info.permissions)
     .filter(
       ([name, level]) =>
-        (level === 'write' || level === 'admin') && !ALLOWED_WRITE_PERMISSIONS.has(name),
+        (level === 'write' &&
+          !ALLOWED_WRITE_PERMISSIONS.has(name) &&
+          !OPTIONAL_WRITE_PERMISSIONS.has(name)) ||
+        (level === 'admin' && !ALLOWED_WRITE_PERMISSIONS.has(name)),
     )
     .map(([name]) => name)
     .sort()

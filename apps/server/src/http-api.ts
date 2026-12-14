@@ -245,6 +245,8 @@ const handlers = (deps: ApiDeps) => {
       setDefaultProvider: ({ params }) => typed(rook.setDefaultProvider(params.id)),
       repositoryReviews: ({ params, query }) => typed(rook.repositoryReviews(params.id, query)),
       testProvider: ({ params }) => typed(rook.testProvider(params.id)),
+      connectHost: ({ payload }) => typed(rook.connectHost(payload)),
+      syncHostRepositories: () => typed(rook.syncRepositories),
       connectGithub: ({ payload }) => typed(rook.connectGithub(payload.appId, payload.privateKey)),
       syncRepositories: () => typed(rook.syncRepositories),
       pulls: ({ params }) => typed(rook.pulls(params.id)),
@@ -256,6 +258,8 @@ const handlers = (deps: ApiDeps) => {
             payload.summaryDisabled,
           ),
         ),
+      setRepositoryProgress: ({ params, payload }) =>
+        typed(rook.setRepositoryProgress(params.id, payload)),
       setRepositoryFlags: ({ params, payload }) =>
         typed(rook.setRepositoryFlags(params.id, payload.enabled, payload.publish)),
       setPathFilters: ({ params, payload }) =>

@@ -30,8 +30,8 @@ const POSTING_TITLE: Record<PostingState, string> = {
   private: 'Only visible to you. Nothing is posted to GitHub.',
   posted: 'Posted to GitHub',
   check: 'The review finished, but the GitHub write failed or is unconfirmed.',
-  pending: 'Nothing has been posted yet.',
-  none: 'Nothing was posted by this run.',
+  pending: 'No review has been posted yet. Automatic runs may show a progress status.',
+  none: 'No findings were posted by this run. A progress status may remain on GitHub.',
 }
 
 /** Whether the open review shows the whole series or only the pass being viewed. */

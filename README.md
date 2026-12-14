@@ -64,6 +64,15 @@ _Both screenshots use synthetic data._
 3. Select **New review**, choose an open pull request and model, then **Start review**. Check the revision, exclusions, summary, proposed comments and skipped coverage. Starting a private review sends selected code to the chosen model, not to GitHub.
 4. In **Repositories**, choose **Automatic · Private** for each repository you want to monitor. To publish complete reviews there, grant Pull requests write and confirm **Automatic · Publish to GitHub** for that repository. **Manual only** clears posting too. GitHub App permission changes may require installation approval. Keep forks and untrusted contributions manual. No workflow runner or build of the reviewed code is necessary.
 
+### Show live progress on GitHub
+
+For **Automatic · Publish to GitHub**, Rook can show two independent signals under **Repositories → Progress on GitHub**. Both default to on, including after an upgrade. Turn either off before the next run if you prefer. Neither option enables posting. Private reviews, manual retries and continuations send no progress to GitHub.
+
+- **Status check:** grant the GitHub App **Checks → Read and write** and approve the permission change on its installation. Rook creates its own `Rook / Code review` check for the reviewed commit. Without that permission, reviews and comments still work. No workflow files or branch rules are changed. A pending or failed check can affect GitHub’s combined indicator. Rook does not make the check required.
+- **Progress comment:** show the current phase and available counts in the existing walkthrough comment. When the review finishes, the same comment becomes the final walkthrough. Earlier results stay visible during the next review. Incomplete runs may show a status but do not publish their findings.
+
+Changed counters are coalesced roughly every 20 seconds, not sent on every tool call. No internal URL, transcript, file contents or provider error is included. A clean complete result reports success; findings, unresolved earlier concerns and incomplete coverage are neutral. Errors report failure. Superseded or cancelled checks close as cancelled. See [the GitHub behavior guide](docs/github-experience.md) and [code host adapter contract](docs/code-hosts.md).
+
 ### Publish one review without enabling automatic posting
 
 Open a finished private review → **GitHub preview** → **Publish to GitHub**. Check the repository, PR number, commit, proposed description edit, walkthrough and inline comments, then choose **Publish now**. This publishes the saved result without starting a new model run or changing automatic posting. It requires the GitHub App’s **Pull requests: Read and write** permission and installation approval. A completed series uses findings from all of its passes.

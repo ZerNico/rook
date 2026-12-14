@@ -1,5 +1,5 @@
 import { hasCompleteCoverage } from '@rook/core'
-import type { Publication, Repository, Review, ReviewResult } from '@rook/core'
+import type { Publication, PullRequest, Repository, Review, ReviewResult } from '@rook/core'
 import type { Context } from './context'
 import { updateDescription } from './description'
 import type { SignDescription } from './description'
@@ -23,8 +23,13 @@ const noAnchor: AnchorLookup = () => undefined
 const MAX_LIST_PAGES = 50
 const MAX_FILE_PAGES = 30
 
-function normalizeBody(text: string): string {
+export function normalizeBody(text: string): string {
   return text.replaceAll(/\r\n?/g, '\n').trimEnd()
+}
+
+/** One lock per PR shared by final publication and live progress. */
+export function publicationLock(checked: CheckedRepo, number: number): string {
+  return `${checked.installationId}:${checked.repositoryId}#${number}`
 }
 
 /** Only the authenticated, confirmed one-off action supplies this plan. */
@@ -32,6 +37,7 @@ export interface OneTimeApproval {
   signDescription?: SignDescription
   plan: Publication
   onWrite: () => void
+  canCreateSummary?: () => Promise<boolean>
 }
 
 function eligibleResult(
@@ -70,14 +76,19 @@ function eligibleResult(
   return result
 }
 
-function assertLive(live: Rec, checked: CheckedRepo, review: Review): void {
+/** The live PR must still be the open, same-repository, non-draft target at exactly these revisions. */
+export function assertLive(
+  live: Rec,
+  checked: CheckedRepo,
+  pr: Pick<PullRequest, 'number' | 'base' | 'baseSha' | 'headSha'>,
+): void {
   const base = rec(live.base, 'pull base')
   const head = rec(live.head, 'pull head')
   const baseRepo = rec(base.repo, 'pull base repo')
   if (int(baseRepo.id, 'base repo id') !== checked.repositoryId) {
     throw new StaleError('The pull request no longer belongs to this repository')
   }
-  if (live.number !== review.pr.number) {
+  if (live.number !== pr.number) {
     throw new StaleError('Unexpected pull request')
   }
   if (live.state !== 'open') {
@@ -93,12 +104,12 @@ function assertLive(live: Rec, checked: CheckedRepo, review: Review): void {
   if (!headRepo || headRepo.id !== baseRepo.id) {
     throw new IneligibleError('Pull requests from forks are not published automatically')
   }
-  if (head.sha !== review.pr.headSha) {
+  if (head.sha !== pr.headSha) {
     throw new StaleError(
       'The pull request head changed after this review; it will not be published',
     )
   }
-  if (base.ref !== review.pr.base || base.sha !== review.pr.baseSha) {
+  if (base.ref !== pr.base || base.sha !== pr.baseSha) {
     throw new StaleError(
       'The pull request target or trusted policy revision changed; request another review',
     )
@@ -148,6 +159,7 @@ export async function publish(
   review: Review,
   approval?: OneTimeApproval,
   signDescription: SignDescription | undefined = approval?.signDescription,
+  canCreateSummary = approval?.canCreateSummary,
 ): Promise<void> {
   const checked = checkRepository(repo)
   checkPullRequest(review.pr)
@@ -167,7 +179,7 @@ export async function publish(
     list('GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews', { pull_number: number }).then(
       (items) => recs(items, 'reviews'),
     )
-  await ctx.exclusive(`${checked.installationId}:${checked.repositoryId}#${number}`, async () => {
+  await ctx.exclusive(publicationLock(checked, number), async () => {
     // 1. Current PR state, read fresh.
     const checkLive = async () => {
       const response = await client.get(scope, 'GET /repos/{owner}/{repo}/pulls/{pull_number}', {
@@ -175,7 +187,7 @@ export async function publish(
         pull_number: number,
       })
       const live = rec(response.data, 'pull request')
-      assertLive(live, checked, review)
+      assertLive(live, checked, review.pr)
       return { body: live.body, etag: response.headers.etag }
     }
     const initial = await checkLive()
@@ -251,6 +263,13 @@ export async function publish(
 
     // 4. Read everything we need to decide, before any write.
     const existingSummaries = summaries(await issueComments())
+    // A previous progress POST may have landed without becoming visible to
+    // this list read. Consult its durable intent while still holding the PR lock.
+    if (!existingSummaries.length && canCreateSummary && !(await canCreateSummary())) {
+      throw new AmbiguousError(
+        'A progress comment is still unconfirmed. Check the pull request before posting again.',
+      )
+    }
     if (existingSummaries.length > 1) {
       throw new AmbiguousError(
         `Found ${existingSummaries.length} Rook summary comments on this pull request; nothing was written. Remove the duplicates and retry.`,

@@ -58,6 +58,13 @@ export const SaveProvider = S.Struct({
   maxOutputTokens: optionalLimit,
 })
 export type SaveProvider = typeof SaveProvider.Type
+export const ConnectHost = S.Struct({
+  provider: str(64),
+  origin: str(512),
+  account: str(200),
+  credential: str(16_384),
+})
+export type ConnectHost = typeof ConnectHost.Type
 export const ConnectGithub = S.Struct({ appId: str(20), privateKey: str(16_384) })
 export type ConnectGithub = typeof ConnectGithub.Type
 const flag = S.Boolean.annotate({ message: 'must be a boolean' })
@@ -191,6 +198,16 @@ const api = Group.make('rook').add(
     success: S.mutable(S.Array(ProviderCheck)),
     error,
   }),
+  Endpoint.post('connectHost', '/api/host', {
+    payload: ConnectHost,
+    success: S.Struct({ slug: S.String }),
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.post('syncHostRepositories', '/api/host/sync', {
+    payload: empty,
+    success: S.mutable(S.Array(Repository)),
+    error,
+  }),
   Endpoint.post('connectGithub', '/api/github', {
     payload: ConnectGithub,
     success: S.Struct({ slug: S.String }),
@@ -215,6 +232,12 @@ const api = Group.make('rook').add(
   Endpoint.patch('setDescriptionSummary', '/api/repositories/:id/description-summary', {
     params,
     payload: S.Struct({ descriptionSummary: flag, summaryDisabled: S.optionalKey(flag) }),
+    success: Repository,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.patch('setRepositoryProgress', '/api/repositories/:id/progress', {
+    params,
+    payload: S.Struct({ progressChecks: flag, progressComment: flag }),
     success: Repository,
     error,
   }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),

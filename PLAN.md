@@ -123,7 +123,7 @@ Require all proxy trust inputs when enabled, reject wildcard trust, validate the
 ## GitHub reliability
 
 - **Commands:** show `@<installed-app-slug> review` as the primary example and always accept `/rook review`. An operator can add `@rook` as an explicit text alias; it is not the GitHub identity of every installation. Match standalone commands outside quoted text and code, ignore bot output, authorize the comment author and deduplicate by comment ID. Trigger on the parsed comment, not a GitHub mention notification.
-- **Permissions:** start with Metadata and Contents read, Pull requests read for preview. Request Pull requests write for publishing. Test the actual endpoints with a disposable installation before documenting minimum permissions. No Contents write, administration or Checks write in v0.1. Restrict command triggers to authorized maintainers. Default fork PRs to manual, maintainer-approved review of a specific SHA.
+- **Permissions:** start with Metadata and Contents read, Pull requests read for preview. Request Pull requests write for publishing. Test the actual endpoints with a disposable installation before documenting minimum permissions. No Contents write or administration. Checks write is optional for native progress. Restrict command triggers to authorized maintainers. Default fork PRs to manual, maintainer-approved review of a specific SHA.
 - **Polling:** outbound-only by default. Poll selected repos' open PRs, not every PR individually. Start around 60 seconds for active repos with jitter, pagination, conditional requests where supported and backoff for idle repos or low quota. Honor GitHub's retry and rate-limit headers. No fixed latency promise. Add comment polling only with commands.
 - **Queue:** durable SQLite jobs with a unique automatic run key based on installation, repository, PR, target branch, merge base and head. Store precise policy and engine versions for replay. Explicit reruns have their own request IDs. Debounce bursts, supersede obsolete jobs and recover interrupted work on restart. A target branch advance alone should not trigger reviews of every open PR. Recheck effective rules before publishing.
 - **Publication:** default off. Re-fetch PR state before writing; reject closed, changed, paused or ineligible PRs. Pin inline reviews to the reviewed SHA. Use a stable marker plus verified bot author for the summary, a per-run marker for review batches and SQLite records of GitHub IDs. If a request may have succeeded but the response was lost, reconcile with GitHub before retrying. Never blindly retry a write. Mark unresolved ambiguity for operator inspection.
@@ -166,7 +166,7 @@ Require all proxy trust inputs when enabled, reject wildcard trust, validate the
 
 ### Later, driven by observed gaps
 
-Native suggested changes, conversational replies, true incremental analysis, GitHub Checks, webhook mode for larger installations, additional provider adapters, TypeScript semantic tools, a model comparison playground and guided App manifest setup. Defer autonomous code execution, vector infrastructure and multi-agent fan-out unless evidence justifies the operational and security cost.
+Native suggested changes, conversational replies, true incremental analysis, webhook mode for larger installations, additional provider adapters, TypeScript semantic tools, a model comparison playground and guided App manifest setup. Defer autonomous code execution, vector infrastructure and multi-agent fan-out unless evidence justifies the operational and security cost.
 
 ## References
 

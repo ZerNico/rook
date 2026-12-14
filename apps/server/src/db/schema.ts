@@ -1,4 +1,11 @@
-import type { AutoContinue, Phase, Progress, PullRequest, ReviewResult } from '@rook/core'
+import type {
+  AutoContinue,
+  Phase,
+  Progress,
+  ProgressChannel,
+  PullRequest,
+  ReviewResult,
+} from '@rook/core'
 import type { ReviewMemory, ReviewCheckpoint } from '@rook/reviewer'
 import { sql } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
@@ -56,16 +63,20 @@ export const providers = sqliteTable('providers', {
   createdAt: text('created_at').notNull(),
 })
 
-/** Single-row GitHub App configuration (id is always 1). */
-export const githubApp = sqliteTable('github_app', {
+/** Single active connection. Keep v0.1 physical table/column names for upgrades. */
+export const hostConnection = sqliteTable('github_app', {
+  provider: text('provider').notNull().default('github'),
+  origin: text('origin').notNull().default('https://github.com'),
   id: integer('id').primaryKey(),
-  appId: text('app_id').notNull(),
+  account: text('app_id').notNull(),
   slug: text('slug').notNull(),
-  privateKeySealed: text('private_key_sealed').notNull(),
+  credentialSealed: text('private_key_sealed').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
 
 export const repositories = sqliteTable('repositories', {
+  progressChecks: integer('progress_checks', { mode: 'boolean' }).notNull().default(true),
+  progressComment: integer('progress_comment', { mode: 'boolean' }).notNull().default(true),
   id: text('id').primaryKey(),
   fullName: text('full_name').notNull(),
   installationId: integer('installation_id').notNull(),
@@ -158,3 +169,23 @@ export const commands = sqliteTable('commands', {
   createdAt: text('created_at').notNull(),
   reviewId: text('review_id'),
 })
+
+/** Durable per-channel delivery intent. No body, source, transcript or credentials. */
+export const hostProgress = sqliteTable(
+  'host_progress',
+  {
+    reviewId: text('review_id').notNull(),
+    channel: text('channel').$type<ProgressChannel>().notNull(),
+    connection: text('connection').notNull(),
+    installationId: integer('installation_id'),
+    remoteId: text('remote_id'),
+    attempted: integer('attempted', { mode: 'boolean' }).notNull().default(false),
+    lastSent: text('last_sent'),
+    failures: integer('failures').notNull().default(0),
+    dueAt: integer('due_at').notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex('host_progress_key').on(t.reviewId, t.channel),
+    index('host_progress_due').on(t.dueAt),
+  ],
+)

@@ -15,7 +15,7 @@ export const publishable = (r: Review) =>
   hasCompleteCoverage(r.result)
 
 /** Bind confirmation to the exact generated content, account, installation and revision. */
-export const planDigest = (r: Review, repo: Repository, appId: string, plan: Publication) =>
+export const planDigest = (r: Review, repo: Repository, hostIdentity: string, plan: Publication) =>
   createHash('sha256')
     .update(
       JSON.stringify([
@@ -26,7 +26,7 @@ export const planDigest = (r: Review, repo: Repository, appId: string, plan: Pub
         r.pr.base,
         r.pr.baseSha,
         r.pr.headSha,
-        appId,
+        hostIdentity,
         repo.id,
         repo.installationId,
         repo.pathFilters ?? [],

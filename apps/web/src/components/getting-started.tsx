@@ -19,7 +19,7 @@ export function GettingStarted() {
     {
       title: 'Connect your GitHub App',
       detail: 'Read access is enough for private reviews.',
-      done: Boolean(status.data.github),
+      done: Boolean(status.data.host ?? status.data.github),
       to: '/repositories',
       cta: 'Connect',
     },

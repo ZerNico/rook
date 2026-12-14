@@ -1,3 +1,5 @@
+import { connectionKey } from '../hosts'
+import type { HostIdentity } from '../hosts'
 import { SqliteClient } from '@effect/sql-sqlite-node'
 import { hasCompleteCoverage } from '@rook/core'
 import type {
@@ -5,6 +7,7 @@ import type {
   AutoContinue,
   ModelLimits,
   Progress,
+  ProgressChannel,
   Phase,
   Provider,
   Repository,
@@ -33,7 +36,8 @@ import {
   DEAD_PHASES,
   commands as commandsTable,
   events as eventsTable,
-  githubApp as githubAppTable,
+  hostConnection as hostTable,
+  hostProgress as deliveryTable,
   meta as metaTable,
   providers as providersTable,
   repositories as repositoriesTable,
@@ -109,7 +113,9 @@ export const hasLimits = (limits: ModelLimits) => Object.keys(limits).length > 0
 const toRepository = (row: typeof repositoriesTable.$inferSelect): Repository => ({
   id: row.id,
   fullName: row.fullName,
-  installationId: toNumber(row.installationId),
+  ...(row.installationId ? { installationId: toNumber(row.installationId) } : null),
+  ...(!row.progressChecks ? { progressChecks: false } : null),
+  ...(!row.progressComment ? { progressComment: false } : null),
   enabled: row.enabled,
   publish: row.publish,
   ...(row.summaryDisabled ? { summaryDisabled: true } : null),
@@ -194,6 +200,7 @@ const toReview = (
 ): Review => ({
   id: row.id,
   repo: row.repo,
+  repositoryId: row.repositoryId,
   pr: row.pr,
   phase: row.phase,
   createdAt: row.createdAt,
@@ -649,36 +656,59 @@ export const makeStore = Effect.gen(function* () {
       ...(hasLimits(detectedLimits(row)) ? { detectedLimits: detectedLimits(row) } : null),
     }),
 
-    // --- GitHub App ---
-    githubApp: db
+    // --- active code host ---
+    hostConnection: db
       .select()
-      .from(githubAppTable)
-      .where(eq(githubAppTable.id, 1))
+      .from(hostTable)
+      .where(eq(hostTable.id, 1))
       .pipe(Effect.map((rows) => rows[0])),
     // A rename updates neither credentials nor automation. A stale sync for a
     // different App must never overwrite the newly connected identity.
-    refreshGithubSlug: (appId: string, slug: string) =>
+    refreshHostSlug: (host: HostIdentity, slug: string) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
           const [changed] = yield* tx
-            .update(githubAppTable)
+            .update(hostTable)
             .set({ slug, updatedAt: now() })
-            .where(and(eq(githubAppTable.appId, appId), ne(githubAppTable.slug, slug)))
-            .returning({ id: githubAppTable.id })
+            .where(
+              and(
+                eq(hostTable.provider, host.provider),
+                eq(hostTable.origin, host.origin),
+                eq(hostTable.account, host.account),
+                ne(hostTable.slug, slug),
+              ),
+            )
+            .returning({ id: hostTable.id })
           if (changed) {
             yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
           }
           return Boolean(changed)
         }),
       ),
-    saveGithubApp: (appId: string, slug: string, privateKeySealed: string) =>
+    saveHost: (host: HostIdentity, slug: string, credentialSealed: string) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
-          const values = { id: 1, appId, slug, privateKeySealed, updatedAt: now() }
+          const [old] = yield* tx.select().from(hostTable).limit(1)
+          if (old && connectionKey(old) !== connectionKey(host)) {
+            // Credentials for another account/instance cannot inherit active access or posting consent.
+            yield* tx
+              .update(repositoriesTable)
+              .set({ active: false, enabled: false, publish: false, descriptionSummary: false })
+            yield* tx.delete(deliveryTable)
+          }
+          const values = {
+            id: 1,
+            provider: host.provider,
+            origin: host.origin,
+            account: host.account,
+            slug,
+            credentialSealed,
+            updatedAt: now(),
+          }
           yield* tx
-            .insert(githubAppTable)
+            .insert(hostTable)
             .values(values)
-            .onConflictDoUpdate({ target: githubAppTable.id, set: values })
+            .onConflictDoUpdate({ target: hostTable.id, set: values })
           yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
         }),
       ),
@@ -703,9 +733,13 @@ export const makeStore = Effect.gen(function* () {
         .where(eq(repositoriesTable.id, id))
         .pipe(Effect.map((rows) => rows[0])),
     /** Replace the accessible set. Existing flags are kept; vanished repos are deactivated and switched off. */
-    syncRepositories: (repos: Array<Repository>) =>
+    syncRepositories: (repos: Array<Repository>, host: HostIdentity) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
+          const [current] = yield* tx.select().from(hostTable).limit(1)
+          if (!current || connectionKey(current) !== connectionKey(host)) {
+            return false
+          }
           const ids = repos.map((r) => r.id)
           for (const repo of repos) {
             yield* tx
@@ -713,7 +747,7 @@ export const makeStore = Effect.gen(function* () {
               .values({
                 id: repo.id,
                 fullName: repo.fullName,
-                installationId: repo.installationId,
+                installationId: repo.installationId ?? 0,
                 enabled: false,
                 publish: false,
                 // First discovery only. Never change placement on resync or upgrade.
@@ -722,7 +756,11 @@ export const makeStore = Effect.gen(function* () {
               })
               .onConflictDoUpdate({
                 target: repositoriesTable.id,
-                set: { fullName: repo.fullName, installationId: repo.installationId, active: true },
+                set: {
+                  fullName: repo.fullName,
+                  installationId: repo.installationId ?? 0,
+                  active: true,
+                },
               })
           }
           yield* tx
@@ -736,6 +774,25 @@ export const makeStore = Effect.gen(function* () {
             })
             .where(ids.length > 0 ? sql`${repositoriesTable.id} not in ${ids}` : sql`1 = 1`)
           yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          return true
+        }),
+      ),
+    setRepositoryProgress: (
+      id: string,
+      options: { progressChecks: boolean; progressComment: boolean },
+    ) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const [row] = yield* tx
+            .update(repositoriesTable)
+            .set(options)
+            .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
+            .returning()
+          if (!row) {
+            return undefined
+          }
+          yield* tx.insert(eventsTable).values({ kind: 'snapshot', at: now() })
+          return toRepository(row)
         }),
       ),
     setDescriptionSummary: (id: string, descriptionSummary: boolean, summaryDisabled = false) =>
@@ -977,6 +1034,7 @@ export const makeStore = Effect.gen(function* () {
      */
     insertReview: (
       row: Omit<typeof reviewsTable.$inferInsert, 'createdAt' | 'updatedAt' | 'phase'>,
+      host?: HostIdentity,
     ) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
@@ -989,6 +1047,46 @@ export const makeStore = Effect.gen(function* () {
           const created = inserted[0]
           if (!created) {
             return undefined
+          }
+          // Only new, expressly public jobs create delivery intent. Inserting the
+          // review and both pending signals is atomic; never backfill historic runs.
+          if (
+            host &&
+            !created.preview &&
+            created.trigger !== 'manual' &&
+            !created.parentId &&
+            !created.pr.fork &&
+            !created.pr.draft
+          ) {
+            const [connection] = yield* tx.select().from(hostTable).limit(1)
+            const [repo] = yield* tx
+              .select()
+              .from(repositoriesTable)
+              .where(eq(repositoriesTable.id, created.repositoryId))
+            if (
+              connection &&
+              connectionKey(connection) === connectionKey(host) &&
+              repo?.active &&
+              repo.enabled &&
+              repo.publish &&
+              repo.fullName === created.repo
+            ) {
+              const channels: Array<ProgressChannel> = []
+              if (repo.progressChecks) {
+                channels.push('check')
+              }
+              if (repo.progressComment) {
+                channels.push('comment')
+              }
+              for (const channel of channels) {
+                yield* tx.insert(deliveryTable).values({
+                  reviewId: created.id,
+                  channel,
+                  connection: connectionKey(host),
+                  installationId: repo.installationId || null,
+                })
+              }
+            }
           }
           const interrupted: Array<string> = []
           if (row.trigger !== 'manual') {
@@ -1380,6 +1478,99 @@ export const makeStore = Effect.gen(function* () {
           return rows.length
         }),
       ),
+
+    // The delivery loop is independent of model work. Terminal signals bypass
+    // the normal rate limit but never their retry backoff.
+    dueProgress: (time: number) =>
+      db
+        .select({ delivery: deliveryTable })
+        .from(deliveryTable)
+        .innerJoin(reviewsTable, eq(reviewsTable.id, deliveryTable.reviewId))
+        .where(
+          or(
+            sql`${deliveryTable.dueAt} <= ${time}`,
+            and(eq(deliveryTable.failures, 0), inArray(reviewsTable.phase, TERMINAL_PHASES)),
+          ),
+        )
+        .orderBy(asc(deliveryTable.dueAt), asc(reviewsTable.createdAt))
+        .limit(24),
+    progressRow: (reviewId: string, channel: ProgressChannel) =>
+      db
+        .select({
+          delivery: deliveryTable,
+          id: reviewsTable.id,
+          repositoryId: reviewsTable.repositoryId,
+          repo: reviewsTable.repo,
+          pr: reviewsTable.pr,
+          phase: reviewsTable.phase,
+          preview: reviewsTable.preview,
+          trigger: reviewsTable.trigger,
+          parentId: reviewsTable.parentId,
+          cancelRequested: reviewsTable.cancelRequested,
+          publication: reviewsTable.publication,
+          createdAt: reviewsTable.createdAt,
+          updatedAt: reviewsTable.updatedAt,
+          result: reviewsTable.result,
+          files: sql<
+            string | null
+          >`(select json_extract(payload,'$.files') from events where review_id=${reviewsTable.id} and json_extract(payload,'$.files') is not null order by id desc limit 1)`,
+          verification: sql<
+            string | null
+          >`(select payload from events where review_id=${reviewsTable.id} and json_extract(payload,'$.phase')='verifying' and json_extract(payload,'$.completed') is not null order by id desc limit 1)`,
+        })
+        .from(deliveryTable)
+        .innerJoin(reviewsTable, eq(deliveryTable.reviewId, reviewsTable.id))
+        .where(and(eq(deliveryTable.reviewId, reviewId), eq(deliveryTable.channel, channel)))
+        .pipe(Effect.map((rows) => rows[0])),
+    // A summary POST can be accepted before it becomes visible to list requests.
+    // Shared by automatic, manual and progress publishers inside the provider lock.
+    unresolvedComment: (repositoryId: string, number: number) =>
+      db
+        .select({ id: deliveryTable.reviewId })
+        .from(deliveryTable)
+        .innerJoin(reviewsTable, eq(reviewsTable.id, deliveryTable.reviewId))
+        .where(
+          and(
+            eq(reviewsTable.repositoryId, repositoryId),
+            eq(reviewsTable.number, number),
+            eq(deliveryTable.channel, 'comment'),
+            eq(deliveryTable.attempted, true),
+            isNull(deliveryTable.remoteId),
+          ),
+        )
+        .limit(1)
+        .pipe(Effect.map((rows) => rows.length > 0)),
+    beginProgressCreate: (id: string, channel: ProgressChannel) =>
+      db
+        .update(deliveryTable)
+        .set({ attempted: true })
+        .where(
+          and(
+            eq(deliveryTable.reviewId, id),
+            eq(deliveryTable.channel, channel),
+            eq(deliveryTable.attempted, false),
+            isNull(deliveryTable.remoteId),
+          ),
+        )
+        .returning({ id: deliveryTable.reviewId })
+        .pipe(Effect.map((rows) => rows.length === 1)),
+    deferProgress: (
+      id: string,
+      channel: ProgressChannel,
+      update: Pick<typeof deliveryTable.$inferSelect, 'dueAt' | 'failures'> & {
+        remoteId?: string
+        lastSent?: string
+        attempted?: false
+      },
+    ) =>
+      db
+        .update(deliveryTable)
+        .set(update)
+        .where(and(eq(deliveryTable.reviewId, id), eq(deliveryTable.channel, channel))),
+    endProgress: (id: string, channel: ProgressChannel) =>
+      db
+        .delete(deliveryTable)
+        .where(and(eq(deliveryTable.reviewId, id), eq(deliveryTable.channel, channel))),
 
     // --- commands ---
     recordCommand: (id: string, repositoryId: string, number: number, createdAt: string) =>

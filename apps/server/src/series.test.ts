@@ -899,7 +899,7 @@ const saved = async () => {
 describe('one-time manual GitHub publication', () => {
   it('binds a disabled summary to the approved plan and keeps the published mode after restart', async () => {
     const { dir, running, client, state, providerId } = await ready()
-    running.rook.deps.engines.github.publication = publication
+    running.rook.deps.engines.hosts[0].publication = publication
     const id = await start(client, providerId)
     await drain(running)
     const url = `/api/reviews/${id}`
@@ -917,7 +917,7 @@ describe('one-time manual GitHub publication', () => {
       (await client.post(`${url}/publish`, { confirmation: disabled.confirmation })).status,
     ).toBe(200)
     const again = await restart(dir, running, state)
-    again.running.rook.deps.engines.github.publication = publication
+    again.running.rook.deps.engines.hosts[0].publication = publication
     await again.client.patch(pref, { descriptionSummary: false })
     expect((await again.client.get(`${url}/publication`)).json.body).toBe(disabled.body)
     expect(state.published).toHaveLength(1)
@@ -925,7 +925,7 @@ describe('one-time manual GitHub publication', () => {
 
   it('defaults new repositories to PR descriptions and preserves a comment-only choice across sync and restart', async () => {
     const { dir, running, client, state, providerId } = await ready()
-    running.rook.deps.engines.github.publication = publication
+    running.rook.deps.engines.hosts[0].publication = publication
     const id = await start(client, providerId)
     await drain(running)
     const url = `/api/reviews/${id}`
@@ -944,7 +944,7 @@ describe('one-time manual GitHub publication', () => {
     expect(changed.json).not.toHaveProperty('descriptionSummary')
     await client.post('/api/github/sync')
     const again = await restart(dir, running, state)
-    again.running.rook.deps.engines.github.publication = publication
+    again.running.rook.deps.engines.hosts[0].publication = publication
     const next = (await again.client.get(`${url}/publication`)).json
     expect(next).not.toHaveProperty('description')
     expect(next.body).toContain('Synthetic summary')
@@ -1017,13 +1017,13 @@ describe('one-time manual GitHub publication', () => {
   })
   it('keeps a failed preflight private, but does not offer a blind retry after an uncertain write', async () => {
     const { client, running, state, path, payload } = await saved()
-    const original = running.rook.deps.engines.github.publishOnce
-    running.rook.deps.engines.github.publishOnce = async () => {
+    const original = running.rook.deps.engines.hosts[0].publishOnce
+    running.rook.deps.engines.hosts[0].publishOnce = async () => {
       throw new Error('The head moved')
     }
     expect((await client.post(`${path}/publish`, payload)).status).toBe(409)
     expect((await client.get(path)).json.preview).toBe(true)
-    running.rook.deps.engines.github.publishOnce = original
+    running.rook.deps.engines.hosts[0].publishOnce = original
     state.publishError = new Error('socket hang up')
     expect((await client.post(`${path}/publish`, payload)).status).toBe(502)
     expect((await client.get(path)).json).toMatchObject({

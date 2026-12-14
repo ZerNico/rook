@@ -71,7 +71,8 @@ const time = (iso: string) => {
 }
 
 /** Retries, new pushes, continuations and failures of one pull request share this key. */
-export const pullRequestKey = (r: Pick<Review, 'repo' | 'pr'>) => `${r.repo}#${r.pr.number}`
+export const pullRequestKey = (r: Pick<Review, 'repo' | 'pr' | 'repositoryId'>) =>
+  `${r.repositoryId ?? r.repo}#${r.pr.number}`
 
 /**
  * Newest first. Creation time decides; a continuation shares its parent's revision, so the later
@@ -256,6 +257,7 @@ export function historyRevisions(records: ReadonlyArray<Review>): Array<HistoryR
 }
 
 export const sameRevision = (a: Review, b: Review) =>
+  a.repositoryId === b.repositoryId &&
   a.repo === b.repo &&
   a.pr.number === b.pr.number &&
   a.pr.baseSha === b.pr.baseSha &&

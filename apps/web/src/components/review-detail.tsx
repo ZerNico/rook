@@ -1,3 +1,4 @@
+import { connectedHost } from '../lib/code-host'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
@@ -41,7 +42,7 @@ export function ReviewDetail({ id, search }: { id: string; search: ReviewSearch 
   const query = useReview(id)
   const review = query.data
   const { live: pullStatus, badge, authorId } = usePullStatus(review)
-  const app = useQuery(statusQuery).data?.github
+  const app = connectedHost(useQuery(statusQuery).data)
   const seriesView = useSeriesReview(review, query.isPlaceholderData)
   const publication = usePublication(
     id,
@@ -141,7 +142,9 @@ export function ReviewDetail({ id, search }: { id: string; search: ReviewSearch 
         ? errorMessage(continuation.error)
         : undefined
 
-  const repo = data?.repositories.find((r) => r.fullName === review.repo)
+  const repo = data?.repositories.find((r) =>
+    review.repositoryId ? r.id === review.repositoryId : r.fullName === review.repo,
+  )
   const archive = search.archive === repo?.id ? search.archive : undefined
   const scope = search.scope ?? 'whole'
   const chooseScope = (choice: 'whole' | 'pass') =>

@@ -16,7 +16,16 @@ describe('connect', () => {
     }
     const { api } = setup(fake)
     const error = await rejection(api.connect(CONFIG))
-    expect(error.message).toMatch(/checks, contents/)
+    expect(error.message).toMatch(/write: contents\)/)
+  })
+
+  it('accepts checks write for live progress but never checks admin', async () => {
+    const fake = new FakeGitHub()
+    fake.app = { id: 1, slug: SLUG, permissions: { pull_requests: 'write', checks: 'write' } }
+    await expect(setup(fake).api.connect(CONFIG)).resolves.toEqual({ slug: SLUG })
+    const admin = new FakeGitHub()
+    admin.app = { id: 1, slug: SLUG, permissions: { pull_requests: 'write', checks: 'admin' } }
+    expect((await rejection(setup(admin).api.connect(CONFIG))).message).toMatch(/checks/)
   })
 
   it('rejects a malformed slug', async () => {

@@ -124,11 +124,13 @@ const progress = {
 export const Progress = S.Struct(progress)
 export const Activity = S.Struct({ ...progress, at: S.String, id: count })
 export const Repository = S.Struct({
+  progressChecks: S.optionalKey(S.Boolean),
+  progressComment: S.optionalKey(S.Boolean),
   summaryDisabled: S.optionalKey(S.Boolean),
   descriptionSummary: S.optionalKey(S.Boolean),
   id: S.String,
   fullName: S.String,
-  installationId: count,
+  installationId: S.optionalKey(count),
   enabled: S.Boolean,
   publish: S.Boolean,
   pathFilters: S.optionalKey(list(S.String)),
@@ -172,6 +174,7 @@ export const AutoContinue = S.Struct({
   status: S.Literals(['active', 'complete', 'limit', 'stalled', 'unknown', 'stopped']),
 })
 export const Review = S.Struct({
+  repositoryId: optionalString,
   autoContinue: S.optionalKey(AutoContinue),
   series: S.optionalKey(ReviewSeries),
   id: S.String,
@@ -206,6 +209,9 @@ export const Provider = S.Struct({
 export const Status = S.Struct({
   auth: S.Literals(['setup', 'anonymous', 'authenticated']),
   username: optionalString,
+  host: S.optionalKey(
+    S.Struct({ provider: S.String, origin: S.String, account: S.String, slug: S.String }),
+  ),
   github: S.optionalKey(S.Struct({ appId: S.String, slug: S.String })),
   mode: S.Literals(['local', 'trusted-proxy']),
 })

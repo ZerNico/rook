@@ -12,6 +12,7 @@ import { heuristicModel } from '../../../evals/heuristic-model'
 import { bareClone, makeRepo } from '../../../evals/repo'
 import { startScriptedProvider } from '../../../evals/scripted-provider'
 import type { Engines } from './ports'
+import { githubHost } from './hosts'
 import { start } from './server'
 import {
   Client,
@@ -62,28 +63,35 @@ describe('end-to-end preview', () => {
 
       const engines: Engines = {
         reviewer: { review: reviewWith, testProvider },
-        github: {
-          connect: async () => ({ slug: 'rook-e2e' }),
-          repositories: async () => [repo],
-          pulls: async () => [pull],
-          pullStatus: async () => ({ state: 'open', headSha: pull.headSha, baseSha: pull.baseSha }),
-          withSnapshot: async (_config, _repo, _pr, _signal, run) => {
-            const bare = bareClone(fixture)
-            try {
-              return await run(bare.dir)
-            } finally {
-              bare.cleanup()
-            }
-          },
-          publication: renderPublication,
-          publishOnce: async () => {
-            publishCalls++
-          },
-          publish: async () => {
-            publishCalls++
-          },
-          commands: async () => [],
-        },
+        hosts: [
+          githubHost({
+            connect: async () => ({ slug: 'rook-e2e' }),
+            repositories: async () => [repo],
+            pulls: async () => [pull],
+            pullStatus: async () => ({
+              state: 'open',
+              headSha: pull.headSha,
+              baseSha: pull.baseSha,
+            }),
+            withSnapshot: async (_config, _repo, _pr, _signal, run) => {
+              const bare = bareClone(fixture)
+              try {
+                return await run(bare.dir)
+              } finally {
+                bare.cleanup()
+              }
+            },
+            publication: renderPublication,
+            publishOnce: async () => {
+              publishCalls++
+            },
+            publish: async () => {
+              publishCalls++
+            },
+            reportProgress: async () => ({ status: 'unsupported' }),
+            commands: async () => [],
+          }),
+        ],
       }
 
       const dir = tempDir()

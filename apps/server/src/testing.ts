@@ -15,7 +15,9 @@ import { join } from 'node:path'
 import { loadConfig } from './config'
 import type { ServerConfig } from './config'
 import type { Fetcher } from './model-metadata'
-import type { AppConfig, Engines, ModelConfig, ReviewInput, ReviewOptions } from './ports'
+import { githubHost } from './hosts'
+import type { AppConfig } from '@rook/github'
+import type { Engines, ModelConfig, ReviewInput, ReviewOptions } from './ports'
 import { start } from './server'
 import type { Running, StartOptions } from './server'
 
@@ -128,49 +130,52 @@ export const fakeEngines = (state: FakeState): Engines => ({
       return Effect.succeed([{ name: 'tool round-trip', ok: true }])
     },
   },
-  github: {
-    connect: async (config) => {
-      state.connectCalls.push(config)
-      return { slug: state.appSlug ?? 'rook-test-app' }
-    },
-    repositories: async () => [repo, { ...repo, id: '102', fullName: 'example/gadgets' }],
-    pulls: async () => state.pulls,
-    pullStatus: async (_config, _repo, number) => {
-      const p = state.pulls.find((item) => item.number === number)
-      if (!p) {
-        throw new Error('PR unavailable')
-      }
-      return {
-        state: p.draft ? 'draft' : 'open',
-        headSha: p.headSha,
-        baseSha: p.baseSha,
-        ...(p.authorId ? { authorId: p.authorId } : null),
-      }
-    },
-    withSnapshot: async (_config, _repo, _pr, _signal, run) => run('/nonexistent/synthetic'),
-    publication: (review) => ({
-      body: `Summary for ${review.repo}#${review.pr.number}`,
-      comments: (review.result?.findings ?? []).map((f) => ({
-        path: f.path,
-        line: f.line,
-        body: f.title,
-      })),
+  hosts: [
+    githubHost({
+      connect: async (config) => {
+        state.connectCalls.push(config)
+        return { slug: state.appSlug ?? 'rook-test-app' }
+      },
+      repositories: async () => [repo, { ...repo, id: '102', fullName: 'example/gadgets' }],
+      pulls: async () => state.pulls,
+      pullStatus: async (_config, _repo, number) => {
+        const p = state.pulls.find((item) => item.number === number)
+        if (!p) {
+          throw new Error('PR unavailable')
+        }
+        return {
+          state: p.draft ? 'draft' : 'open',
+          headSha: p.headSha,
+          baseSha: p.baseSha,
+          ...(p.authorId ? { authorId: p.authorId } : null),
+        }
+      },
+      withSnapshot: async (_config, _repo, _pr, _signal, run) => run('/nonexistent/synthetic'),
+      publication: (review) => ({
+        body: `Summary for ${review.repo}#${review.pr.number}`,
+        comments: (review.result?.findings ?? []).map((f) => ({
+          path: f.path,
+          line: f.line,
+          body: f.title,
+        })),
+      }),
+      publishOnce: async (_config, _repo, review, approval) => {
+        approval.onWrite()
+        if (state.publishError) {
+          throw state.publishError
+        }
+        state.published.push(review)
+      },
+      publish: async (_config, _repo, review) => {
+        if (state.publishError) {
+          throw state.publishError
+        }
+        state.published.push(review)
+      },
+      reportProgress: async () => ({ status: 'unsupported' }),
+      commands: async () => state.commands,
     }),
-    publishOnce: async (_config, _repo, review, approval) => {
-      approval.onWrite()
-      if (state.publishError) {
-        throw state.publishError
-      }
-      state.published.push(review)
-    },
-    publish: async (_config, _repo, review) => {
-      if (state.publishError) {
-        throw state.publishError
-      }
-      state.published.push(review)
-    },
-    commands: async () => state.commands,
-  },
+  ],
 })
 
 export const newState = (): FakeState => ({

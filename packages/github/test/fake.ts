@@ -100,6 +100,7 @@ export class FakeGitHub implements Transport {
   repoComments: Array<Record<string, unknown>> = []
   reviews: Array<Record<string, unknown>> = []
   reviewComments: Array<Record<string, unknown>> = []
+  checkRuns: Array<Record<string, unknown>> = []
   roles = new Map<string, string>()
   remaining: number | undefined
   tokens = {
@@ -274,6 +275,35 @@ export class FakeGitHub implements Transport {
           })
         }
         return { status: 200, headers: {}, data: { id } }
+      }
+      case 'GET /repos/{owner}/{repo}/commits/{ref}/check-runs': {
+        const runs = this.checkRuns.filter(
+          (c) =>
+            c.head_sha === params.ref &&
+            (params.check_name === undefined || c.name === params.check_name) &&
+            (params.app_id === undefined ||
+              (typeof c.app === 'object' &&
+                c.app !== null &&
+                'id' in c.app &&
+                c.app.id === params.app_id)),
+        )
+        const paged = this.page(runs, params)
+        return { ...paged, data: { total_count: runs.length, check_runs: paged.data } }
+      }
+      case 'POST /repos/{owner}/{repo}/check-runs': {
+        const { owner: _o, repo: _r, ...fields } = params
+        const run = { id: this.nextId++, app: { id: this.app.id }, ...fields }
+        this.checkRuns.push(run)
+        return { status: 201, headers: {}, data: run }
+      }
+      case 'PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}': {
+        const run = this.checkRuns.find((c) => c.id === params.check_run_id)
+        if (!run) {
+          throw new HttpError(404, 'Not Found')
+        }
+        const { owner: _o, repo: _r, check_run_id: _id, ...fields } = params
+        Object.assign(run, fields)
+        return ok(run)
       }
       default:
         throw new HttpError(404, `fake: unhandled route ${route}`)

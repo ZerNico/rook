@@ -1,15 +1,5 @@
-import type {
-  ModelLimits,
-  Progress,
-  ProviderCheck,
-  PullRequest,
-  PullStatus,
-  Publication,
-  Repository,
-  Review,
-  ReviewLimits,
-  ReviewResult,
-} from '@rook/core'
+import type { HostDriver } from './hosts'
+import type { ModelLimits, Progress, ProviderCheck, ReviewLimits, ReviewResult } from '@rook/core'
 import type { AdaptiveKey, ReviewCheckpoint, ReviewMemory, Baseline } from '@rook/reviewer'
 import type { Effect } from 'effect'
 
@@ -58,48 +48,7 @@ export interface Reviewer {
   testProvider(config: ModelConfig): Effect.Effect<Array<ProviderCheck>, Error>
 }
 
-export interface AppConfig {
-  appId: string
-  privateKey: string
-}
-
-export interface GitHub {
-  connect(config: AppConfig, fresh?: boolean): Promise<{ slug: string }>
-  repositories(config: AppConfig): Promise<Array<Repository>>
-  pulls(config: AppConfig, repo: Repository): Promise<Array<PullRequest>>
-  pullStatus(config: AppConfig, repo: Repository, number: number): Promise<PullStatus>
-  withSnapshot<T>(
-    config: AppConfig,
-    repo: Repository,
-    pr: PullRequest,
-    signal: AbortSignal,
-    run: (cwd: string) => Promise<T>,
-  ): Promise<T>
-  publication(review: Review, descriptionSummary?: boolean): Publication
-  publish(
-    config: AppConfig,
-    repo: Repository,
-    review: Review,
-    signDescription?: (text: string) => string,
-  ): Promise<void>
-  publishOnce(
-    config: AppConfig,
-    repo: Repository,
-    review: Review,
-    approval: {
-      plan: Publication
-      onWrite: () => void
-      signDescription?: (text: string) => string
-    },
-  ): Promise<void>
-  commands(
-    config: AppConfig,
-    repo: Repository,
-    since: string,
-  ): Promise<Array<{ id: string; number: number; createdAt: string }>>
-}
-
 export interface Engines {
   readonly reviewer: Reviewer
-  readonly github: GitHub
+  readonly hosts: ReadonlyArray<HostDriver>
 }

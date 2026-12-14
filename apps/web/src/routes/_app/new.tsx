@@ -125,7 +125,7 @@ function NewReview() {
     return frame(<ErrorPanel error={status.error} onRetry={() => void status.refetch()} />)
   }
 
-  const blocker = !status.data?.github
+  const blocker = !(status.data?.host ?? status.data?.github)
     ? {
         text: 'Connect a GitHub App to see open pull requests.',
         to: '/repositories' as const,
@@ -157,7 +157,9 @@ function NewReview() {
 
   const priorFor = (p: PullRequest): PriorReview | undefined => {
     const mine = (snapshot.data?.reviews ?? []).filter(
-      (r) => r.repo === repo?.fullName && r.pr.number === p.number,
+      (r) =>
+        (r.repositoryId ? r.repositoryId === repo?.id : r.repo === repo?.fullName) &&
+        r.pr.number === p.number,
     )
     const same = mine.find((r) => r.pr.headSha === p.headSha)
     if (same) {

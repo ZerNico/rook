@@ -1,3 +1,4 @@
+import { connectedHost } from '../../lib/code-host'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { KeyRoundIcon, LogOutIcon, MountainIcon, PaletteIcon, UserIcon } from 'lucide-react'
@@ -40,6 +41,7 @@ function SettingsPage() {
   const landscape = useLandscape()
   const { logout } = useAuthMutations()
   const s = status.data
+  const host = connectedHost(s)
 
   return (
     <div className="h-full overflow-y-auto">
@@ -94,15 +96,21 @@ function SettingsPage() {
               <ReviewLimits />
             </SheetSection>
 
-            <SheetSection title="GitHub">
+            <SheetSection title={host?.label ?? 'GitHub'}>
               <Sheet>
                 <SheetRow
                   icon={KeyRoundIcon}
-                  title={s?.github ? 'GitHub App connected' : 'GitHub App not connected'}
+                  title={
+                    host
+                      ? host.github
+                        ? 'GitHub App connected'
+                        : 'Code host connected'
+                      : 'GitHub App not connected'
+                  }
                   description={
-                    s?.github ? (
+                    host ? (
                       <>
-                        <span className="font-mono">{s.github.slug}</span> · App ID {s.github.appId}
+                        <span className="font-mono">{host.slug}</span> · {host.identity}
                       </>
                     ) : (
                       'Connect an App to review pull requests from GitHub.'
@@ -114,7 +122,7 @@ function SettingsPage() {
                     size="sm"
                     render={<Link to="/repositories" search={{}} />}
                   >
-                    {s?.github ? 'Manage repositories' : 'Connect a GitHub App'}
+                    {host ? 'Manage repositories' : 'Connect a GitHub App'}
                   </Button>
                 </SheetRow>
               </Sheet>

@@ -2,7 +2,7 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import type { QueryClient } from '@tanstack/react-query'
 import type { Review, Snapshot, Status } from '@rook/core'
 import type {
-  ConnectGithub,
+  ConnectHost,
   CreatePreview,
   Login,
   SaveProvider,
@@ -229,10 +229,10 @@ export function useTestProvider() {
   })
 }
 
-export function useConnectGithub() {
+export function useConnectHost() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (input: ConnectGithub) => rook((c) => c.rook.connectGithub({ payload: input })),
+    mutationFn: (input: ConnectHost) => rook((c) => c.rook.connectHost({ payload: input })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.status })
       void qc.invalidateQueries({ queryKey: keys.snapshot })
@@ -243,7 +243,7 @@ export function useConnectGithub() {
 export function useSyncRepositories() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: () => rook((c) => c.rook.syncRepositories({ payload: {} })),
+    mutationFn: () => rook((c) => c.rook.syncHostRepositories({ payload: {} })),
     onSuccess: (repositories) => {
       void qc.invalidateQueries({ queryKey: keys.status })
       qc.setQueryData<Snapshot>(keys.snapshot, (old) => (old ? { ...old, repositories } : old))
@@ -294,6 +294,39 @@ export function useSetDescriptionSummary() {
       void qc.invalidateQueries({ queryKey: keys.snapshot })
       void qc.invalidateQueries({ queryKey: keys.publications })
     },
+  })
+}
+
+/**
+ * Chooses which public progress Rook may show while an automatic published review runs: a status
+ * check, a progress comment, both or neither. Both values are always sent, so one toggle cannot
+ * resurrect a stale value for the other. Saving writes nothing to GitHub and never changes the
+ * review or posting mode. Never optimistic: the reply is the stored repository.
+ */
+export function useSetRepositoryProgress() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { id: string; progressChecks: boolean; progressComment: boolean }) =>
+      rook((c) =>
+        c.rook.setRepositoryProgress({
+          params: { id: input.id },
+          payload: {
+            progressChecks: input.progressChecks,
+            progressComment: input.progressComment,
+          },
+        }),
+      ),
+    onSuccess: (repository) => {
+      qc.setQueryData<Snapshot>(keys.snapshot, (old) =>
+        old
+          ? {
+              ...old,
+              repositories: old.repositories.map((r) => (r.id === repository.id ? repository : r)),
+            }
+          : old,
+      )
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.snapshot }),
   })
 }
 

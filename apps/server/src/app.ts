@@ -1,3 +1,4 @@
+import { progressPump } from './host-progress'
 import { modelLimitsError } from '@rook/core'
 import type {
   AutoContinue,
@@ -38,7 +39,9 @@ import type { ProviderRow, ReviewRow, Store } from './db/store'
 import type { Hub } from './hub'
 import { discoverModelLimits } from './model-metadata'
 import type { Fetcher } from './model-metadata'
-import type { AppConfig, Engines, ModelConfig } from './ports'
+import type { Engines, ModelConfig } from './ports'
+import type { HostIdentity, HostConfig, HostDriver } from './hosts'
+import { connectionKey, credentialKey, githubInstance, ownsRepository, sameInstance } from './hosts'
 import { adaptiveKeys, normalizeBaseUrl, pathFiltersError } from '@rook/reviewer'
 import type { ReviewCheckpoint } from '@rook/reviewer'
 import { open, seal } from './secret'
@@ -147,7 +150,6 @@ export interface RookDeps {
 
 const identity = {
   provider: (id: string) => `provider:${id}:apiKey`,
-  github: (appId: string) => `github:${appId}:privateKey`,
 }
 
 const isHttpUrl = (value: string) => {
@@ -260,22 +262,27 @@ export const makeRook = (deps: RookDeps) => {
   const q = <A, E>(effect: Effect.Effect<A, E>) => Effect.mapError(effect, dbFail)
 
   // ---- credentials ----
-  const githubConfig = q(store.githubApp).pipe(
-    Effect.flatMap((row) =>
-      row
-        ? Effect.try({
-            try: (): AppConfig => ({
-              appId: row.appId,
-              privateKey: open(keys.credentials, identity.github(row.appId), row.privateKeySealed),
-            }),
-            catch: (error) => new HttpError({ status: 500, message: safeMessage(error) }),
-          })
-        : Effect.succeed(undefined),
-    ),
-  )
-  const requireGithub = githubConfig.pipe(
+  const driverFor = (host: HostIdentity) =>
+    engines.hosts.find((driver) => sameInstance(driver, host))
+  const hostConfig = Effect.gen(function* () {
+    const row = yield* q(store.hostConnection)
+    if (!row) {
+      return undefined
+    }
+    const driver = driverFor(row)
+    if (!driver) {
+      return yield* fail(409, 'The connected code host is not configured')
+    }
+    const credential = yield* Effect.try({
+      try: () => open(keys.credentials, credentialKey(row), row.credentialSealed),
+      catch: (error) => new HttpError({ status: 500, message: safeMessage(error) }),
+    })
+    return { driver, provider: row.provider, origin: row.origin, account: row.account, credential }
+  })
+  const flushProgress = progressPump(store, hostConfig, log)
+  const requireHost = hostConfig.pipe(
     Effect.flatMap((config) =>
-      config ? Effect.succeed(config) : fail(409, 'Connect a GitHub App first'),
+      config ? Effect.succeed(config) : fail(409, 'Connect a code host first'),
     ),
   )
 
@@ -304,7 +311,7 @@ export const makeRook = (deps: RookDeps) => {
 
   const modelConfig = (providerId: string) => providerRow(providerId).pipe(Effect.flatMap(configOf))
 
-  const github = <A>(
+  const hostRequest = <A>(
     label: string,
     f: () => Promise<A>,
     secrets: ReadonlyArray<string | undefined> = [],
@@ -314,7 +321,7 @@ export const makeRook = (deps: RookDeps) => {
       catch: (error) => {
         const message = safeMessage(error, secrets)
         log('warn', `${label} failed: ${message}`)
-        return new HttpError({ status: 502, message: `GitHub request failed: ${message}` })
+        return new HttpError({ status: 502, message: `Code host request failed: ${message}` })
       },
     })
 
@@ -328,12 +335,24 @@ export const makeRook = (deps: RookDeps) => {
       if (!who) {
         return { auth: setupPending ? 'setup' : 'anonymous', mode }
       }
-      const app = yield* q(store.githubApp)
+      const app = yield* q(store.hostConnection)
       return {
         auth: 'authenticated',
         username: who.username,
         mode,
-        ...(app ? { github: { appId: app.appId, slug: app.slug } } : null),
+        ...(app
+          ? {
+              host: {
+                provider: app.provider,
+                origin: app.origin,
+                account: app.account,
+                slug: app.slug,
+              },
+            }
+          : null),
+        ...(app && sameInstance(app, githubInstance)
+          ? { github: { appId: app.account, slug: app.slug } }
+          : null),
       }
     })
 
@@ -406,10 +425,15 @@ export const makeRook = (deps: RookDeps) => {
       if (summaryDisabled && target.result) {
         target = { ...target, result: { ...target.result, summaryPlacement: 'off' } }
       }
+      const app = yield* q(store.hostConnection)
+      const driver = app && driverFor(app)
+      if (!driver || !ownsRepository(app, row.repositoryId)) {
+        return yield* fail(409, 'This review belongs to another code host')
+      }
       const rendered = yield* Effect.try({
-        try: () => engines.github.publication(target, descriptionSummary),
+        try: () => driver.publication(target, descriptionSummary),
         catch: () =>
-          new HttpError({ status: 500, message: 'Could not prepare the GitHub preview' }),
+          new HttpError({ status: 500, message: 'Could not prepare the publication preview' }),
       })
       const plan: Publication = {
         body: rendered.body,
@@ -417,17 +441,15 @@ export const makeRook = (deps: RookDeps) => {
         comments: rendered.comments,
         ...(combined ? { passes: target.series?.pass } : null),
       }
-      const app = yield* q(store.githubApp)
       if (
         repo &&
-        app &&
         row.publication === 'none' &&
         !row.cancelRequested &&
         row.phase === 'completed' &&
         row.repo === repo.fullName &&
         publishable(target)
       ) {
-        plan.confirmation = planDigest(target, repo, app.appId, plan)
+        plan.confirmation = planDigest(target, repo, connectionKey(app), plan)
       }
       return { row, repo, plan, target }
     })
@@ -585,53 +607,65 @@ export const makeRook = (deps: RookDeps) => {
         )
     })
 
-  // ---- GitHub ----
-  const connectGithub = (appId: string, privateKey: string) =>
+  // ---- code host ----
+  const connectHost = (input: HostConfig) =>
     Effect.gen(function* () {
-      const id = appId.trim()
-      if (!/^\d{1,12}$/.test(id)) {
-        return yield* fail(400, 'App ID must be numeric')
+      const config = {
+        ...input,
+        account: input.account.trim(),
+        credential: input.credential.trim(),
       }
-      const key = privateKey.trim()
-      if (
-        key.length > 16_384 ||
-        !/^-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+-----END [A-Z ]*PRIVATE KEY-----$/.test(key)
-      ) {
-        return yield* fail(400, 'Private key must be the PEM file downloaded from GitHub')
+      const driver = driverFor(config)
+      if (!driver) {
+        return yield* fail(400, 'Unknown code host or instance')
       }
-      const { slug } = yield* github(
-        'connect',
-        () => engines.github.connect({ appId: id, privateKey: key }),
-        [key],
-      )
+      const problem = driver.validate(config)
+      if (problem) {
+        return yield* fail(400, problem)
+      }
+      const { slug } = yield* hostRequest('connect', () => driver.connect(config), [
+        config.credential,
+      ])
       yield* notify(
-        q(store.saveGithubApp(id, slug, seal(keys.credentials, identity.github(id), key))),
+        q(
+          store.saveHost(
+            config,
+            slug,
+            seal(keys.credentials, credentialKey(config), config.credential),
+          ),
+        ),
       )
       return { slug }
     })
-
-  const refreshGithubIdentity = (config: AppConfig, fresh: boolean) =>
+  // Compatibility endpoint. New clients select an explicitly registered instance.
+  const connectGithub = (appId: string, privateKey: string) =>
+    connectHost({ ...githubInstance, account: appId, credential: privateKey })
+  const refreshHostIdentity = (config: HostConfig & { driver: HostDriver }, fresh: boolean) =>
     Effect.gen(function* () {
-      const { slug } = yield* github('app identity', () => engines.github.connect(config, fresh), [
-        config.privateKey,
-      ])
-      const app = yield* q(store.githubApp)
+      const { slug } = yield* hostRequest(
+        'host identity',
+        () => config.driver.connect(config, fresh),
+        [config.credential],
+      )
+      const app = yield* q(store.hostConnection)
       if (
-        app?.appId === config.appId &&
+        app &&
+        connectionKey(app) === connectionKey(config) &&
         app.slug !== slug &&
-        (yield* q(store.refreshGithubSlug(config.appId, slug)))
+        (yield* q(store.refreshHostSlug(config, slug)))
       ) {
         hub.notify()
       }
     })
-
   const syncRepositories = Effect.gen(function* () {
-    const config = yield* requireGithub
-    yield* refreshGithubIdentity(config, true)
-    const repos = yield* github('repositories', () => engines.github.repositories(config), [
-      config.privateKey,
+    const config = yield* requireHost
+    yield* refreshHostIdentity(config, true)
+    const repos = yield* hostRequest('repositories', () => config.driver.repositories(config), [
+      config.credential,
     ])
-    yield* notify(q(store.syncRepositories(repos)))
+    if (!(yield* notify(q(store.syncRepositories(repos, config))))) {
+      return yield* fail(409, 'Code host changed during sync')
+    }
     return yield* q(store.repositories)
   })
 
@@ -647,11 +681,11 @@ export const makeRook = (deps: RookDeps) => {
         return yield* fail(404, 'Review not found')
       }
       const repo = yield* requireRepository(target.repositoryId)
-      const config = yield* requireGithub
-      return yield* github(
+      const config = yield* requireHost
+      return yield* hostRequest(
         'pull status',
-        () => engines.github.pullStatus(config, repo, target.number),
-        [config.privateKey],
+        () => config.driver.pullStatus(config, repo, target.number),
+        [config.credential],
       )
     })
 
@@ -664,9 +698,11 @@ export const makeRook = (deps: RookDeps) => {
 
   const pulls = (repositoryId: string) =>
     Effect.gen(function* () {
-      const config = yield* requireGithub
+      const config = yield* requireHost
       const repo = yield* requireRepository(repositoryId)
-      return yield* github('pulls', () => engines.github.pulls(config, repo), [config.privateKey])
+      return yield* hostRequest('pulls', () => config.driver.pulls(config, repo), [
+        config.credential,
+      ])
     })
 
   const setDescriptionSummary = (id: string, enabled: boolean, disabled = false) =>
@@ -675,6 +711,15 @@ export const makeRook = (deps: RookDeps) => {
         return yield* fail(400, 'Choose only one summary placement')
       }
       const repo = yield* notify(q(store.setDescriptionSummary(id, enabled, disabled)))
+      return repo ?? (yield* fail(404, 'Repository not found'))
+    })
+
+  const setRepositoryProgress = (
+    id: string,
+    options: { progressChecks: boolean; progressComment: boolean },
+  ) =>
+    Effect.gen(function* () {
+      const repo = yield* notify(q(store.setRepositoryProgress(id, options)))
       return repo ?? (yield* fail(404, 'Repository not found'))
     })
 
@@ -701,6 +746,7 @@ export const makeRook = (deps: RookDeps) => {
   const running = new Map<string, AbortController>()
   const superseded = new Error('Superseded by a newer head')
   const enqueue = (input: {
+    host?: HostIdentity
     repo: Repository
     pr: PullRequest
     providerId: string
@@ -713,29 +759,32 @@ export const makeRook = (deps: RookDeps) => {
   }) =>
     notify(
       q(
-        store.insertReview({
-          id: randomUUID(),
-          repositoryId: input.repo.id,
-          repo: input.repo.fullName,
-          number: input.pr.number,
-          pr: input.pr,
-          headSha: input.pr.headSha,
-          baseSha: input.pr.baseSha,
-          preview: input.preview,
-          trigger: input.trigger,
-          providerId: input.providerId,
-          model: input.model,
-          runKey: input.runKey ?? null,
-          ...(input.maxTotalTokens !== undefined && input.preview && input.trigger === 'manual'
-            ? {
-                autoContinue: {
-                  maxTotalTokens: input.maxTotalTokens,
-                  usedTokens: 0,
-                  status: 'active' as const,
-                },
-              }
-            : null),
-        }),
+        store.insertReview(
+          {
+            id: randomUUID(),
+            repositoryId: input.repo.id,
+            repo: input.repo.fullName,
+            number: input.pr.number,
+            pr: input.pr,
+            headSha: input.pr.headSha,
+            baseSha: input.pr.baseSha,
+            preview: input.preview,
+            trigger: input.trigger,
+            providerId: input.providerId,
+            model: input.model,
+            runKey: input.runKey ?? null,
+            ...(input.maxTotalTokens !== undefined && input.preview && input.trigger === 'manual'
+              ? {
+                  autoContinue: {
+                    maxTotalTokens: input.maxTotalTokens,
+                    usedTokens: 0,
+                    status: 'active' as const,
+                  },
+                }
+              : null),
+          },
+          input.host,
+        ),
       ),
     ).pipe(
       Effect.tap((created) =>
@@ -925,6 +974,8 @@ export const makeRook = (deps: RookDeps) => {
    * connection must not leave the operator guessing whether it is safe to retry. */
   const signDescription = (text: string) =>
     createHmac('sha256', keys.description).update(text).digest('hex')
+  const canCreateSummary = (repo: Repository, number: number) => async () =>
+    !(await Effect.runPromise(store.unresolvedComment(repo.id, number)))
   const publishReview = (id: string, confirmation: string) =>
     Effect.gen(function* () {
       const { row, repo, plan, target } = yield* publicationPlan(id)
@@ -934,9 +985,9 @@ export const makeRook = (deps: RookDeps) => {
           'This review cannot be published from this preview. Refresh and check its status.',
         )
       }
-      const config = yield* requireGithub
-      if (planDigest(target, repo, config.appId, plan) !== confirmation) {
-        return yield* fail(409, 'The connected GitHub App changed. Refresh the preview.')
+      const config = yield* requireHost
+      if (planDigest(target, repo, connectionKey(config), plan) !== confirmation) {
+        return yield* fail(409, 'The code host connection changed. Refresh the preview.')
       }
       if (
         !(yield* notify(
@@ -956,14 +1007,15 @@ export const makeRook = (deps: RookDeps) => {
       const outcome = yield* Effect.result(
         Effect.tryPromise({
           try: () =>
-            engines.github.publishOnce(config, repo, target, {
+            config.driver.publishOnce(config, repo, target, {
               plan,
+              canCreateSummary: canCreateSummary(repo, target.pr.number),
               signDescription,
               onWrite: () => {
                 attempted = true
               },
             }),
-          catch: (cause) => safeMessage(cause, [config.privateKey]),
+          catch: (cause) => safeMessage(cause, [config.credential]),
         }),
       )
       if (outcome._tag === 'Failure') {
@@ -1030,14 +1082,14 @@ export const makeRook = (deps: RookDeps) => {
             'failed',
           )
         }
-        const config = yield* requireGithub
+        const config = yield* requireHost
         const provider = yield* providerRow(row.providerId)
         const model = yield* configOf(provider)
         // Limits are read when the job starts; later edits apply to the next run.
         const configured = yield* settings
         const budget = effectiveLimits(configured)
         const adaptive = adaptiveKeys.filter((key) => configured[key].source === 'default')
-        secrets = [config.privateKey, model.apiKey]
+        secrets = [config.credential, model.apiKey]
         // The scope this pass runs under; stored with its checkpoint so a later pass can verify it.
         const pathFilters = [...(repo.pathFilters ?? [])]
         let resume: Continuation | undefined
@@ -1102,7 +1154,7 @@ export const makeRook = (deps: RookDeps) => {
               () => controller.abort(new Error('Interrupted')),
               { once: true },
             )
-            return engines.github.withSnapshot(config, repo, pr, controller.signal, (cwd) =>
+            return config.driver.withSnapshot(config, repo, pr, controller.signal, (cwd) =>
               Effect.runPromise(
                 engines.reviewer.review(
                   {
@@ -1235,7 +1287,12 @@ export const makeRook = (deps: RookDeps) => {
         }
         // Publication guard: re-read repository flags now, not at enqueue time.
         const repoNow = yield* q(store.repository(row.repositoryId))
+        const activeHost = yield* q(store.hostConnection)
         if (
+          !activeHost ||
+          connectionKey(activeHost) !== connectionKey(config) ||
+          repoNow?.installationId !== repo.installationId ||
+          repoNow?.fullName !== row.repo ||
           !latest ||
           !mayPublish(latest, repoNow) ||
           (yield* q(store.newerReviewExists(latest)))
@@ -1265,7 +1322,14 @@ export const makeRook = (deps: RookDeps) => {
         const publishTo = repoNow
         const full = yield* review(id)
         const published = yield* Effect.tryPromise({
-          try: () => engines.github.publish(config, publishTo, full, signDescription),
+          try: () =>
+            config.driver.publish(
+              config,
+              publishTo,
+              full,
+              signDescription,
+              canCreateSummary(publishTo, row.number),
+            ),
           catch: (error) => error,
         }).pipe(Effect.result)
         if (published._tag === 'Failure') {
@@ -1328,7 +1392,7 @@ export const makeRook = (deps: RookDeps) => {
   const failures = new Map<string, { count: number; until: number }>()
 
   const pollRepository = (
-    config: AppConfig,
+    config: HostConfig & { driver: HostDriver },
     repo: Repository,
     provider: { id: string; model: string },
   ) =>
@@ -1338,11 +1402,11 @@ export const makeRook = (deps: RookDeps) => {
         return
       }
       const result = yield* Effect.tryPromise(async () => {
-        const open = await engines.github.pulls(config, repo)
+        const open = await config.driver.pulls(config, repo)
         const row = await Effect.runPromise(store.repositoryRow(repo.id))
         const since = row?.commandsSince ?? new Date(Date.now() - 60 * 60_000).toISOString()
         const startedAt = new Date().toISOString()
-        const requests = await engines.github.commands(config, repo, since)
+        const requests = await config.driver.commands(config, repo, since)
         return { open, requests, startedAt }
       }).pipe(Effect.result)
       if (result._tag === 'Failure') {
@@ -1353,12 +1417,16 @@ export const makeRook = (deps: RookDeps) => {
         })
         log(
           'warn',
-          `polling ${repo.fullName} failed: ${safeMessage(result.failure, [config.privateKey])}`,
+          `polling ${repo.fullName} failed: ${safeMessage(result.failure, [config.credential])}`,
         )
         return
       }
       failures.delete(repo.id)
       const { open, requests, startedAt } = result.success
+      const activeHost = yield* q(store.hostConnection)
+      if (!activeHost || connectionKey(activeHost) !== connectionKey(config)) {
+        return
+      }
       for (const pr of open) {
         // Drafts and forks are manual-only by default.
         if (pr.draft || pr.fork) {
@@ -1370,6 +1438,7 @@ export const makeRook = (deps: RookDeps) => {
           pr,
           providerId: provider.id,
           model: provider.model,
+          host: config,
           preview: !repo.publish,
           trigger: 'automatic',
           runKey,
@@ -1392,6 +1461,7 @@ export const makeRook = (deps: RookDeps) => {
           pr,
           providerId: provider.id,
           model: provider.model,
+          host: config,
           preview: !repo.publish,
           trigger: 'command',
         })
@@ -1403,13 +1473,13 @@ export const makeRook = (deps: RookDeps) => {
     })
 
   const pollOnce = Effect.gen(function* () {
-    const config = yield* githubConfig
+    const config = yield* hostConfig
     if (!config) {
       return
     }
     // The GitHub adapter memoizes /app for ten minutes. An identity lookup
     // outage must not prevent polling PRs with a valid installation token.
-    yield* refreshGithubIdentity(config, false).pipe(Effect.catch(() => Effect.void))
+    yield* refreshHostIdentity(config, false).pipe(Effect.catch(() => Effect.void))
     const providers = yield* q(store.providers)
     const provider = providers[0] // explicit default first, otherwise the first saved provider
     if (!provider) {
@@ -1435,10 +1505,12 @@ export const makeRook = (deps: RookDeps) => {
     setDefaultProvider,
     repositoryReviews,
     testProvider,
+    connectHost,
     connectGithub,
     syncRepositories,
     pulls,
     pullStatus,
+    setRepositoryProgress,
     setRepositoryFlags,
     setDescriptionSummary,
     setPathFilters,
@@ -1447,6 +1519,7 @@ export const makeRook = (deps: RookDeps) => {
     retry,
     continueReview,
     runNext,
+    flushProgress,
     recover,
     pollOnce,
   }

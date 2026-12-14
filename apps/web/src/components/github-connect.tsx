@@ -4,20 +4,21 @@ import { ExternalLinkIcon, FileKeyIcon } from 'lucide-react'
 import { AreaField, FormError, SubmitButton, TextField } from './form'
 import { Button } from './ui/button'
 import { errorMessage } from '../lib/api'
-import { useConnectGithub, useSyncRepositories } from '../lib/queries'
+import { useConnectHost, useSyncRepositories } from '../lib/queries'
 
 const BASE =
   'https://github.com/settings/apps/new?public=false&webhook_active=false&metadata=read&contents=read'
 // Webhooks stay off: Rook polls outbound only. Homepage is required by GitHub, so it is left to you.
 export const REGISTER_READ_ONLY = `${BASE}&pull_requests=read`
-export const REGISTER_WITH_POSTING = `${BASE}&pull_requests=write`
+// Checks: write is for optional progress status checks; comments still post without it.
+export const REGISTER_WITH_POSTING = `${BASE}&pull_requests=write&checks=write`
 
 export function looksLikePrivateKey(value: string) {
   return /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+-----END [A-Z ]*PRIVATE KEY-----/.test(value)
 }
 
 export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
-  const connect = useConnectGithub()
+  const connect = useConnectHost()
   const sync = useSyncRepositories()
   const [appId, setAppId] = useState('')
   const [privateKey, setPrivateKey] = useState('')
@@ -35,7 +36,12 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
     }
     setKeyError(undefined)
     connect.mutate(
-      { appId: appId.trim(), privateKey: privateKey.trim() },
+      {
+        provider: 'github',
+        origin: 'https://github.com',
+        account: appId.trim(),
+        credential: privateKey.trim(),
+      },
       {
         onSuccess: () => {
           // The key is on the server now. Do not keep a copy in the browser.
@@ -135,7 +141,9 @@ export function RegisterHelp() {
       <Step title="Register an App on GitHub">
         <p className="text-muted-foreground">
           Webhooks stay off, so no public URL is needed. The read-only App covers private reviews;
-          choose posting only if Rook may leave comment-only reviews.
+          choose posting only if Rook may leave comment-only reviews. Checks: write is optional and
+          adds status checks; without it, comments still post. To add it to an existing App, change
+          its permissions and accept the update on GitHub.
         </p>
         <ul className="m-0 mt-2 flex list-none flex-wrap gap-2 p-0">
           <li>
@@ -143,7 +151,7 @@ export function RegisterHelp() {
           </li>
           <li>
             <ExternalButton href={REGISTER_WITH_POSTING}>
-              Register with posting (pull requests: write)
+              Register with posting (pull requests + checks: write)
             </ExternalButton>
           </li>
         </ul>

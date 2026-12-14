@@ -1,3 +1,10 @@
+export type {
+  CodeHost,
+  HostProgress,
+  ProgressDelivery,
+  ProgressReceipt,
+  ProgressChannel,
+} from './code-host'
 export * from './model-limits'
 export { groupWalkthrough, type ChangeGroup } from './walkthrough'
 

@@ -13,18 +13,21 @@ credentials, and nothing here approves, blocks, pushes or edits code.
 These match `CONTRACT.md` exactly (all Promise-based except `publication`):
 
 ```ts
-connect(config: AppConfig): Promise<{ slug: string }>
+connect(config: AppConfig, fresh?: boolean): Promise<{ slug: string }>
 repositories(config: AppConfig): Promise<Repository[]>            // enabled:false, publish:false
 pulls(config: AppConfig, repo: Repository): Promise<PullRequest[]> // open PRs
 withSnapshot<T>(config, repo, pr, signal: AbortSignal, run: (cwd: string) => Promise<T>): Promise<T>
 publication(review: Review, descriptionSummary?: boolean): Publication                          // pure
-publish(config: AppConfig, repo: Repository, review: Review, signDescription?: SignDescription): Promise<void>
+publish(config: AppConfig, repo: Repository, review: Review, signDescription?: SignDescription, canCreateSummary?: () => Promise<boolean>): Promise<void>
 pullStatus(config: AppConfig, repo: Repository, number: number): Promise<PullStatus>
 publishOnce(config: AppConfig, repo: Repository, review: Review, approval: OneTimeApproval): Promise<void>
 commands(config: AppConfig, repo: Repository, since: string): Promise<Array<{ id: string; number: number; createdAt: string }>>
+reportProgress(config: AppConfig, repo: Repository, channel: 'check' | 'comment', progress: HostProgress, delivery: ProgressDelivery): Promise<ProgressReceipt>
 ```
 
-Extras the server may use: `AppConfig`, `createGitHub(overrides?)` (an isolated instance, for example to
+`GitHubApi` is `CodeHost<AppConfig>` from `@rook/core`.
+
+Extras the server may use: `AppConfig`, `CHECK_NAME`, `createGitHub(overrides?)` (an isolated instance, for example to
 set `aliases: ['@rook']` or inject test doubles), `isReviewCommand`, and the error classes
 `GitHubError`, `HttpError`, `RateLimitError` (has `retryAfterMs`), `StaleError`, `IneligibleError`,
 `AmbiguousError`, `WriteError`. The default exports share one module-level instance; caches are keyed
@@ -33,8 +36,8 @@ by app id plus a digest of the private key.
 ## What each function does
 
 **`connect`** calls `GET /app` with an app JWT, validates the slug and refuses an app that has write or
-admin access beyond `pull_requests`/`issues` (for example `contents`, `checks`, `administration`).
-Use a dedicated app.
+admin access beyond `pull_requests`/`issues` (for example `contents`, `administration`). The one
+exception is optional `checks: write` (never `admin`), used only for live progress. Use a dedicated app.
 
 **`repositories`** lists installations, skips suspended ones, then lists the repositories each
 installation can access, skipping archived/disabled/malformed ones. Every repository starts with
@@ -144,10 +147,45 @@ error or 5xx. Writes are never retried and are spaced one second apart.
 - Fork PRs can be reviewed (preview) but `publish` refuses them: maintainer-approved publishing of a specific fork SHA
   needs an approval record in the contract. `commands` returns requests on fork PRs and leaves the decision to the server.
 - Command aliases need `createGitHub({ aliases })`; the default exports only accept `/rook` and `@<slug>`.
-- Reconciliation uses GitHub as the source of truth; it does not store GitHub ids. List endpoints are assumed
+- Final publication reconciles against GitHub. Progress delivery stores opaque remote IDs in the server’s private outbox. List endpoints are assumed
   read-after-write consistent; if not, a lost write can read as "did not land" (`WriteError`, no duplicate), and the next
   publish reconciles again.
 - Finding identity is title-based; if the model rewords a title for the same issue, it can be posted again.
 - Rate-limit state is in memory and resets on restart. Locks are in-process (single instance only).
-- GitHub.com only (hosts are fixed), REST only, no webhooks, Checks, GraphQL or thread resolution.
+- GitHub.com only (hosts are fixed), REST only, no webhooks, GraphQL or thread resolution.
 - Tested on macOS with Apple Git 2.54 only; Linux amd64/arm64 and Windows are untested.
+
+## Live progress
+
+`reportProgress` shows a run's activity on one channel and returns a receipt; the server owns
+durable state, retries, cleanup and the single periodic loop. It only shows phases and real counts
+from `HostProgress` (never PR text, code, URLs, model reasoning or invented numbers).
+
+Every call validates the input, requires `repo.enabled && repo.publish` and the channel preference
+(`progressChecks` / `progressComment`, absent means on), refuses fork and draft runs, then takes the
+same per-PR lock as final publication. Under the lock it re-reads the PR (open, same repository,
+not a draft, not a fork, exact head SHA, base ref and base SHA), calls `delivery.canWrite()`
+immediately before each mutation and `delivery.beforeCreate()` immediately before each POST.
+
+- **Check** (`checks: write` needed): one check run named `Rook / Code review` per run, created on
+  the exact head with `external_id` = run id and `started_at` = run creation. It is found again by
+  head, app id, name and external id. `queued` maps to queued, other running phases to
+  `in_progress`, terminal phases to `completed` with `success` (success), `neutral` (findings,
+  incomplete, unconfirmed), `failure` (failure) or `cancelled` (cancelled, superseded). A fast run
+  may create its check already completed. A completed check is never changed. A check is not
+  created when a newer run already has one on the head. When the target is stale, only our own open
+  check for that head is closed as `cancelled`; nothing new is created.
+- **Comment**: the live state is a short banner inside the one bot-owned summary comment
+  (`SUMMARY_MARKER`), above any previous completed content, which is kept. Final publication
+  rewrites the whole comment and so removes the banner. A terminal update removes the run's banner
+  and restores earlier content exactly (or leaves a one-line stop note when there was none). It never
+  creates a comment, overrides a newer run's banner, re-adds a banner that publication removed or
+  recreates a deleted comment.
+
+Receipts: `sent` with the check run or comment id; `stale` when there is nothing to do or a newer
+or final state wins (including disabled preferences, a refused `canWrite`/`beforeCreate`, a stale
+target, or duplicate Rook comments); `retry` for rate limits, 5xx/network errors and creates that
+may have landed but are not visible; `unsupported` when the app lacks `checks: write` or GitHub
+answers 401/403. An uncertain write is reconciled by reading back, never repeated; with
+`reconcileOnly` an absent object is `retry`, never a second POST. Unexpected responses and invalid
+input throw.

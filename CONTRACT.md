@@ -23,11 +23,13 @@ Investigation rechecks operate on the original group indexes and use the same pa
 
 ## Same-origin JSON API
 
-The executable contract is [`RookApi`](packages/api/src/index.ts). Effect `HttpApiBuilder` implements its 26 operations in [the server](apps/server/src/http-api.ts), and `HttpApiClient` supplies the [browser methods](apps/web/src/lib/api-client.ts). [Effect schemas](packages/core/src/schemas.ts) define the returned data and TypeScript domain types. Requests use the declared path parameters and payloads; every mutation including DELETE sends an application/json object, even when it is `{}`. Authentication, origin and size checks precede handler decoding. Errors decode from `{error:string}` plus the actual HTTP status. API field errors never quote submitted secrets.
+The executable contract is [`RookApi`](packages/api/src/index.ts). Effect `HttpApiBuilder` implements its 29 operations in [the server](apps/server/src/http-api.ts), and `HttpApiClient` supplies the [browser methods](apps/web/src/lib/api-client.ts). [Effect schemas](packages/core/src/schemas.ts) define the returned data and TypeScript domain types. Requests use the declared path parameters and payloads; every mutation including DELETE sends an application/json object, even when it is `{}`. Authentication, origin and size checks precede handler decoding. Errors decode from `{error:string}` plus the actual HTTP status. API field errors never quote submitted secrets.
 
 Generate the JSON route specification with `pnpm --silent openapi > openapi.json`. No endpoint, credentials, running database or public docs service is required. The authenticated SSE stream is separate: browser-native `EventSource` handles reconnects; the server and client encode/decode the shared `EventFrame` schema. The stream is not a JSON operation in the generated OpenAPI document.
 
-- GET /api/status -> Status (only session info to anonymous users)
+- GET /api/status -> Status (only session info to anonymous users). Authenticated `host?:{provider,origin,account,slug}` describes the active connection. The `github` field remains for GitHub.com compatibility. `Review.repositoryId?` is the stable, instance-scoped ID; `Repository.installationId?` is optional provider metadata.
+- `POST /api/host {provider,origin,account,credential}` → `{slug}`. Only registered provider/origin pairs may be selected. Credential is write-only. `POST /api/host/sync {}` → `Repository[]`. A connection switch clears active repository access and posting flags; a key refresh for the same identity does not. `/api/github` and `/api/github/sync` remain compatibility routes.
+- `PATCH /api/repositories/:id/progress {progressChecks:boolean,progressComment:boolean}` → `Repository`. Both fields required; extraneous keys rejected. If omitted on the response DTO, the field is enabled. These flags never grant publication consent. Signals apply to new public automatic and authorized command jobs, not private or manual runs. Recheck the active connection, repository, channel and live revision before writing.
 - GET /api/settings -> ReviewSettings. PATCH /api/settings with a flat subset of ReviewLimits -> ReviewSettings. A `null` value removes that field’s database override and restores its default, including automatic sizing where applicable. Each returned field is `{value:number, source:'default'|'database'|'file'|'environment'}`. File and environment fields cannot be edited over HTTP. See `limitRanges` in `@rook/core`.
 - POST /api/setup {token,username,password}, POST /api/login {username,password}, POST /api/logout {} -> Status (cookie sessions). A throttled setup or login returns 429 with the remaining wait in seconds. Never save credentials client side. Require same origin for mutations.
 - GET /api/snapshot -> Snapshot (reviews newest first; omit diff from list, can omit activity except latest; include result if available). GET /api/reviews/:id -> Review with activity. GET /api/reviews/:id/publication -> Publication (rendered preview).
@@ -62,17 +64,18 @@ function review(input:ReviewInput): Effect.Effect<ReviewResult, Error> // no R, 
 function testProvider(config: ModelConfig): Effect.Effect<ProviderCheck[],Error>
 ```
 
-`@rook/github` exports the following functions using Promises for Octokit boundary. Server wraps with Effect as appropriate. Types imported from @rook/core.
+[CodeHost<Connection>](packages/core/src/code-host.ts) owns the complete provider contract. [The server registry](apps/server/src/hosts.ts) scopes IDs to trusted host instances and adapts authenticated operations. The GitHub adapter below implements this with Octokit; server lifetimes and durable delivery use Effect. See [code hosts](docs/code-hosts.md).
 
 ```ts
 interface AppConfig {appId:string;privateKey:string}
-function connect(config:AppConfig):Promise<{slug:string}>
+function connect(config:AppConfig,fresh?:boolean):Promise<{slug:string}>
 function repositories(config:AppConfig):Promise<Repository[]> // disabled defaults
 function pulls(config:AppConfig,repo:Repository):Promise<PullRequest[]>
 function withSnapshot<T>(config:AppConfig,repo:Repository,pr:PullRequest,signal:AbortSignal,run:(cwd:string)=>Promise<T>):Promise<T> // fetch exact base/head into isolated bare repo, cleanup, no credentials available to run
 function pullStatus(config:AppConfig,repo:Repository,number:number):Promise<PullStatus> // read-only; not a publish preflight
 function publication(review:Review,descriptionSummary?:boolean):Publication // pure
-function publish(config:AppConfig,repo:Repository,review:Review,signDescription?:(text:string)=>string):Promise<void> // automatic; revalidate state, reconcile before write
-function publishOnce(config:AppConfig,repo:Repository,review:Review,approval:{plan:Publication;onWrite:()=>void;signDescription?:(text:string)=>string}):Promise<void> // explicit confirmation only
+function publish(config:AppConfig,repo:Repository,review:Review,signDescription?:(text:string)=>string,canCreateSummary?:()=>Promise<boolean>):Promise<void> // automatic; revalidate state, reconcile before write
+function publishOnce(config:AppConfig,repo:Repository,review:Review,approval:{plan:Publication;onWrite:()=>void;canCreateSummary?:()=>Promise<boolean>;signDescription?:(text:string)=>string}):Promise<void> // explicit confirmation only
+function reportProgress(config:AppConfig,repo:Repository,channel:ProgressChannel,progress:HostProgress,delivery:ProgressDelivery):Promise<ProgressReceipt>
 function commands(config:AppConfig,repo:Repository,since:string):Promise<Array<{id:string;number:number;createdAt:string}>> // only verified maintainer requests
 ```

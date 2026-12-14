@@ -50,7 +50,15 @@ const settings: ReviewSettings = {
   maxTokens: { value: 400_000, source: 'default' },
 }
 
+const ProgressBody = Schema.Struct({
+  progressChecks: Schema.Boolean,
+  progressComment: Schema.Boolean,
+})
+
 interface World {
+  progressPatches: Array<{ id: string; body: unknown }>
+  /** Makes the progress endpoint fail. */
+  failProgress?: boolean
   status: Status
   repositories: Array<Repository>
   providers: Array<Provider>
@@ -69,6 +77,7 @@ function mount(path: string, world: Partial<World> = {}) {
     providers: [],
     patches: [],
     descriptionPatches: [],
+    progressPatches: [],
     defaulted: [],
     ...world,
   }
@@ -123,6 +132,22 @@ function mount(path: string, world: Partial<World> = {}) {
           descriptionSummary: body.descriptionSummary,
           ...(body.summaryDisabled ? { summaryDisabled: true } : null),
         }
+        state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
+        return jsonResponse(next)
+      }
+      const progress = /^\/api\/repositories\/([^/]+)\/progress$/.exec(url)
+      if (method === 'PATCH' && progress) {
+        if (state.failProgress) {
+          return jsonResponse({ error: 'Rook could not save that.' }, 409)
+        }
+        const id = decodeURIComponent(progress[1] ?? '')
+        const body = requestBody(init, ProgressBody)
+        const current = state.repositories.find((r) => r.id === id)
+        if (!current || !body) {
+          return jsonResponse({ error: 'missing' }, 404)
+        }
+        state.progressPatches.push({ id, body })
+        const next = { ...current, ...body }
         state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
         return jsonResponse(next)
       }
@@ -184,23 +209,31 @@ describe('Repositories', () => {
       'Generate a private key and install the App',
       'Paste the App ID and key',
     ])
-    expect(screen.getByRole('link', { name: /Register read-only App/ })).toBeTruthy()
+    const readOnly = screen.getByRole('link', { name: /Register read-only App/ })
+    // Only the write-capable registration asks for posting and the optional Checks permission.
+    expect(readOnly.getAttribute('href')).toContain('pull_requests=read')
+    expect(readOnly.getAttribute('href')).not.toMatch(/write/)
+    const posting = screen.getByRole('link', { name: /Register with posting/ })
+    expect(posting.getAttribute('href')).toContain('pull_requests=write')
+    expect(posting.getAttribute('href')).toContain('checks=write')
+    expect(screen.getByText(/Checks: write is optional/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /sync from github/i })).toBeNull()
     expect(screen.queryByLabelText('Filter repositories')).toBeNull()
   })
 
-  it('shows one mode select per repository, with no switches, and filters by name', async () => {
+  it('shows one mode select per repository and filters by name', async () => {
     mount('/repositories', { repositories: [widgets, gadgets, poster] })
     const list = await screen.findByRole('list', { name: 'Repositories' })
     expect(within(list).getAllByRole('listitem')).toHaveLength(3)
     expect(screen.getByText('3 connected')).toBeTruthy()
     expect(screen.getByText('Connected as')).toBeTruthy()
-    // Manual, private and posting are visibly different, and none is a native select or a switch.
+    // Manual, private and posting are visibly different, and none is a native select.
     expect((await modeFor('acme/widgets')).textContent).toContain('Manual only')
     expect((await modeFor('acme/gadgets')).textContent).toContain('Automatic · Private')
     expect((await modeFor('acme/poster')).textContent).toContain('Automatic · Publish to GitHub')
     expect(within(list).getAllByRole('combobox')).toHaveLength(6)
-    expect(within(list).queryAllByRole('switch')).toHaveLength(0)
+    // Only the two progress switches per repository; the mode is never a switch.
+    expect(within(list).getAllByRole('switch')).toHaveLength(6)
     expect(document.querySelector('select')).toBeNull()
     expect(screen.getByRole('link', { name: 'New review for acme/widgets' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'View reviews for acme/widgets' })).toBeTruthy()
@@ -271,6 +304,41 @@ describe('Repositories', () => {
     expect(world.patches[0]).toEqual({ id: 'r3', flags: { enabled: false, publish: false } })
   })
 
+  it('explains current progress choices and the privacy boundary in the posting consent', async () => {
+    const world = mount('/repositories', {
+      repositories: [{ ...gadgets, progressChecks: false }],
+    })
+    await choose(await modeFor('acme/gadgets'), /^Automatic · Publish to GitHub/)
+    const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
+    expect(dialog).toContain('Rook shows a progress comment')
+    expect(dialog).toContain('status only')
+    expect(dialog).toContain('never findings')
+    expect(dialog).toContain('never write to GitHub')
+    // The check is off here, so the Checks permission is not asked about.
+    expect(dialog).not.toContain('Checks: write')
+    expect(world.progressPatches).toEqual([])
+  })
+
+  it('names the Checks permission and its fallback when status checks are on', async () => {
+    mount('/repositories', { repositories: [gadgets] })
+    await choose(await modeFor('acme/gadgets'), /^Automatic · Publish to GitHub/)
+    const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
+    expect(dialog).toContain('a status check and a progress comment')
+    expect(dialog).toContain('Checks: write')
+    expect(dialog).toContain('automatic comments still post')
+    expect(dialog).toContain('incomplete review may leave a status, but never findings')
+  })
+
+  it('says progress is off when both choices are off', async () => {
+    mount('/repositories', {
+      repositories: [{ ...gadgets, progressChecks: false, progressComment: false }],
+    })
+    await choose(await modeFor('acme/gadgets'), /^Automatic · Publish to GitHub/)
+    const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
+    expect(dialog).toContain('Progress is off')
+    expect(dialog).not.toContain('Checks: write')
+  })
+
   it('opens the filters editor directly from the repository', async () => {
     const world = mount('/repositories', {
       repositories: [
@@ -292,6 +360,66 @@ describe('Repositories', () => {
     expect(box.value).toBe('src/**\n!**/*.snap')
     // Opening the editor never touches the posting flags.
     expect(world.patches).toEqual([])
+  })
+})
+
+const checkFor = (name: string) => screen.findByRole('switch', { name: `Status check for ${name}` })
+const commentFor = (name: string) =>
+  screen.findByRole('switch', { name: `Progress comment for ${name}` })
+
+describe('Repositories: public progress', () => {
+  it('defaults both on when absent and honours stored choices, before posting is enabled', async () => {
+    mount('/repositories', {
+      repositories: [
+        widgets,
+        repo({ id: 'r7', fullName: 'acme/mixed', progressChecks: false, progressComment: true }),
+      ],
+    })
+    // widgets is Manual only: still editable, and on by default.
+    expect((await checkFor('acme/widgets')).getAttribute('aria-checked')).toBe('true')
+    expect((await commentFor('acme/widgets')).getAttribute('aria-checked')).toBe('true')
+    expect((await checkFor('acme/mixed')).getAttribute('aria-checked')).toBe('false')
+    expect((await commentFor('acme/mixed')).getAttribute('aria-checked')).toBe('true')
+    const panel = await settingsFor('acme/widgets')
+    expect(panel.textContent).toContain('Used only if automatic posting is on')
+    expect(panel.textContent).toContain('Status only, never findings')
+    expect(panel.textContent).toContain('Checks: write')
+    expect(panel.textContent).toContain('comments still post')
+  })
+
+  it('saves both values and never touches the posting flags', async () => {
+    const world = mount('/repositories', { repositories: [poster] })
+    fireEvent.click(await checkFor('acme/poster'))
+    await waitFor(() => expect(world.progressPatches).toHaveLength(1))
+    expect(world.progressPatches[0]).toEqual({
+      id: 'r3',
+      body: { progressChecks: false, progressComment: true },
+    })
+    await waitFor(async () =>
+      expect((await checkFor('acme/poster')).getAttribute('aria-checked')).toBe('false'),
+    )
+    fireEvent.click(await commentFor('acme/poster'))
+    await waitFor(() => expect(world.progressPatches).toHaveLength(2))
+    expect(world.progressPatches[1]).toEqual({
+      id: 'r3',
+      body: { progressChecks: false, progressComment: false },
+    })
+    expect(world.patches).toEqual([])
+    expect(world.descriptionPatches).toEqual([])
+    expect((await modeFor('acme/poster')).textContent).toContain('Publish to GitHub')
+    expect((await settingsFor('acme/poster')).textContent).toContain('Shown while automatic')
+  })
+
+  it('shows the error and keeps the stored choice when saving fails', async () => {
+    const world = mount('/repositories', { repositories: [poster], failProgress: true })
+    const check = await checkFor('acme/poster')
+    fireEvent.click(check)
+    const alert = await screen.findByText('Rook could not save that.')
+    expect(alert.getAttribute('role')).toBe('alert')
+    expect(world.progressPatches).toEqual([])
+    await waitFor(async () =>
+      expect((await checkFor('acme/poster')).getAttribute('aria-checked')).toBe('true'),
+    )
   })
 })
 

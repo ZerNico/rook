@@ -973,7 +973,22 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
     Object.assign(repos[0], { descriptionSummary: enabled })
     return route.fulfill({ json: repos[0] })
   })
+  await page.route('**/api/repositories/client/progress', (route) => {
+    expect(route.request().method()).toBe('PATCH')
+    expect(route.request().postDataJSON()).toEqual({ progressChecks: false, progressComment: true })
+    Object.assign(repos[0], { progressChecks: false, progressComment: true })
+    return route.fulfill({ json: repos[0] })
+  })
   await page.goto(`${baseUrl}/repositories`)
+  const check = page.getByRole('switch', { name: 'Status check for orbit/client' })
+  await expect(check).toBeChecked()
+  await check.click()
+  await expect(check).not.toBeChecked()
+  await expect(
+    page.getByRole('switch', { name: 'Progress comment for orbit/client' }),
+  ).toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Status check for orbit/server' })).toBeChecked()
+  expect(changes).toEqual([])
   await page.getByRole('button', { name: 'Edit path filters for orbit/client' }).click()
   await page.getByRole('textbox', { name: 'Patterns' }).fill('src/**\n!src/generated/**')
   await page.getByRole('button', { name: 'Save filters' }).click()
@@ -1007,6 +1022,8 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
   expect(changes).toEqual([{ id: 'client', enabled: true, publish: false }])
   await mode.click()
   await page.getByRole('option', { name: /^Automatic · Publish/ }).click()
+  await expect(dialog).toContainText('a progress comment')
+  await expect(dialog).not.toContainText('a status check and')
   await dialog.getByRole('button', { name: 'Allow posting' }).click()
   await expect(mode).toContainText('Automatic · Publish')
   await expect(page.getByRole('combobox', { name: 'Reviews for orbit/server' })).toContainText(

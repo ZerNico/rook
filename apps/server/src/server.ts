@@ -137,6 +137,21 @@ const workerLoop = (rook: Rook, hub: Hub, log: Logger) =>
     }
   })
 
+const progressLoop = (rook: Rook, hub: Hub, log: Logger) =>
+  Effect.gen(function* () {
+    while (!hub.closed.aborted) {
+      yield* rook.flushProgress().pipe(
+        Effect.catchCause(() => {
+          log('warn', 'Progress synchronization unavailable; retrying')
+          return Effect.void
+        }),
+      )
+      yield* Effect.promise(() => hub.wait(5000, hub.closed))
+      // Bound SQLite wakeups even if a reviewer is emitting a burst of tool events.
+      yield* Effect.sleep(250)
+    }
+  })
+
 const pollLoop = (rook: Rook, intervalMs: number, log: Logger) =>
   Effect.gen(function* () {
     while (true) {
@@ -213,7 +228,10 @@ export const start = async (options: StartOptions): Promise<Running> => {
       : options.config.host
     const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
     if (options.worker !== false) {
-      fibers.push(Effect.runFork(workerLoop(rook, hub, log).pipe(Scope.provide(scope))))
+      fibers.push(
+        Effect.runFork(progressLoop(rook, hub, log)),
+        Effect.runFork(workerLoop(rook, hub, log).pipe(Scope.provide(scope))),
+      )
     }
     if (options.poller !== false) {
       fibers.push(Effect.runFork(pollLoop(rook, options.config.pollIntervalMs, log)))

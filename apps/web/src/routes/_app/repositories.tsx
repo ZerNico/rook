@@ -1,3 +1,4 @@
+import { connectedHost } from '../../lib/code-host'
 import { useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -15,6 +16,11 @@ import { ConfirmDialog } from '../../components/confirm-dialog'
 import { ErrorPanel } from '../../components/route-states'
 import { Dialog, DialogTitle, DialogContent, DialogDescription } from '../../components/ui/dialog'
 import { PathFiltersDialog } from '../../components/path-filters'
+import {
+  ProgressControls,
+  progressChoices,
+  progressSummary,
+} from '../../components/progress-controls'
 import { SelectField } from '../../components/select-field'
 import {
   RowBadge,
@@ -39,6 +45,7 @@ import {
   statusQuery,
   usePatchRepository,
   useSetDescriptionSummary,
+  useSetRepositoryProgress,
   useSyncRepositories,
 } from '../../lib/queries'
 import { useSnapshot } from '../../lib/use-snapshot'
@@ -53,7 +60,7 @@ function RepositoriesPage() {
   const snapshot = useSnapshot()
   const sync = useSyncRepositories()
   const [query, setQuery] = useState('')
-  const github = status.data?.github
+  const host = connectedHost(status.data)
   const repos = snapshot.data?.repositories ?? []
   const needle = query.trim().toLowerCase()
   const shown = needle ? repos.filter((r) => r.fullName.toLowerCase().includes(needle)) : repos
@@ -64,7 +71,7 @@ function RepositoriesPage() {
         title="Repositories"
         description="Choose which repositories to review and where to post."
         actions={
-          github && (
+          host && (
             <Button
               variant="outline"
               size="sm"
@@ -72,7 +79,7 @@ function RepositoriesPage() {
               disabled={sync.isPending}
             >
               {sync.isPending ? <Spinner /> : <RefreshCwIcon data-icon="inline-start" />}
-              Sync from GitHub
+              Sync from {host.label}
             </Button>
           )
         }
@@ -82,7 +89,7 @@ function RepositoriesPage() {
           <Skeleton className="h-40 w-full rounded-[13px]" />
         ) : status.isError ? (
           <ErrorPanel error={status.error} onRetry={() => void status.refetch()} />
-        ) : !github ? (
+        ) : !host ? (
           <SheetCard className="py-6">
             <section aria-labelledby="gh-connect" className="grid gap-8 lg:grid-cols-2 lg:gap-12">
               <div>
@@ -109,7 +116,9 @@ function RepositoriesPage() {
               <ErrorPanel error={snapshot.error} onRetry={() => void snapshot.refetch()} />
             ) : repos.length === 0 ? (
               <SheetEmpty icon={BookMarkedIcon} title="No repositories found">
-                Install your GitHub App on at least one repository, then sync.
+                {host.github
+                  ? 'Install your GitHub App on at least one repository, then sync.'
+                  : 'Grant access to a repository, then sync.'}
               </SheetEmpty>
             ) : (
               <>
@@ -153,34 +162,36 @@ function RepositoriesPage() {
               </>
             )}
 
-            <SheetSection title="GitHub App" className="mt-10">
+            <SheetSection title={host.github ? 'GitHub App' : host.label} className="mt-10">
               <SheetCard className="flex flex-wrap items-center gap-3">
                 <CircleCheckIcon aria-hidden className="size-4 shrink-0 text-success" />
                 <div className="min-w-0 flex-1 basis-44 text-sm">
                   <span>
                     Connected as{' '}
-                    <span className="font-medium [overflow-wrap:anywhere]">{github.slug}</span>
+                    <span className="font-medium [overflow-wrap:anywhere]">{host.slug}</span>
                   </span>
-                  <p className="mt-0.5 text-xs text-muted-foreground">App ID {github.appId}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{host.identity}</p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-10 sm:h-9"
-                    onClick={() => setManage('credentials')}
-                  >
-                    Replace credentials
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-10 sm:h-9"
-                    onClick={() => setManage('register')}
-                  >
-                    Register another App
-                  </Button>
-                </div>
+                {host.github && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-10 sm:h-9"
+                      onClick={() => setManage('credentials')}
+                    >
+                      Replace credentials
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-10 sm:h-9"
+                      onClick={() => setManage('register')}
+                    >
+                      Register another App
+                    </Button>
+                  </div>
+                )}
               </SheetCard>
               <Dialog
                 open={Boolean(manage)}
@@ -199,7 +210,7 @@ function RepositoriesPage() {
                   <DialogDescription className="text-sm text-muted-foreground">
                     {manage === 'register'
                       ? 'Register and install the new App before replacing your existing credentials.'
-                      : `Currently connected as ${github.slug}.`}
+                      : `Currently connected as ${host.slug}.`}
                   </DialogDescription>
                   {manage === 'register' ? (
                     <RegisterHelp />
@@ -240,6 +251,7 @@ const SUMMARY_NOTES: Record<Summary, string> = {
 function RepoRow({ repo }: { repo: Repository }) {
   const patch = usePatchRepository()
   const descriptionPatch = useSetDescriptionSummary()
+  const progressPatch = useSetRepositoryProgress()
   const [confirmPost, setConfirmPost] = useState(false)
   const [confirmDescription, setConfirmDescription] = useState(false)
   const [editFilters, setEditFilters] = useState(false)
@@ -251,6 +263,8 @@ function RepoRow({ repo }: { repo: Repository }) {
     : repo.descriptionSummary === true
       ? 'description'
       : 'comment'
+  const choices = progressChoices(repo)
+  const progress = progressSummary(choices)
   const filterCount = repo.pathFilters?.length ?? 0
   const filterLabel = filterCount === 1 ? '1 path filter' : `${filterCount} path filters`
 
@@ -396,6 +410,19 @@ function RepoRow({ repo }: { repo: Repository }) {
             </Button>
           </div>
         </div>
+        <ProgressControls
+          repo={repo}
+          publishing={mode === 'publish'}
+          pending={progressPatch.isPending}
+          onChange={(next) => {
+            progressPatch.mutate({ id: repo.id, ...next })
+          }}
+        />
+        {progressPatch.isError && (
+          <p role="alert" className="text-[0.8rem] text-destructive sm:col-span-full">
+            {errorMessage(progressPatch.error)}
+          </p>
+        )}
       </div>
       <PathFiltersDialog repo={repo} open={editFilters} onOpenChange={setEditFilters} />
       <ConfirmDialog
@@ -455,11 +482,21 @@ function RepoRow({ repo }: { repo: Repository }) {
           setConfirmPost(false)
         }}
       >
+        <ul className="list-disc space-y-1 pl-5 text-[0.84rem] leading-snug text-muted-foreground">
+          <li>
+            {progress
+              ? `While a review runs, Rook shows ${progress}. This is status only; an incomplete review may leave a status, but never findings.`
+              : 'Progress is off: no status check or progress comment while a review runs.'}
+          </li>
+          {choices.progressChecks && (
+            <li>Status checks need Checks: write. Without it, automatic comments still post.</li>
+          )}
+          <li>Reviews you start manually, and private reviews, never write to GitHub.</li>
+        </ul>
         <p className="flex items-start gap-2 text-[0.84rem] leading-snug text-muted-foreground">
           <GitPullRequestIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span>
             Requires Pull requests: write. Rook never approves, requests changes or pushes code.
-            Reviews you start manually stay private.
           </span>
         </p>
       </ConfirmDialog>

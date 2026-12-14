@@ -5,11 +5,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { Provider } from '@rook/core'
+import type { Provider, HostProgress, ProgressChannel, CodeHost } from '@rook/core'
+import { defineHost } from './hosts'
 import type { JsonObject } from './model-metadata'
 import type { Running } from './server'
 import {
   Client,
+  fakeEngines,
   FAKE_KEY,
   newState,
   pr,
@@ -1846,4 +1848,412 @@ describe('operator workflow', () => {
       'summaryDisabled',
     )
   })
+})
+
+describe('public review lifecycle', () => {
+  const flags = '/api/repositories/101'
+  const preferences = `${flags}/progress`
+  const publicRun = async () => {
+    const env = await ready()
+    const { running, client } = env
+    const reports: Array<{ channel: ProgressChannel; progress: HostProgress; remoteId?: string }> =
+      []
+    const driver = running.rook.deps.engines.hosts[0]
+    driver.reportProgress = async (_config, _repo, channel, progress, delivery) => {
+      expect(await delivery.canWrite()).toBe(true)
+      if (!delivery.remoteId) {
+        expect(await delivery.beforeCreate()).toBe(true)
+      }
+      reports.push({ channel, progress, remoteId: delivery.remoteId })
+      return { status: 'sent', remoteId: channel === 'check' ? '43' : '61' }
+    }
+    await client.patch(flags, { enabled: true, publish: true })
+    const poll = () => Effect.runPromise(running.rook.pollOnce)
+    const tick = (time = 0) => Effect.runPromise(running.rook.flushProgress(time))
+    return { ...env, reports, driver, poll, tick }
+  }
+  it('coalesces real counters on each channel, omits private details and finishes immediately', async () => {
+    const { reports, poll, tick, running, state } = await publicRun()
+    await poll()
+    await poll()
+    await Promise.all([tick(), tick()])
+    expect(reports.map((r) => r.channel).sort()).toEqual(['check', 'comment'])
+    expect(reports[0].progress.phase).toBe('queued')
+    const id = await Effect.runPromise(running.store.claim)
+    expect(id).toBe(reports[0].progress.runId)
+    await Effect.runPromise(
+      running.store.transition(
+        id!,
+        { phase: 'investigating' },
+        {
+          phase: 'investigating',
+          message: 'private path or error',
+          path: 'secrets.txt',
+          completed: 1,
+          total: 8,
+          files: { completed: 12, total: 83 },
+        },
+      ),
+    )
+    await tick(19_999)
+    expect(reports).toHaveLength(2)
+    await tick(20_000)
+    expect(reports[2].progress).toMatchObject({
+      phase: 'investigating',
+      files: { completed: 12, total: 83 },
+    })
+    expect(reports[2].remoteId).toBeTruthy()
+    await tick(40_000)
+    expect(reports).toHaveLength(4)
+    await Effect.runPromise(
+      running.store.transition(
+        id!,
+        { phase: 'verifying' },
+        { phase: 'verifying', message: 'sensitive', completed: 2, total: 3 },
+      ),
+    )
+    await tick(60_000)
+    expect(reports[4].progress).toMatchObject({
+      files: { completed: 12, total: 83 },
+      verifications: { completed: 2, total: 3 },
+    })
+    await Effect.runPromise(
+      running.store.transition(id!, {
+        phase: 'completed',
+        result: result(),
+        publication: 'published',
+      }),
+    )
+    await tick(60_001)
+    await tick(60_002)
+    expect(reports).toHaveLength(7)
+    expect(reports.at(-1)).toMatchObject({
+      channel: 'check',
+      remoteId: '43',
+      progress: { outcome: 'findings', findings: 1 },
+    })
+    expect(JSON.stringify(reports)).not.toMatch(
+      /sensitive|secret|private path|contributor|Null dereference|Change 5|synthetic/,
+    )
+    expect(state.reviews).toHaveLength(0)
+  })
+  it('never signals private automatic jobs, private manual runs or retries even after publishing is enabled', async () => {
+    const { tick, poll, client, running, providerId, reports } = await publicRun()
+    await client.patch(flags, { enabled: true, publish: false })
+    await poll()
+    await client.patch(flags, { enabled: true, publish: true })
+    await tick()
+    await drain(running)
+    await tick()
+    const manual = await client.post('/api/reviews', {
+      repositoryId: '101',
+      number: 5,
+      providerId,
+      headSha: sha(2),
+    })
+    expect(manual.status).toBe(200)
+    await tick()
+    await drain(running)
+    await tick()
+    expect((await client.post(`/api/reviews/${manual.json.id}/retry`)).status).toBe(200)
+    await tick()
+    await drain(running)
+    await tick()
+    expect(reports).toHaveLength(0)
+  })
+  it('keeps preferences independent, authenticated and durable; withdraws consent before the next write', async () => {
+    const { poll, tick, client, running, state, dir, reports } = await publicRun()
+    const values = { progressChecks: false, progressComment: true }
+    expect((await new Client(client.base).patch(preferences, values)).status).toBe(401)
+    expect(
+      (await client.req('PATCH', preferences, values, { origin: 'https://example.invalid' }))
+        .status,
+    ).toBe(403)
+    expect((await client.patch(preferences, { ...values, publish: true })).status).toBe(400)
+    expect((await client.patch(preferences, { progressChecks: true })).status).toBe(400)
+    expect((await client.patch(preferences, values)).json).toMatchObject({
+      progressChecks: false,
+      enabled: true,
+      publish: true,
+    })
+    await poll()
+    await tick()
+    expect(reports.map((r) => r.channel)).toEqual(['comment'])
+    await client.patch(preferences, { progressChecks: false, progressComment: false })
+    await tick(20_000)
+    await client.post('/api/host/sync')
+    await running.stop()
+    const again = await launch(dir, state)
+    expect(await Effect.runPromise(again.store.repository('101'))).toMatchObject({
+      progressChecks: false,
+      progressComment: false,
+    })
+    expect(await Effect.runPromise(again.rook.flushProgress())).toBe(0)
+    await drain(again)
+    expect(state.published).toHaveLength(1)
+  })
+  it('closes a superseded check without overwriting its successor and honors queued cancellations', async () => {
+    const { poll, tick, client, reports, state } = await publicRun()
+    await poll()
+    await tick()
+    const old = reports[0].progress.runId
+    state.pulls = [pr(5, 3)]
+    await poll()
+    await tick(2)
+    expect(
+      reports.filter((r) => r.progress.runId === old && r.progress.outcome === 'superseded'),
+    ).toHaveLength(2)
+    const next = reports.find((r) => r.progress.runId !== old)!.progress.runId
+    expect((await client.post(`/api/reviews/${next}/cancel`)).status).toBe(200)
+    await tick(3)
+    expect(reports.filter((r) => r.progress.outcome === 'cancelled')).toHaveLength(2)
+  })
+  it('honors provider cooldown after a definite refusal without losing the right to create', async () => {
+    const { driver, poll, tick, reports } = await publicRun()
+    const send = driver.reportProgress
+    let reserved = false
+    driver.reportProgress = async (c, r, k, p, d) => {
+      if (k === 'check') {
+        reserved = await d.beforeCreate()
+        return { status: 'retry', createRefused: true, retryAfterMs: 45_000 }
+      }
+      return send(c, r, k, p, d)
+    }
+    await poll()
+    await tick()
+    expect(reserved).toBe(true)
+    driver.reportProgress = send
+    await tick(44_999)
+    expect(reports.map((r) => r.channel)).toEqual(['comment'])
+    await tick(45_000)
+    expect(reports.map((r) => r.channel)).toEqual(['comment', 'check'])
+  })
+  it('reserves an uncertain comment across restart, never allowing a second create', async () => {
+    const { driver, poll, tick, running, dir, state } = await publicRun()
+    driver.reportProgress = async (_c, _r, channel, _p, d) => {
+      if (channel === 'check') {
+        return { status: 'unsupported' }
+      }
+      await d.beforeCreate()
+      return { status: 'retry' }
+    }
+    await poll()
+    await tick()
+    await running.stop()
+    const again = await launch(dir, state)
+    let canPost: boolean | undefined
+    again.rook.deps.engines.hosts[0].publish = async (_c, _r, _v, _sign, guard) => {
+      canPost = await guard?.()
+    }
+    await drain(again)
+    expect(canPost).toBe(false)
+  })
+  it('keeps a failed check request independent from posting and reconciles terminal delivery after restart', async () => {
+    const { driver, poll, tick, running, state, dir, reports } = await publicRun()
+    const send = driver.reportProgress
+    driver.reportProgress = async (c, r, k, p, d) => {
+      if (k === 'check') {
+        await d.beforeCreate()
+        throw new Error('simulated lost create response')
+      }
+      return send(c, r, k, p, d)
+    }
+    await poll()
+    await tick()
+    await drain(running)
+    await tick(1)
+    expect(state.published).toHaveLength(1)
+    expect(reports.map((r) => r.channel)).toEqual(['comment'])
+    await running.stop()
+    const again = await launch(dir, state)
+    const replay: Array<boolean> = []
+    again.rook.deps.engines.hosts[0].reportProgress = async (_c, _r, channel, p, d) => {
+      replay.push(
+        channel === 'check' &&
+          d.reconcileOnly &&
+          p.outcome === 'findings' &&
+          !(await d.beforeCreate()),
+      )
+      return { status: 'sent', remoteId: '43' }
+    }
+    await Effect.runPromise(again.rook.flushProgress())
+    await Effect.runPromise(again.rook.flushProgress())
+    expect(replay).toEqual([true])
+    expect(state.reviews).toHaveLength(1)
+    expect(state.published).toHaveLength(1)
+  })
+  it('reconciles an interrupted publishing step without retrying the review or posting again', async () => {
+    const { running, dir, poll, tick, reports, state } = await publicRun()
+    await poll()
+    await tick()
+    const id = reports[0].progress.runId
+    await Effect.runPromise(
+      running.store.transition(id, {
+        phase: 'publishing',
+        publication: 'pending',
+        result: result(),
+      }),
+    )
+    await running.stop()
+    const again = await launch(dir, state)
+    const terminal: Array<HostProgress> = []
+    again.rook.deps.engines.hosts[0].reportProgress = async (_c, _r, _k, p, d) => {
+      if (d.remoteId) {
+        terminal.push(p)
+      }
+      return { status: 'sent', remoteId: '42' }
+    }
+    await Effect.runPromise(again.rook.flushProgress())
+    await drain(again)
+    expect(terminal.map((p) => p.outcome)).toEqual(['failure', 'failure'])
+    expect(state.published).toEqual([])
+  })
+  it('does not present partial coverage or missing verification as success', async () => {
+    const { running, poll, tick, reports, state } = await publicRun()
+    state.reviewImpl = async () => result(false)
+    await poll()
+    await tick()
+    await drain(running)
+    await tick(1)
+    expect(reports.slice(2).map((r) => r.progress.outcome)).toEqual(['incomplete', 'incomplete'])
+    expect(reports[2].progress).not.toHaveProperty('findings')
+    expect(state.published).toEqual([])
+  })
+})
+
+it('routes the entire lifecycle through a second registered host without crossing instance boundaries', async () => {
+  const dir = fresh()
+  const state = newState()
+  const engines = fakeEngines(state)
+  const seen: Array<string> = []
+  const provider = 'fixture'
+  const origin = 'https://forge.example.invalid:8443'
+  const target = { id: '101', fullName: 'group/subgroup/project', enabled: false, publish: false }
+  const pull = pr(5, 2, {
+    authorId: 12,
+    url: `${origin}/group/subgroup/project/-/merge_requests/5`,
+  })
+  const api: CodeHost<string> = {
+    connect: async (token) => {
+      if (token !== 'fixture-credential') {
+        throw new Error('invalid credential')
+      }
+      seen.push('connect')
+      return { slug: 'test-bot' }
+    },
+    repositories: async () => [target],
+    pulls: async (_c, r) => {
+      seen.push(`pulls:${r.id}`)
+      return [pull]
+    },
+    commands: async (_c, r) => {
+      seen.push(`commands:${r.id}`)
+      return []
+    },
+    pullStatus: async (_c, r, n) => {
+      seen.push(`status:${r.id}:${n}`)
+      return { state: 'open', headSha: pull.headSha, baseSha: pull.baseSha, authorId: 12 }
+    },
+    withSnapshot: async (_c, r, _pr, _signal, run) => {
+      seen.push(`snapshot:${r.id}`)
+      return run('/synthetic')
+    },
+    publication: () => ({ body: 'Fixture preview', comments: [] }),
+    publish: async (_c, r) => {
+      seen.push(`publish:${r.id}`)
+    },
+    publishOnce: async (_c, r, _review, approval) => {
+      approval.onWrite()
+      seen.push(`once:${r.id}`)
+    },
+    reportProgress: async (_c, r, channel, p) => {
+      seen.push(`${channel}:${r.id}:${p.phase}`)
+      return { status: 'sent', remoteId: '42' }
+    },
+  }
+  const fixture = (instance: string) =>
+    defineHost({ provider, origin: instance, validate: () => undefined }, api, (c) => c.credential)
+  const local = {
+    ...engines,
+    hosts: [...engines.hosts, fixture(origin), fixture('https://another.invalid')],
+  }
+  const running = await launch(dir, state, {}, { engines: local })
+  const client = new Client(running.url)
+  await client.post('/api/setup', {
+    token: token(dir),
+    username: 'operator',
+    password: 'synthetic password',
+  })
+  await client.post('/api/github', { appId: '12345', privateKey: FAKE_KEY })
+  await client.post('/api/github/sync')
+  await client.patch('/api/repositories/101', { enabled: true, publish: true })
+  const credentials = { provider, origin, account: 'account', credential: 'fixture-credential' }
+  expect(
+    (await client.post('/api/host', { ...credentials, origin: 'https://unregistered.invalid' }))
+      .status,
+  ).toBe(400)
+  expect(seen).toEqual([])
+  expect((await client.post('/api/host', credentials)).status).toBe(200)
+  const status = await client.get('/api/status')
+  expect(status.json.host).toEqual({ provider, origin, slug: 'test-bot', account: 'account' })
+  expect(status.json).not.toHaveProperty('github')
+  expect(JSON.stringify(status.json)).not.toContain(credentials.credential)
+  const repos = (await client.post('/api/host/sync')).json
+  expect(repos[0]).toMatchObject({ fullName: target.fullName, enabled: false, publish: false })
+  const id = repos[0].id as string
+  expect(id).not.toBe('101')
+  expect((await client.get('/api/repositories/101/pulls')).status).toBe(404)
+  expect((await client.get(`/api/repositories/${id}/pulls`)).json[0]).not.toHaveProperty('authorId')
+  const providerId = (
+    await client.post('/api/providers', {
+      name: 'Fixture',
+      baseUrl: 'https://example.invalid/v1',
+      model: 'fake',
+    })
+  ).json.id as string
+  const preview = await client.post('/api/reviews', {
+    repositoryId: id,
+    number: 5,
+    providerId,
+    headSha: pull.headSha,
+  })
+  await drain(running)
+  const path = `/api/reviews/${preview.json.id}`
+  expect((await client.get(`${path}/pull-status`)).json.state).toBe('open')
+  const plan = (await client.get(`${path}/publication`)).json
+  expect(plan.body).toBe('Fixture preview')
+  expect((await client.post(`${path}/publish`, { confirmation: plan.confirmation })).status).toBe(
+    200,
+  )
+  await client.patch(`/api/repositories/${id}`, { enabled: true, publish: true })
+  await running.stop()
+  const again = await launch(dir, state, {}, { engines: local })
+  await Effect.runPromise(again.rook.pollOnce)
+  await Effect.runPromise(again.rook.flushProgress())
+  await drain(again)
+  await Effect.runPromise(again.rook.flushProgress())
+  expect(seen).toEqual(
+    expect.arrayContaining([
+      'pulls:101',
+      'commands:101',
+      'snapshot:101',
+      'status:101:5',
+      'once:101',
+      'publish:101',
+      'check:101:queued',
+      'comment:101:queued',
+      'check:101:completed',
+    ]),
+  )
+  expect(state.published).toEqual([])
+  const other = new Client(again.url)
+  other.cookie = client.cookie
+  expect(
+    (await other.post('/api/host', { ...credentials, origin: 'https://another.invalid' })).status,
+  ).toBe(200)
+  const next = (await other.post('/api/host/sync')).json[0]
+  expect(next.id).not.toBe(id)
+  expect(next.publish).toBe(false)
+  expect((await other.get(`${path}/pull-status`)).status).toBe(404)
+  expect((await other.get(`${path}/publication`)).status).toBe(409)
 })

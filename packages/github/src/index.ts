@@ -14,6 +14,7 @@ export {
   WriteError,
 } from './errors'
 export { isReviewCommand } from './commands'
+export { CHECK_NAME } from './progress'
 
 const github = createGitHub()
 
@@ -26,9 +27,21 @@ export const withSnapshot: GitHubApi['withSnapshot'] = (config, repo, pr, signal
   github.withSnapshot(config, repo, pr, signal, run)
 export const publication: GitHubApi['publication'] = (review, descriptionSummary) =>
   github.publication(review, descriptionSummary)
-export const publish: GitHubApi['publish'] = (config, repo, review, signDescription) =>
-  github.publish(config, repo, review, signDescription)
+export const publish: GitHubApi['publish'] = (
+  config,
+  repo,
+  review,
+  signDescription,
+  canCreateSummary,
+) => github.publish(config, repo, review, signDescription, canCreateSummary)
 export const publishOnce: GitHubApi['publishOnce'] = (config, repo, review, approval) =>
   github.publishOnce(config, repo, review, approval)
 export const commands: GitHubApi['commands'] = (config, repo, since) =>
   github.commands(config, repo, since)
+export const reportProgress: GitHubApi['reportProgress'] = (
+  config,
+  repo,
+  channel,
+  progress,
+  delivery,
+) => github.reportProgress(config, repo, channel, progress, delivery)
