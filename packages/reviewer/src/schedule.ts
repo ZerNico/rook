@@ -29,14 +29,17 @@ export function sizePass(
   keys: ReadonlyArray<AdaptiveKey>,
   maxInputTokens = Infinity,
 ): Budget {
-  // Small windows repeat instructions, tool context and structured output
-  // framing across many more conversations. Ramp the inventory allowance
-  // from 4.5x to 9x between four and twelve windows. Small jobs stay cheap.
-  const windows = inventoryTokens / Math.max(1, maxInputTokens)
-  const replay = 1 + Math.min(1, Math.max(0, (windows - 4) / 8))
+  // Each group is its own conversation, and every tool round re-sends the
+  // history so far. Cost follows groups x rounds x request size, which a small
+  // window multiplies even for a small change. Observed runs use 4 to 5 rounds
+  // per group, so plan for 6, inside investigation's initial share.
+  const groupTokens = Math.min(24_576, maxInputTokens * 0.55)
+  const groups = Math.max(1, Math.ceil(inventoryTokens / groupTokens))
+  const perRequest = Math.min(maxInputTokens, groupTokens + 12_000)
+  const conversations = (groups * ROUNDS_PER_GROUP * perRequest) / INVESTIGATION_SHARE
   const demand = Math.max(
     standardPass.maxTokens,
-    Math.ceil(Math.max(inventoryTokens * 4.5 * replay, files * 4000) / 100_000) * 100_000,
+    Math.ceil(Math.max(inventoryTokens * 4.5, files * 4000, conversations) / 100_000) * 100_000,
   )
   const factor = demand / standardPass.maxTokens
   const budget = { ...limits }
@@ -45,6 +48,9 @@ export function sizePass(
   }
   return budget
 }
+
+/** Tool rounds a group is planned to need when sizing the default budget. */
+export const ROUNDS_PER_GROUP = 6
 
 /** Initial share; adaptivePool can release unused verification headroom. */
 export const INVESTIGATION_SHARE = 0.65

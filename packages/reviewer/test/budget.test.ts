@@ -453,10 +453,10 @@ describe('size-aware defaults', () => {
   it('scales only untouched defaults from the captured work, never above the applicable ceiling', () => {
     expect(sizePass(defaultBudget, 3000, 6, adaptiveKeys)).toMatchObject(standardPass)
     expect(sizePass(defaultBudget, 443_000, 319, adaptiveKeys)).toMatchObject({
-      maxTokens: 2_000_000,
-      maxToolCalls: 267,
-      maxRequests: 200,
-      wallSeconds: 2000,
+      maxTokens: 4_000_000,
+      maxToolCalls: 400,
+      maxRequests: 240,
+      wallSeconds: 3600,
     })
     expect(sizePass(defaultBudget, 442_832, 319, adaptiveKeys, 28_672)).toMatchObject({
       maxTokens: 4_000_000,
@@ -475,8 +475,15 @@ describe('size-aware defaults', () => {
     expect(sizePass(operator, 443_000, 319, adaptiveKeys)).toEqual(operator)
     expect(sizePass(defaultBudget, 250_000, 50, ['maxTokens'])).toEqual({
       ...defaultBudget,
-      maxTokens: 1_200_000,
+      maxTokens: 3_800_000,
     })
+    // A 26-file change on a 32K window: four or so groups that each replay a
+    // nearly full window for several rounds. 600k ran out after one group.
+    expect(sizePass(defaultBudget, 40_000, 26, adaptiveKeys, 28_672)).toMatchObject({
+      maxTokens: 800_000,
+      maxRequests: 80,
+    })
+    expect(sizePass(defaultBudget, 40_000, 26, adaptiveKeys, 1_000_000).maxTokens).toBe(700_000)
     expect(sizePass(defaultBudget, 2000, 3, [])).toEqual(defaultBudget)
   })
   it('reclaims spare investigation room without stealing existing verification reserves', () => {
