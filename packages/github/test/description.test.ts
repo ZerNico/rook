@@ -89,7 +89,7 @@ describe('description publication', () => {
     await api.publishOnce(CONFIG, off, r, approval)
     expect(fake.pulls[0].body).toContain(initial)
     expect(fake.pulls[0].body).toContain(plan.description!)
-    expect(fake.writes()[0].headers['if-match']).toBeTruthy()
+    expect(fake.writes()[0].headers).not.toHaveProperty('if-match')
     expect(fake.issueComments).toHaveLength(1)
     await api.publishOnce(CONFIG, off, r, approval)
     expect(fake.count(patch)).toBe(1)

@@ -188,7 +188,7 @@ export async function publish(
       })
       const live = rec(response.data, 'pull request')
       assertLive(live, checked, review.pr)
-      return { body: live.body, etag: response.headers.etag }
+      return { body: live.body }
     }
     const initial = await checkLive()
 
@@ -322,16 +322,15 @@ export async function publish(
         )
       }
       if (body !== current.body) {
-        const ifMatch =
-          current.etag && /^"[^"\r\n]+"$/.test(current.etag) ? current.etag : undefined
+        // GitHub rejects conditional headers on this endpoint with a 400, so
+        // the two fresh reads under the PR lock are the only race check.
         await attempt(
           () =>
-            client.write(
-              scope,
-              'PATCH /repos/{owner}/{repo}/pulls/{pull_number}',
-              { ...target, pull_number: number, body },
-              { ifMatch },
-            ),
+            client.write(scope, 'PATCH /repos/{owner}/{repo}/pulls/{pull_number}', {
+              ...target,
+              pull_number: number,
+              body,
+            }),
           async () => (await checkLive()).body === body,
           approval?.onWrite,
         )

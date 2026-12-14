@@ -218,12 +218,9 @@ export class FakeGitHub implements Transport {
         if (!found) {
           throw new HttpError(404, 'Not found')
         }
-        const expected = call.headers['if-match']
-        if (
-          expected &&
-          expected !== `"${createHash('sha1').update(JSON.stringify(found)).digest('hex')}"`
-        ) {
-          throw new HttpError(412, 'Precondition failed')
+        // Like GitHub, refuse conditional headers on this unsafe request.
+        if (call.headers['if-match'] || call.headers['if-none-match']) {
+          throw new HttpError(400, 'Bad Request')
         }
         found.body = String(params.body)
         return ok(found)

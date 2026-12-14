@@ -117,16 +117,14 @@ describe('confirmation dialog', () => {
     openDialog()
     const dialog = screen.getByRole('dialog', { hidden: true })
     const text = dialog.textContent ?? ''
-    expect(within(dialog).getByText('Publish this review to GitHub?')).toBeTruthy()
+    expect(within(dialog).getByText('Post this review to GitHub?')).toBeTruthy()
     expect(text).toContain(review.repo)
     expect(text).toContain(`#${review.pr.number}`)
     expect(text).toContain(review.pr.headSha.slice(0, 7))
-    expect(text).toContain(`Up to ${publication.comments.length}`)
-    expect(text).toContain('omit duplicate or outdated')
-    expect(text).toContain('update its bot comment')
-    expect(text).toContain('Rook never approves or requests changes')
+    expect(text).toContain('its review comment')
+    expect(text).toContain(`${publication.comments.length} inline comment`)
     expect(text).toContain('You can’t undo this')
-    expect(text).toContain('Automatic posting and repository settings stay as they are')
+    expect(text).not.toContain('Repository')
     expect(inDialog('Publish now')).toBeTruthy()
     expect(inDialog('Cancel')).toBeTruthy()
   })
@@ -211,7 +209,7 @@ describe('PR description section', () => {
     openDialog()
     const text = screen.getByRole('dialog', { hidden: true }).textContent ?? ''
     expect(text).not.toMatch(/description/i)
-    expect(text).toContain('Rook never approves or requests changes')
+    expect(text).toContain('its review comment')
   })
 
   it.each([
@@ -256,13 +254,7 @@ describe('PR description section', () => {
     openDialog()
     const dialog = screen.getByRole('dialog', { hidden: true })
     const text = dialog.textContent ?? ''
-    expect(text).toContain('Rook adds or replaces its own summary section')
-    expect(text).toContain('PR description')
-    expect(text).toContain('The rest stays as written')
-    expect(text).toContain('Rook never approves or requests changes')
-    expect(text).toContain('Automatic posting and repository settings stay as they are')
-    // The misleading comment-only summary wording is gone.
-    expect(text).not.toContain('Only the summary is posted')
+    expect(text).toContain('its section of the PR description')
     fireEvent.click(inDialog('Publish now'))
     expect(publish.run).toHaveBeenCalledWith(DIGEST)
   })
@@ -282,7 +274,7 @@ describe('PR description section', () => {
     fireEvent.click(inDialog('Cancel'))
     openDialog()
     expect(screen.getByRole('dialog', { hidden: true }).textContent).toContain(
-      'Rook adds or replaces its own summary section',
+      'its section of the PR description',
     )
     fireEvent.click(inDialog('Publish now'))
     expect(publish.run).toHaveBeenCalledWith(DIGEST)
@@ -419,7 +411,7 @@ index 1a2b3c4..5d6e7f8 100644
     expect(screen.queryByText(/not in diff/)).toBeNull()
     openDialog()
     expect(screen.getByRole('dialog', { hidden: true }).textContent).toContain(
-      'Whole review, 3 passes',
+      'covering all 3 passes',
     )
   })
 

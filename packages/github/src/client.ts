@@ -93,7 +93,7 @@ export class GitHubClient {
     scope: Scope,
     route: string,
     params: Params = {},
-    options: { signal?: AbortSignal; ifMatch?: string } = {},
+    options: { signal?: AbortSignal } = {},
   ): Promise<RawResponse> {
     return this.serial(async () => {
       const bucket = this.bucket(scope)
@@ -221,16 +221,13 @@ export class GitHubClient {
     scope: Scope,
     route: string,
     params: Params,
-    options: GetOptions & { ifMatch?: string },
+    options: GetOptions,
     idempotent: boolean,
   ): Promise<RawResponse> {
     const bucket = this.bucket(scope)
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
-    }
-    if (!idempotent && options.ifMatch) {
-      headers['if-match'] = options.ifMatch
     }
     const cacheKey =
       idempotent && options.cache

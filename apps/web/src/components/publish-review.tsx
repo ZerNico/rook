@@ -110,8 +110,8 @@ export function PublishPanel({
         <ConfirmDialog
           open={open}
           onOpenChange={close}
-          title="Publish this review to GitHub?"
-          description="Rook will update its bot comment. You can’t undo this from Rook."
+          title="Post this review to GitHub?"
+          description="You can’t undo this from Rook."
           confirmLabel="Publish now"
           pending={publish.pending}
           confirmDisabled={stale}
@@ -144,50 +144,27 @@ function PanelFrame({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** One plain sentence: what gets posted, where. The preview behind the dialog has the details. */
 function Summary({ review, target }: { review: Review; target: PublishTarget }) {
+  const parts = ['its review comment']
+  if (target.description) {
+    parts.push('its section of the PR description')
+  }
+  if (target.comments) {
+    parts.push(plural(target.comments, 'inline comment'))
+  }
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]
   return (
-    <div className="space-y-3">
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[0.88rem]">
-        <Row label="Repository">
-          <span className="font-mono break-all">{review.repo}</span>
-        </Row>
-        <Row label="Pull request">
-          <span className="font-mono">#{review.pr.number}</span>
-        </Row>
-        <Row label="Commit">
-          <span className="font-mono" title={review.pr.headSha}>
-            {shortSha(review.pr.headSha)}
-          </span>
-        </Row>
-        {target.description && (
-          <Row label="PR description">
-            Edited. Rook adds or replaces its own summary section. The rest stays as written.
-          </Row>
-        )}
-        <Row label="Inline comments">
-          {target.comments === 0
-            ? target.description
-              ? 'None. Only the bot comment and the description section are posted.'
-              : 'None. Only the summary is posted.'
-            : `Up to ${target.comments}. GitHub may omit duplicate or outdated ones.`}
-        </Row>
-        {target.passes && (
-          <Row label="Scope">Whole review, {plural(target.passes, 'pass', 'passes')}</Row>
-        )}
-      </dl>
-      <p className="text-sm leading-relaxed text-muted-foreground">
-        Rook never approves or requests changes. Automatic posting and repository settings stay as
-        they are.
-      </p>
-    </div>
-  )
-}
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="contents">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </div>
+    <p className="text-[0.9rem] leading-relaxed">
+      Rook will post {list} to{' '}
+      <span className="font-mono break-all">
+        {review.repo}#{review.pr.number}
+      </span>{' '}
+      for commit{' '}
+      <span className="font-mono" title={review.pr.headSha}>
+        {shortSha(review.pr.headSha)}
+      </span>
+      {target.passes ? `, covering all ${target.passes} passes` : ''}.
+    </p>
   )
 }
