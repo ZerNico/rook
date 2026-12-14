@@ -233,7 +233,7 @@ export function FindingsPanel({
                 : whole
                   ? 'No pass in this series reported a verified issue.'
                   : result.skipped.length
-                    ? `No issues found in reviewed changes. ${plural(result.skipped.length, 'file')} skipped; see coverage below.`
+                    ? `Rook found no issues in the changes it reviewed. It skipped ${plural(result.skipped.length, 'file')}, listed below.`
                     : 'Rook found no verified issues in the reviewed changes.'
         }
         action={
@@ -363,8 +363,8 @@ function IncompleteNotice({
   const why =
     shortOnTokens && c && c.reviewedLines < c.changedLines
       ? continuable
-        ? 'This pass reached its investigation budget. Continue to review the remaining changes.'
-        : 'The investigation budget couldn’t cover the remaining changes. Split the PR or increase Tokens under Settings → Review limits.'
+        ? 'This pass ran out of tokens. Continue the review to cover the rest.'
+        : 'The token budget ran out before the remaining changes were reviewed. Split the pull request, or raise Tokens under Settings → Review limits.'
       : stopHeadline(diagnosticsModel(result))
   const scope =
     series && series.completedFiles < series.totalFiles
@@ -569,7 +569,7 @@ function ReviewDetails({
                 </ul>
               ) : (
                 <p className="text-[0.88rem] text-muted-foreground">
-                  No individual files were listed as skipped, but the run did not complete.
+                  No files were listed as skipped, but the review didn’t finish.
                 </p>
               )}
             </DetailSection>
@@ -655,7 +655,7 @@ function DiagnosticsSection({ result }: { result: ReviewResult }) {
       {model.stopped && (
         <div className="mb-3 text-[0.82rem] leading-snug">
           <p className={cn('font-medium', !result.complete && 'text-warning')}>
-            {result.complete ? 'Limits reached, run still finished' : 'Why the run stopped'}
+            {result.complete ? 'Limits reached, but the review finished' : 'Why the review stopped'}
           </p>
           <ul className="m-0 mt-1 list-none space-y-1 p-0">
             {model.stops.map((s) => (
@@ -679,7 +679,7 @@ function DiagnosticsSection({ result }: { result: ReviewResult }) {
         ))}
       </ul>
       <p className="mt-3 max-w-prose text-[0.82rem] leading-snug text-muted-foreground">
-        Counts are what the provider reported. Unknown means it did not say.
+        These are the counts your provider reported. Unknown means it didn’t report one.
       </p>
     </DetailSection>
   )
@@ -709,10 +709,10 @@ function Usage({
         }
         hint={
           u.reported
-            ? `Reported minimum. Usage missing for ${plural(u.reported.missingRequests, 'request')}.`
+            ? `At least this much. ${plural(u.reported.missingRequests, 'request')} had no usage reported.`
             : u.inputTokens === null || u.outputTokens === null
-              ? 'Provider did not report usage'
-              : 'Reported usage added up across every request in this review, including retries'
+              ? 'The provider didn’t report usage'
+              : 'Total reported usage for every request in this review, retries included'
         }
       />
     </dl>

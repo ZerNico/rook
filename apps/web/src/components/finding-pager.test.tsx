@@ -180,7 +180,7 @@ describe('FindingPager', () => {
 
   it('opens the finding in the diff and flags anchors outside it', () => {
     const { onViewInDiff } = mount([third])
-    expect(screen.getByText(/not in the diff, so it cannot become an inline comment/)).toBeTruthy()
+    expect(screen.getByText(/isn’t in the diff, so it can’t get an inline comment/)).toBeTruthy()
     expect(screen.queryByRole('region', { name: /code around/i })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /view in diff/i }))
     expect(onViewInDiff).toHaveBeenCalledWith('src/elsewhere.ts', 3)

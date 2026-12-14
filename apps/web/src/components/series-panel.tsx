@@ -67,9 +67,9 @@ export function SeriesPanel({
             {review.result?.diagnostics?.stops.some(
               (s) => s.stage === 'investigation' && s.code === 'requests',
             )
-              ? 'Investigation reached its request limit.'
+              ? 'This pass ran out of model requests.'
               : review.result?.diagnostics?.stops.some((s) => s.code === 'tokens')
-                ? 'This pass reached its investigation budget.'
+                ? 'This pass ran out of tokens.'
                 : 'Some changes need another look.'}
           </p>
         )}

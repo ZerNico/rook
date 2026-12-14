@@ -85,7 +85,7 @@ describe('external review limits', () => {
 
   it.each([
     ['ROOK_REVIEW_WALL_SECONDS', '9'],
-    ['ROOK_REVIEW_WALL_SECONDS', '1801'],
+    ['ROOK_REVIEW_WALL_SECONDS', '3601'],
     ['ROOK_REVIEW_MAX_REQUESTS', '1.5'],
     ['ROOK_REVIEW_MAX_FILES', '-1'],
     ['ROOK_REVIEW_MAX_TOKENS', ''],

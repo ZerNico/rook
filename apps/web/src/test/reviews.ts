@@ -439,7 +439,7 @@ export function seedReviews(now: number): Array<{ review: Review; scenario: Scen
     {
       at: 12_500,
       phase: 'verifying',
-      message: 'Run budget reached; 61 files not examined',
+      message: 'The run budget ran out before 61 files were reviewed',
       completed: 0,
       total: 1,
     },
@@ -536,11 +536,11 @@ export function testPublication(review: Review): Publication | undefined {
   let status: string
   if (!r.complete) {
     status =
-      '> **Incomplete review.** Rook did not finish, so this is **not** a clean result and nothing is posted inline.'
+      '> **Incomplete review.** Rook did not finish, so this is **not** a clean result and no inline comments were posted.'
   } else if (total === 0) {
     status =
       r.skipped.length > 0
-        ? '**No issues found** in the files Rook reviewed. Some files were skipped; see coverage.'
+        ? '**No issues found** in the files Rook reviewed. Some files were skipped, as listed under Coverage.'
         : '**No issues found.**'
   } else {
     status = `**${total} major finding${total === 1 ? '' : 's'}**`
@@ -555,7 +555,7 @@ export function testPublication(review: Review): Publication | undefined {
   const coverage = r.skipped.map((x) => `- \`${x.path}\` — ${x.reason}`)
   if (r.rejected.length > 0) {
     coverage.push(
-      `- ${r.rejected.length} candidate${r.rejected.length === 1 ? ' was' : 's were'} discarded during verification`,
+      `- ${r.rejected.length} possible issue${r.rejected.length === 1 ? ' was' : 's were'} set aside during verification`,
     )
   }
   if (coverage.length > 0) {

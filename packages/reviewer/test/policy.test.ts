@@ -150,7 +150,7 @@ describe('CodeRabbit adapter', () => {
     expect(policy.settings).toContainEqual(
       expect.objectContaining({ key: 'summaryPlacement', value: 'walkthrough' }),
     )
-    expect(policy.warnings[0]).toContain('booleans')
+    expect(policy.warnings[0]).toContain('true or false')
   })
 
   it('selects .yaml over .yml and reports ignored settings', () => {
@@ -179,7 +179,7 @@ describe('CodeRabbit adapter', () => {
       ['reviews: [\n', /cannot parse YAML/],
       ['reviews:\n  path_filters: "!dist/**"\n', /must be a list/],
       ['reviews:\n  path_filters: ["", 3]\n', /invalid pattern/],
-      ['version: 3\nreviews:\n  path_filters: ["!x/**"]\n', /not valid for this version/],
+      ['version: 3\nreviews:\n  path_filters: ["!x/**"]\n', /does not apply to this version/],
       ['a: 1\na: 2\n', /cannot parse YAML/],
     ]
     for (const [yaml, error] of cases) {
@@ -258,7 +258,7 @@ describe('.rook.yaml and scoped guidance', () => {
     expect(p.budget.maxToolCalls).toBe(10)
     expect(p.budget.maxRequests).toBe(defaultBudget.maxRequests)
     expect(p.warnings).toEqual([
-      '.rook.yaml: budget.maxRequests=1000 ignored; repositories can only reduce budgets',
+      '.rook.yaml: ignored budget.maxRequests=1000 because repositories can only lower budgets',
     ])
     expect(p.errors).toEqual(['.rook.yaml: unknown key foo'])
     expect(exclusionReason(p, 'fixtures/a.json')).toMatch(/\.rook\.yaml/)

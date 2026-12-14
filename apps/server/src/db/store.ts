@@ -1245,8 +1245,8 @@ export const makeStore = Effect.gen(function* () {
             payload: {
               phase: 'incomplete',
               message: queued
-                ? 'Review incomplete; continuing automatically within the token budget'
-                : 'Review incomplete; automatic continuation stopped',
+                ? 'Review incomplete. Continuing automatically within the token budget.'
+                : 'Review incomplete. Automatic continuation has stopped.',
             },
             at,
           })
@@ -1443,6 +1443,18 @@ export const makeStore = Effect.gen(function* () {
           return { outcome: 'noop' as const, id }
         }),
       ),
+    /** Automatic and command reviews still waiting or investigating, for one repository. */
+    openAutomatic: (repositoryId: string) =>
+      db
+        .select({ id: reviewsTable.id, number: reviewsTable.number })
+        .from(reviewsTable)
+        .where(
+          and(
+            eq(reviewsTable.repositoryId, repositoryId),
+            ne(reviewsTable.trigger, 'manual'),
+            inArray(reviewsTable.phase, ['queued', 'preparing', 'investigating', 'verifying']),
+          ),
+        ),
     newerReviewExists: (row: ReviewRow) =>
       db
         .select({ id: reviewsTable.id })
@@ -1482,9 +1494,9 @@ export const makeStore = Effect.gen(function* () {
                 phase,
                 publication: 'ambiguous',
                 error:
-                  'Publication was interrupted. Inspect the pull request on GitHub before retrying.',
+                  'Publishing was interrupted. Check the pull request on GitHub before trying again.',
               }
-              message = 'Publication interrupted by restart; not retried automatically'
+              message = 'A restart interrupted publishing. It will not be retried automatically.'
             } else if (row.cancelRequested) {
               phase = 'cancelled'
               update = {
@@ -1501,20 +1513,20 @@ export const makeStore = Effect.gen(function* () {
               update = {
                 phase,
                 error:
-                  'Interrupted by a restart; its token spend is unknown, so the budgeted review was not resumed',
+                  'A restart interrupted this review. Its token use is unknown, so the budgeted review was not resumed.',
                 autoContinue: { ...row.autoContinue, usedTokens: null, status: 'unknown' },
               }
-              message = 'Interrupted by restart; budgeted review not resumed'
+              message = 'A restart interrupted this review. The budgeted review was not resumed.'
             } else if (development) {
               // Watch mode can restart on every backend edit. Replaying a paid
               // investigation on each save could spend several review budgets.
               phase = 'failed'
               message =
-                'Development server restarted. Review interrupted; not retried automatically.'
+                'The development server restarted and interrupted this review. It will not be retried automatically.'
               update = { phase, error: message }
             } else if (row.attempts >= maxAttempts) {
               phase = 'failed'
-              update = { phase, error: 'Interrupted too many times' }
+              update = { phase, error: 'This review was interrupted too many times.' }
               message = 'Failed after repeated interruptions'
             } else {
               phase = 'queued'

@@ -8,11 +8,11 @@ export function ConnectionBanner() {
     return (
       <div
         role="status"
-        className="flex items-center gap-2 border-b border-border bg-warning/10 px-4 py-1.5 text-[0.8rem] text-foreground"
+        className="flex items-start gap-2 border-b border-border bg-warning/10 px-4 py-1.5 text-[0.8rem] leading-snug text-foreground"
       >
-        <Loader2Icon aria-hidden className="size-3.5 animate-spin text-warning" />
-        Reconnecting to Rook. Reviews keep running on the server; this view refreshes every few
-        seconds meanwhile.
+        <Loader2Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 animate-spin text-warning" />
+        Reconnecting to Rook. Reviews keep running on the server, and this page refreshes every few
+        seconds until the connection is back.
       </div>
     )
   }
@@ -20,10 +20,10 @@ export function ConnectionBanner() {
     return (
       <div
         role="status"
-        className="flex items-center gap-2 border-b border-border bg-muted px-4 py-1.5 text-[0.8rem]"
+        className="flex items-start gap-2 border-b border-border bg-muted px-4 py-1.5 text-[0.8rem] leading-snug"
       >
-        <WifiOffIcon aria-hidden className="size-3.5 text-muted-foreground" />
-        Live updates are unavailable in this browser. Refreshing every few seconds.
+        <WifiOffIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+        This browser can’t receive live updates, so the page refreshes every few seconds.
       </div>
     )
   }

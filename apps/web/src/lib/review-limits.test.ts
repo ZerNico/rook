@@ -85,7 +85,7 @@ describe('parseLimit', () => {
     }
     expect(parseLimit('maxFiles', '0')).toEqual({ error: 'Use 1 to 500.' })
     expect(parseLimit('maxFiles', '501')).toEqual({ error: 'Use 1 to 500.' })
-    expect(parseLimit('wallSeconds', '9')).toEqual({ error: 'Use 10 to 1,800.' })
+    expect(parseLimit('wallSeconds', '9')).toEqual({ error: 'Use 10 to 3,600.' })
     expect('error' in parseLimit('maxTokens', '99999999999999999999')).toBe(true)
   })
 })

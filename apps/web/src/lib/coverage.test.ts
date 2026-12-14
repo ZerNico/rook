@@ -44,7 +44,7 @@ describe('coverageModel', () => {
       ['retries', '1'],
       ['window', '32,768 tokens'],
     ])
-    expect(m.note).toMatch(/not that nothing was missed/)
+    expect(m.note).toMatch(/don’t prove nothing was missed/)
   })
 
   it('marks anything short of the plan as partial', () => {
@@ -52,7 +52,7 @@ describe('coverageModel', () => {
     expect(m.partial).toBe(true)
     expect(m.rows.find((r) => r.key === 'groups')?.short).toBe(true)
     expect(m.rows.find((r) => r.key === 'files')?.short).toBe(false)
-    expect(m.note).toMatch(/unreviewed/)
+    expect(m.note).toMatch(/wasn’t reviewed/)
   })
 
   it('is partial when the run is incomplete even if the counters look full', () => {

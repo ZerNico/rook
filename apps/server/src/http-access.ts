@@ -99,7 +99,7 @@ export const makeGate =
           return {
             ok: false,
             status: 403,
-            message: 'Direct access is not allowed; use the configured proxy',
+            message: 'Direct access is not allowed. Use the configured proxy.',
           }
         }
         const values = distinctHeader(request, config.auth.userHeader)

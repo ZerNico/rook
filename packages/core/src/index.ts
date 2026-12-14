@@ -42,9 +42,9 @@ export type Publication = RecordOf<'Publication'>
 export type ReviewSettings = RecordOf<'ReviewSettings'>
 export type ReviewLimits = { [K in keyof ReviewSettings]: number }
 export const limitRanges = {
-  wallSeconds: [10, 1800],
+  wallSeconds: [10, 3600],
   maxRequests: [1, 240],
-  maxToolCalls: [1, 200],
+  maxToolCalls: [1, 400],
   maxFindings: [1, 20],
   maxFiles: [1, 500],
   maxTokens: [1000, 4_000_000],

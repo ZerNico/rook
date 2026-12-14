@@ -286,15 +286,15 @@ const createPage = (offset: number, maxBytes: number, maxScan: number) => {
       }
     }
     return cut(
-      `Changed line ${offset + accepted + 1} of ${label()} needs ${need} bytes with its headers; ` +
-        `the page limit is ${maxBytes} bytes`,
+      `Changed line ${offset + accepted + 1} of ${label()} needs ${need} bytes with its headers, ` +
+        `more than the ${maxBytes}-byte page limit`,
     )
   }
 
   const acceptMetadata = (f: SourceFile) => {
     if (partsBytes + f.headerSize > maxBytes) {
       return cut(
-        `Metadata-only change ${label()} needs ${f.headerSize} bytes; the page limit is ${maxBytes} bytes`,
+        `Metadata-only change ${label()} needs ${f.headerSize} bytes, more than the ${maxBytes}-byte page limit`,
       )
     }
     for (const l of f.header) {

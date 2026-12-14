@@ -130,8 +130,8 @@ export function ReviewLimits() {
   return (
     <form onSubmit={submit} noValidate aria-label="Review limits" className="flex flex-col gap-4">
       <p className="text-[0.86rem] leading-snug text-muted-foreground">
-        Auto-sized limits grow with the review, up to the ceiling shown. A value you save is fixed
-        and replaces that sizing.
+        Auto-sized limits grow with the size of the review, up to the ceiling shown. If you save
+        your own value, Rook uses it as a fixed limit instead.
       </p>
       <Sheet>
         {LIMIT_FIELDS.map((field) => {
@@ -271,15 +271,15 @@ function LimitRow({
           )}
           {mode === 'operator' && (
             <p>
-              Read-only here.{' '}
               {state.source === 'environment'
-                ? 'Change the environment variable.'
-                : 'Edit the instance file.'}
+                ? 'To change it, edit the environment variable.'
+                : 'To change it, edit the instance file.'}
             </p>
           )}
           {state.movedTo !== undefined && !state.error && (
             <p className="text-warning">
-              Saved value is now {formatNumber(state.movedTo)}. Your edit is kept.
+              The saved value changed to {formatNumber(state.movedTo)} while you were editing. Your
+              edit is kept.
             </p>
           )}
           {mode === 'fixed' && (

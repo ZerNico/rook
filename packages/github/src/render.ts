@@ -189,7 +189,7 @@ function compose(
     }
     if (result.rejected.length > 0) {
       lines.push(
-        `- ${result.rejected.length} candidate${result.rejected.length === 1 ? ' was' : 's were'} discarded during verification`,
+        `- ${result.rejected.length} possible issue${result.rejected.length === 1 ? ' was' : 's were'} set aside during verification`,
       )
     }
     if (lines.length > 0) {
@@ -273,11 +273,11 @@ export function render(
   let status: string
   if (!complete) {
     status =
-      '> **Incomplete review.** Rook did not finish, so this is **not** a clean result and nothing is posted inline.'
+      '> **Incomplete review.** Rook did not finish, so this is **not** a clean result and no inline comments were posted.'
   } else if (total === 0) {
     status =
       result.skipped.length > 0
-        ? '**No issues found** in the files Rook reviewed. Some files were skipped; see coverage.'
+        ? '**No issues found** in the files Rook reviewed. Some files were skipped, as listed under Coverage.'
         : '**No issues found.**'
   } else {
     // A summary can be previewed, or written before the batched review succeeds.

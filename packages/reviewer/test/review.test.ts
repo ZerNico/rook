@@ -121,10 +121,10 @@ describe('review', () => {
     const reasons = Object.fromEntries(result.rejected.map((r) => [r.title, r.reason]))
     expect(reasons['Same issue again']).toMatch(/Duplicate/)
     expect(reasons['Context line anchor']).toMatch(/not an added line/)
-    expect(reasons['Unchanged file']).toMatch(/not a reviewed changed file/)
-    expect(reasons['Ghost evidence']).toMatch(/cannot be read/)
-    expect(reasons['Past end']).toMatch(/beyond the end/)
-    expect(reasons['No location']).toMatch(/no evidence/)
+    expect(reasons['Unchanged file']).toMatch(/not one of the reviewed changed files/)
+    expect(reasons['Ghost evidence']).toMatch(/could not be read/)
+    expect(reasons['Past end']).toMatch(/past the end/)
+    expect(reasons['No location']).toMatch(/none of its evidence/)
     expect(result.walkthrough).toEqual([{ path: 'src/users.ts', description: 'null on miss' }])
     expect(result.complete).toBe(true)
     // The verifier is a fresh conversation: no investigator messages.
@@ -169,7 +169,7 @@ describe('review', () => {
     expect(result.findings).toEqual([])
     expect(result.rejected).toEqual([
       { title: 'findUser can return null', reason: 'Already reported in an earlier review' },
-      { title: 'Signature widened', reason: 'Rejected by verification: scripted rejected' },
+      { title: 'Signature widened', reason: 'Ruled out during verification. Scripted rejected.' },
     ])
   })
 
@@ -228,7 +228,7 @@ describe('review', () => {
   it('fails on the wall-time budget instead of returning a clean result', async () => {
     const { input } = await setup(() => 'hang')
     await expect(runEffect(reviewWith(input, { budget: { wallSeconds: 1 } }))).rejects.toThrow(
-      /wall-time budget/,
+      /ran past its time limit/,
     )
   })
 
@@ -243,7 +243,9 @@ describe('review', () => {
     // Investigation may spend 65% of the tool calls; the rest is kept for verification.
     expect(result.usage.toolCalls).toBe(6)
     expect(result.complete).toBe(false)
-    expect(result.summary).toMatch(/Incomplete review: investigation stopped early \(tool budget\)/)
+    expect(result.summary).toMatch(
+      /This review is incomplete\. The review stopped early because the tool call limit was reached/,
+    )
     expect(result.diagnostics?.stops).toEqual([{ stage: 'investigation', code: 'tools' }])
   })
 
@@ -267,7 +269,7 @@ describe('review', () => {
     const { provider, input } = await setup(planned({ turns }))
     const result = await runEffect(reviewWith(input, { budget: { maxRequests: 4 } }))
     expect(result.complete).toBe(false)
-    expect(result.summary).toMatch(/investigation stopped early \(request budget\)/)
+    expect(result.summary).toMatch(/stopped early because the request budget ran out/)
     expect(provider.requests.length).toBeLessThanOrEqual(4)
     // The final answer was still requested, after one tool round.
     expect(provider.requests.filter((r) => r.response_format)).toHaveLength(1)
@@ -286,7 +288,7 @@ describe('review', () => {
     const result = await runEffect(reviewWith(input, { budget: { maxVerifications: 1 } }))
     expect(result.findings).toHaveLength(1)
     expect(result.rejected).toEqual([
-      { title: 'Other', reason: 'Not verified: verification limit reached' },
+      { title: 'Other', reason: 'Not verified because the verification limit was reached' },
     ])
     expect(result.complete).toBe(false)
   })
@@ -323,7 +325,7 @@ describe('review', () => {
     })
     const skipped = await runEffect(review({ ...input, automatic: true }))
     expect(skipped.complete).toBe(false)
-    expect(skipped.summary).toContain('Automatic review disabled')
+    expect(skipped.summary).toContain('turns off automatic reviews')
     expect(provider.requests).toHaveLength(0)
     expect((await runEffect(review(input))).complete).toBe(true)
     expect(provider.requests.length).toBeGreaterThan(0)
@@ -397,7 +399,9 @@ describe('review', () => {
       changes: [{ 'small.ts': 'b\n', 'big.ts': big }],
     })
     const result = await runEffect(reviewWith(input, { budget: { maxFileDiffBytes: 48_000 } }))
-    expect(result.skipped).toEqual([{ path: 'big.ts', reason: 'diff larger than 48000 bytes' }])
+    expect(result.skipped).toEqual([
+      { path: 'big.ts', reason: 'its diff is larger than the 48000-byte limit' },
+    ])
     expect(result.complete).toBe(false)
   })
 
@@ -459,7 +463,7 @@ describe('policy during review', () => {
       changes: [regression.change],
     })
     await expect(runEffect(review(input))).rejects.toThrow(
-      /policy blocks this review.*path_filters must be a list/,
+      /review settings have errors.*path_filters must be a list/,
     )
     expect(provider.requests).toHaveLength(0)
   })

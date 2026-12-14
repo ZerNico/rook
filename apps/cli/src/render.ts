@@ -73,10 +73,9 @@ export const renderMarkdown = (
   }
   if (result.rejected.length > 0) {
     out.push(
-      [
-        '## Rejected candidates',
-        ...result.rejected.map((r) => `- ${safe(r.title)}: ${safe(r.reason)}`),
-      ].join('\n'),
+      ['## Set aside', ...result.rejected.map((r) => `- ${safe(r.title)}: ${safe(r.reason)}`)].join(
+        '\n',
+      ),
     )
   }
   if (result.diagnostics) {
@@ -102,7 +101,7 @@ export const renderMarkdown = (
   }
   const u = result.usage
   const tokens = u.reported
-    ? `at least ${u.reported.inputTokens} input tokens, ${u.reported.outputTokens} reported output tokens (partial; missing usage for ${u.reported.missingRequests} request(s))`
+    ? `at least ${u.reported.inputTokens} input tokens and ${u.reported.outputTokens} output tokens (${u.reported.missingRequests} ${u.reported.missingRequests === 1 ? 'request' : 'requests'} did not report usage)`
     : `${u.inputTokens ?? 'unknown'} input tokens, ${u.outputTokens ?? 'unknown'} output tokens`
   out.push(`---\nUsage: ${tokens}, ${u.toolCalls} tool calls.`)
   return `${out.join('\n\n')}\n`

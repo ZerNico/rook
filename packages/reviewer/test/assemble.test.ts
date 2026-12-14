@@ -55,7 +55,10 @@ describe('coverageOf', () => {
     expect(r.changedLines).toBe(3)
     expect(r.filesCompleted).toBe(1)
     expect(r.uncovered).toEqual([
-      { path: 'c.ts', reason: 'partially reviewed: a changed line exceeded the source line limit' },
+      {
+        path: 'c.ts',
+        reason: 'partly reviewed: a changed line was longer than the source line limit',
+      },
     ])
   })
 
@@ -63,7 +66,10 @@ describe('coverageOf', () => {
     const r = coverageOf([a], [{ part: part(a), stopped: 'tools' }], [])
     expect(r).toMatchObject({ groupsCompleted: 0, reviewedLines: 0, filesCompleted: 0 })
     expect(r.uncovered).toEqual([
-      { path: 'a.ts', reason: 'partially reviewed: investigation stopped at tool budget' },
+      {
+        path: 'a.ts',
+        reason: 'partly reviewed: stopped early because the tool call limit was reached',
+      },
     ])
   })
 
@@ -85,9 +91,7 @@ describe('coverageOf', () => {
       [{ part: part(second), reason: 'context limit' }],
     )
     expect(partial).toMatchObject({ reviewedLines: 2, changedLines: 3, filesCompleted: 0 })
-    expect(partial.uncovered).toEqual([
-      { path: 'a.ts', reason: 'partially reviewed: context limit' },
-    ])
+    expect(partial.uncovered).toEqual([{ path: 'a.ts', reason: 'partly reviewed: context limit' }])
   })
 
   it('lets later stopped or clipped reasons replace earlier ones but not failures', () => {
@@ -103,8 +107,8 @@ describe('coverageOf', () => {
       ],
     )
     expect(r.uncovered).toEqual([
-      { path: 'c.ts', reason: 'partially reviewed: investigation stopped at time budget' },
-      { path: 'a.ts', reason: 'partially reviewed: investigation stopped at time budget' },
+      { path: 'c.ts', reason: 'partly reviewed: stopped early because the time limit was reached' },
+      { path: 'a.ts', reason: 'partly reviewed: stopped early because the time limit was reached' },
       { path: 'd.ts', reason: 'not reviewed: second failure' },
     ])
   })
@@ -157,18 +161,20 @@ describe('completion', () => {
     expect(r).toEqual({
       complete: false,
       notes: [
-        'one or more changed lines were too long to review in full',
-        'investigation stopped early (tool budget, time budget) in 3 of 7 parts',
-        '3 of 7 parts of the change were not reviewed (x; y)',
-        'some files were not reviewed because of size limits',
-        '2 candidate(s) could not be verified',
+        'Some changed lines were too long to review in full.',
+        'The review stopped early in 3 of 7 groups because the tool call limit was reached and the time limit was reached.',
+        '3 of 7 groups could not be reviewed. X. Y.',
+        'Some files were not reviewed because of size limits.',
+        '2 possible issues could not be verified, so they are not reported.',
       ],
     })
   })
 
   it('omits the part count for a single whole-change run', () => {
     const r = completion({ ...base, done: [{ stopped: 'output' }], coverage: coverage(1, 0) })
-    expect(r.notes).toEqual(['investigation stopped early (output token limit)'])
+    expect(r.notes).toEqual([
+      'The review stopped early because the model reply hit its length limit.',
+    ])
   })
 })
 
@@ -176,9 +182,9 @@ describe('summaryOf', () => {
   it('prefers a non-empty synthesis, else joins part summaries, then notes', () => {
     expect(summaryOf(' S ', ['a'], [])).toBe('S')
     expect(summaryOf('  ', [' a ', '', 'b'], ['n1', 'n2'])).toBe(
-      'a\n\nb\n\nIncomplete review: n1; n2.',
+      'a\n\nb\n\nThis review is incomplete. n1 n2',
     )
-    expect(summaryOf(undefined, [''], ['n'])).toBe('Incomplete review: n.')
+    expect(summaryOf(undefined, [''], ['n'])).toBe('This review is incomplete. n')
     expect(summaryOf(undefined, ['x'.repeat(5000)], [])).toHaveLength(4000)
   })
 })
@@ -233,9 +239,9 @@ describe('selectCandidates', () => {
     const r = selectCandidates(screened, [{ path: 'a.ts', title: 'old issue' }], false)
     expect(r.accepted.map((c) => c.title)).toEqual(['Crash', 'Bad', 'Leak!', 'Nit'])
     expect(r.rejected).toEqual([
-      { title: 'Bad', reason: 'Invalid: anchor is not added' },
-      { title: 'leak', reason: 'Duplicate of another candidate' },
-      { title: 'Other', reason: 'Duplicate of another candidate' },
+      { title: 'Bad', reason: 'Set aside because anchor is not added' },
+      { title: 'leak', reason: 'Duplicate of another possible issue' },
+      { title: 'Other', reason: 'Duplicate of another possible issue' },
       { title: 'Old  issue', reason: 'Already reported in an earlier review' },
     ])
   })
@@ -253,8 +259,8 @@ describe('selectCandidates', () => {
     expect(r.accepted.map((c) => c.path)).toEqual(['b.ts'])
     // A rejected minor is not "seen", so its twin is rejected for the same reason.
     expect(r.rejected.map((x) => x.reason)).toEqual([
-      'Minor issue omitted by the chill review profile',
-      'Minor issue omitted by the chill review profile',
+      'Minor issue left out by the chill review profile',
+      'Minor issue left out by the chill review profile',
     ])
   })
 

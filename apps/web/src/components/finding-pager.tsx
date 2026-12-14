@@ -404,7 +404,7 @@ export function FindingPager({
           <SeverityBadge severity={finding.severity} />
           <span
             className="inline-flex items-center gap-1 text-xs font-medium text-success"
-            title="Confirmed by an independent verification pass before it was reported"
+            title="A separate check confirmed this before Rook reported it"
           >
             <BadgeCheckIcon aria-hidden className="size-3.5" />
             Verified
@@ -540,8 +540,8 @@ function FindingArticle({
         <p className="mt-3 flex items-start gap-1.5 text-[0.84rem] text-warning">
           <TriangleAlertIcon aria-hidden className="mt-[3px] size-3.5 shrink-0" />
           {anchor === 'missing'
-            ? 'This line is not in the diff, so it cannot become an inline comment. It would appear in the summary only.'
-            : 'This is an unchanged line. Inline comments are only placed on added lines.'}
+            ? 'This line isn’t in the diff, so it can’t get an inline comment. It would only appear in the summary.'
+            : 'This line didn’t change. Inline comments only go on added lines.'}
         </p>
       )}
       <Collapsible open={fixOpen} onOpenChange={setFixOpen}>

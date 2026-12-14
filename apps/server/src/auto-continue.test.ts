@@ -452,7 +452,7 @@ describe('automatic continuation', () => {
     expect(state.reviews).toHaveLength(1)
     const failed = await get(next.client, child.id)
     expect(failed.phase).toBe('failed')
-    expect(failed.error).toContain('token spend is unknown')
+    expect(failed.error).toContain('token use is unknown')
     expect(failed.autoContinue).toEqual({
       maxTotalTokens: 100_000,
       usedTokens: null,

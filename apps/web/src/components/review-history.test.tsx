@@ -215,7 +215,7 @@ describe('ReviewHistory', () => {
     expect(current[0]?.closest('ul')?.getAttribute('aria-label')).toBe(
       'Earlier passes of this series',
     )
-    expect(dialog.textContent).toContain('Opening one only shows it.')
+    expect(dialog.textContent).toContain('Opening one doesn’t start or change anything.')
   })
 
   it('opens an older run through a real link that keeps the inbox search and filter', async () => {

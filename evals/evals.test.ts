@@ -464,7 +464,8 @@ describe('scoring', () => {
           rejected: [
             {
               title: 'a',
-              reason: 'Invalid: anchor src/users.ts:2 is not an added line in the diff',
+              reason:
+                'Set aside because it points at src/users.ts:2, which is not an added line in the diff',
             },
             { title: 'b', reason: 'Duplicate of another candidate' },
             { title: 'c', reason: 'Rejected by verification: guarded' },

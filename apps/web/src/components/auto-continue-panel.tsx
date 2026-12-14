@@ -45,8 +45,8 @@ export function AutoContinuePanel({ review }: { review: Pick<Review, 'autoContin
         </div>
       </dl>
       <p className="mt-3 max-w-prose text-[0.78rem] leading-snug text-muted-foreground">
-        The budget is a stop threshold on tokens the provider reports, not a billing guarantee.
-        {model.spendKnown ? '' : ' Some usage was not reported, so use may be higher than shown.'}
+        Rook stops based on the usage your provider reports. It isn’t a hard cap on your bill.
+        {model.spendKnown ? '' : ' Some usage wasn’t reported, so real use may be higher.'}
       </p>
     </section>
   )

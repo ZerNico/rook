@@ -103,7 +103,9 @@ export const parseCidr = (text: string): Cidr => {
     )
   }
   if (parsed.family === 4 ? prefix < 8 : prefix < 16) {
-    throw new ConfigError(`ROOK_TRUSTED_PROXIES: "${text}" is too broad; list the proxy address`)
+    throw new ConfigError(
+      `ROOK_TRUSTED_PROXIES: "${text}" is too broad. List the proxy address instead.`,
+    )
   }
   const shift = BigInt(width - prefix)
   return { family: parsed.family, bits: (parsed.value >> shift) << shift, prefix, text }

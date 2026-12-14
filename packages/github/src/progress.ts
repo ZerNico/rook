@@ -50,7 +50,7 @@ const PHASE_LABEL: Record<Phase, string> = {
   queued: 'Queued',
   preparing: 'Preparing the changes',
   investigating: 'Investigating the changes',
-  verifying: 'Verifying candidate findings',
+  verifying: 'Verifying possible issues',
   publishing: 'Publishing results',
   completed: 'Finished',
   incomplete: 'Did not complete',
@@ -115,7 +115,7 @@ function counts(progress: HostProgress): Array<string> {
   }
   if (progress.verifications && progress.verifications.total > 0) {
     out.push(
-      `${progress.verifications.completed} of ${plural(progress.verifications.total, 'candidate')} verified`,
+      `${progress.verifications.completed} of ${plural(progress.verifications.total, 'possible issue')} verified`,
     )
   }
   return out
@@ -133,14 +133,14 @@ function checkOutput(progress: HostProgress): { title: string; summary: string }
     progress.files &&
     progress.files.total > 0
   ) {
-    title = `Reviewing changes · ${progress.files.completed} of ${progress.files.total} files reviewed`
+    title = `Reviewing changes · ${progress.files.completed} of ${plural(progress.files.total, 'file')} done`
   } else if (
     !outcome &&
     progress.phase === 'verifying' &&
     progress.verifications &&
     progress.verifications.total > 0
   ) {
-    title = `Checking findings · ${progress.verifications.completed} of ${progress.verifications.total} checked`
+    title = `Verifying possible issues · ${progress.verifications.completed} of ${progress.verifications.total} done`
   }
   const lines = [`Phase: ${PHASE_LABEL[progress.phase]}`, ...counts(progress)]
   lines.push(`Commit: \`${progress.pr.headSha.slice(0, 7)}\``)
@@ -181,7 +181,7 @@ function bannerText(progress: HostProgress, run: string, at: number, done: boole
   let line: string
   if (done) {
     const outcome = outcomeOf(progress)
-    line = `> Rook stopped reviewing \`${sha}\`: ${(outcome ? OUTCOME_TEXT[outcome] : 'Stopped').toLowerCase()}.`
+    line = `> Rook stopped reviewing \`${sha}\`. ${outcome ? OUTCOME_TEXT[outcome] : 'Stopped'}.`
   } else {
     line = [
       `> **Rook is reviewing \`${sha}\`** · ${PHASE_LABEL[progress.phase]}`,

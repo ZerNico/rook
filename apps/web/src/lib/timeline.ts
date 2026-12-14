@@ -306,7 +306,7 @@ function endNode(
       return {
         kind: 'incomplete',
         label: 'Incomplete',
-        detail: 'Coverage is partial. This is not a clean review.',
+        detail: 'Some changes weren’t reviewed.',
         at,
       }
     case 'failed':

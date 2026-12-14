@@ -403,7 +403,7 @@ describe('reportProgress: live walkthrough comment', () => {
         .status,
     ).toBe('sent')
     const body = String(fake.issueComments[0].body)
-    expect(body).toContain('review failed')
+    expect(body).toContain('Review failed')
     expect(body).not.toContain('Investigating')
     expect(
       (await api.reportProgress(CONFIG, REPO, 'comment', failed, delivery({ remoteId }).value))

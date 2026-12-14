@@ -266,7 +266,7 @@ describe('new review dialog', () => {
       const { calls } = await pick(2)
       expect(toggle().getAttribute('aria-checked')).toBe('false')
       expect(screen.queryByLabelText('Total token budget')).toBeNull()
-      expect(screen.getByText(/Off: one pass/)).toBeTruthy()
+      expect(screen.getByText(/Rook runs one pass/)).toBeTruthy()
       fireEvent.click(button('Start review'))
       await waitFor(() => expect(posted(calls)).toBeTruthy())
       expect(posted(calls)).not.toHaveProperty('maxTotalTokens')
@@ -294,15 +294,19 @@ describe('new review dialog', () => {
       await pick(2)
       fireEvent.click(toggle())
       fireEvent.change(budget(), { target: { value: '1,200,000' } })
-      const note = await screen.findByText(/Potential charge/)
+      const note = await screen.findByText(/This could cost/)
       expect(note.textContent).toContain('1,200,000')
       expect(note.textContent).toContain('llm.example.com')
-      await waitFor(() => expect(screen.getByText(/Each pass: up to 500,000 tokens/)).toBeTruthy())
-      expect(screen.getByText(/stop threshold/).textContent).toMatch(/not a billing guarantee/)
+      await waitFor(() =>
+        expect(screen.getByText(/Each pass can use up to 500,000 tokens/)).toBeTruthy(),
+      )
+      expect(screen.getByText(/isn’t a hard cap on your/)).toBeTruthy()
 
       // A small total is the tighter limit for each pass.
       fireEvent.change(budget(), { target: { value: '200000' } })
-      await waitFor(() => expect(screen.getByText(/Each pass: up to 200,000 tokens/)).toBeTruthy())
+      await waitFor(() =>
+        expect(screen.getByText(/Each pass can use up to 200,000 tokens/)).toBeTruthy(),
+      )
     })
 
     it('sends exactly the typed total', async () => {

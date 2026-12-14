@@ -107,7 +107,7 @@ describe('Review limits', () => {
     expect(input('Wall time').value).toBe('600')
     expect(input('Tokens').value).toBe('400000')
     expect(within(form).getByText('seconds')).toBeTruthy()
-    expect(within(form).getByText('10–1,800')).toBeTruthy()
+    expect(within(form).getByText('10–3,600')).toBeTruthy()
     // Auto-sized ceilings, a fixed value saved in Rook, and plain defaults read differently.
     expect(within(form).getAllByText('Auto-sized ceiling')).toHaveLength(3)
     expect(within(form).getAllByText('Fixed')).toHaveLength(1)
@@ -276,7 +276,9 @@ describe('Review limits', () => {
 
     await waitFor(() => expect(input('Findings').value).toBe('15'))
     expect(input('Changed files').value).toBe('300')
-    expect(screen.getByText('Saved value is now 250. Your edit is kept.')).toBeTruthy()
+    expect(
+      screen.getByText('The saved value changed to 250 while you were editing. Your edit is kept.'),
+    ).toBeTruthy()
 
     fireEvent.click(save())
     await waitFor(() => expect(server.patches).toEqual([{ maxFiles: 300 }]))

@@ -50,7 +50,7 @@ function SetupPage() {
   return (
     <AuthShell
       title="Set up Rook"
-      lead="Use your one-time setup token to create an administrator account."
+      lead="Create the administrator account with your one-time setup token."
     >
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
         <TextField
@@ -65,7 +65,8 @@ function SetupPage() {
           onChange={(e) => setToken(e.target.value)}
           hint={
             <>
-              Find <code>setup-token</code> in your data directory, or run:
+              It’s in the <code>setup-token</code> file in your data directory. You can also print
+              it with this command.
               <code className="mt-1.5 block select-all rounded bg-muted px-2 py-1.5 font-mono text-[0.76rem] break-words text-foreground">
                 {setupCommand}
               </code>
@@ -107,7 +108,7 @@ function SetupPage() {
           required
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          hint="At least 12 characters. Password resets require server access."
+          hint="At least 12 characters. Resetting it later needs access to the server."
         />
         <TextField
           label="Confirm password"

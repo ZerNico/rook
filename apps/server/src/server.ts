@@ -142,7 +142,7 @@ const progressLoop = (rook: Rook, hub: Hub, log: Logger) =>
     while (!hub.closed.aborted) {
       yield* rook.flushProgress().pipe(
         Effect.catchCause(() => {
-          log('warn', 'Progress synchronization unavailable; retrying')
+          log('warn', 'Could not sync review progress. Retrying.')
           return Effect.void
         }),
       )

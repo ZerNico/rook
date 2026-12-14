@@ -194,7 +194,7 @@ describe('budget scheduling (scripted provider)', () => {
     expect(reported(result)).toBeLessThanOrEqual(180_000)
     // The investigation was cut short and says so, but its answer was still collected once.
     expect(result.complete).toBe(false)
-    expect(result.summary).toMatch(/Incomplete review: investigation stopped early/)
+    expect(result.summary).toMatch(/This review is incomplete\. The review stopped early/)
     const finals = provider.requests.filter((r) => !isVerifier(r) && r.response_format)
     expect(finals).toHaveLength(1)
     expect(userText(finals[0])).toContain('## Budget (trusted, from Rook)')
@@ -286,7 +286,7 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.skipped.length).toBe(12)
     for (const s of result.skipped) {
       expect(s.reason).toMatch(
-        /^partially reviewed: (?:investigation stopped at (request|token) budget|more context needed after the planned tool rounds)$/,
+        /^partly reviewed: (?:stopped early because the (request|token) budget ran out|more context was needed after the planned tool rounds)$/,
       )
     }
     // The candidate is still worth checking, but no part finished, so synthesizing
@@ -371,7 +371,9 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.rejected).toEqual([
       {
         title: 'findUser can return null',
-        reason: expect.stringMatching(/^Not verified: the verifier could not decide/),
+        reason: expect.stringMatching(
+          /^Not verified because the available evidence was not enough to decide/,
+        ),
       },
     ])
     expect(result.diagnostics?.stops).toContainEqual({
@@ -406,9 +408,12 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.findings).toEqual([])
     expect(result.complete).toBe(false)
     expect(result.rejected).toEqual([
-      { title: 'findUser can return null', reason: 'Not verified: request budget exhausted' },
+      {
+        title: 'findUser can return null',
+        reason: 'Not verified because the request budget ran out',
+      },
     ])
-    expect(result.summary).toMatch(/1 candidate\(s\) could not be verified/)
+    expect(result.summary).toMatch(/1 possible issue could not be verified, so it is not reported/)
     expect(result.diagnostics?.stops).toEqual(
       expect.arrayContaining([
         { stage: 'investigation', code: 'requests' },
@@ -426,7 +431,7 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.rejected).toEqual([
       {
         title: 'findUser can return null',
-        reason: expect.stringMatching(/^Not verified: time budget exhausted/),
+        reason: expect.stringMatching(/^Not verified because the time limit was reached/),
       },
     ])
     expect(result.diagnostics?.stops).toEqual([{ stage: 'verification', code: 'time' }])
@@ -438,7 +443,7 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.complete).toBe(false)
     expect(result.findings.length + result.rejected.length).toBe(2)
     for (const r of result.rejected) {
-      expect(r.reason).toMatch(/^Not verified: /)
+      expect(r.reason).toMatch(/^Not verified because /)
     }
     expect(result.diagnostics?.stops.some((s) => s.stage === 'verification')).toBe(true)
   })
@@ -449,18 +454,24 @@ describe('size-aware defaults', () => {
     expect(sizePass(defaultBudget, 3000, 6, adaptiveKeys)).toMatchObject(standardPass)
     expect(sizePass(defaultBudget, 443_000, 319, adaptiveKeys)).toMatchObject({
       maxTokens: 2_000_000,
-      maxToolCalls: 200,
+      maxToolCalls: 267,
       maxRequests: 200,
-      wallSeconds: 1500,
+      wallSeconds: 2000,
     })
     expect(sizePass(defaultBudget, 442_832, 319, adaptiveKeys, 28_672)).toMatchObject({
       maxTokens: 4_000_000,
       maxRequests: 240,
-      maxToolCalls: 200,
-      wallSeconds: 1500,
+      maxToolCalls: 400,
+      wallSeconds: 3600,
     })
     expect(sizePass(defaultBudget, 3000, 6, adaptiveKeys, 4096)).toMatchObject(standardPass)
-    const operator = { ...defaultBudget, maxRequests: 12, maxTokens: 90_000, wallSeconds: 50 }
+    const operator = {
+      ...defaultBudget,
+      maxRequests: 12,
+      maxTokens: 90_000,
+      wallSeconds: 50,
+      maxToolCalls: 30,
+    }
     expect(sizePass(operator, 443_000, 319, adaptiveKeys)).toEqual(operator)
     expect(sizePass(defaultBudget, 250_000, 50, ['maxTokens'])).toEqual({
       ...defaultBudget,

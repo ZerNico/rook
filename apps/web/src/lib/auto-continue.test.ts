@@ -79,7 +79,7 @@ describe('autoContinueModel', () => {
     expect(model?.running).toBe(false)
     for (const status of ['limit', 'stalled', 'unknown'] as const) {
       expect(autoContinueModel(makeReview({ autoContinue: auto({ status }) }))?.detail).toContain(
-        'not a clean result',
+        'Some changes were not reviewed',
       )
     }
   })

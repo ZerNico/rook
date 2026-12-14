@@ -24,9 +24,9 @@ const CHOICES: Array<Option & { value: BranchChoice }> = [
 ]
 
 const CHOICE_NOTES: Record<BranchChoice, string> = {
-  yaml: 'Uses base_branches from .coderabbit.yaml. Without one, only the default branch.',
+  yaml: 'Uses base_branches from .coderabbit.yaml. If it has none, only the default branch.',
   default: 'Ignores base_branches in .coderabbit.yaml.',
-  all: 'Every pull request, whatever its target.',
+  all: 'Every pull request, whatever branch it targets.',
   custom: 'Replaces base_branches in .coderabbit.yaml. The default branch is always included.',
 }
 
@@ -158,8 +158,8 @@ function BaseBranchesForm({
         Target branches
       </DialogTitle>
       <DialogDescription className="text-[0.88rem] leading-snug text-muted-foreground">
-        <span className="font-mono [overflow-wrap:anywhere]">{repo.fullName}</span> · Pull requests
-        that automatic reviews follow, by the branch they merge into.
+        <span className="font-mono [overflow-wrap:anywhere]">{repo.fullName}</span> · Automatic
+        reviews only pick up pull requests that merge into these branches.
       </DialogDescription>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
         <SelectField
@@ -190,13 +190,13 @@ function BaseBranchesForm({
             disabled={save.isPending}
             placeholder={'^release/.*\n^staging$'}
             error={parsed.error ?? (missing ? 'Add at least one pattern.' : undefined)}
-            hint="One RE2 regular expression per line. Unanchored: use ^ and $ to match a whole name."
+            hint="One regular expression (RE2) per line. A pattern matches anywhere in the name, so add ^ and $ to match the whole name."
             className="[&_textarea]:font-mono [&_textarea]:text-base sm:[&_textarea]:text-[0.82rem]"
           />
         )}
         <p className="text-[0.8rem] leading-snug text-muted-foreground">
           Only automatic reviews use this. Manual reviews and explicit commands can still target
-          other branches; commands on drafts and forks stay blocked.
+          other branches. Commands on drafts and forks stay blocked.
         </p>
         <FormError>{save.isError ? errorMessage(save.error) : undefined}</FormError>
         <DialogFooter className="flex flex-row justify-end gap-2 [&>button]:h-10 sm:[&>button]:h-9">

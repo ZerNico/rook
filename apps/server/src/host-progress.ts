@@ -210,7 +210,10 @@ export function progressPump<E>(
       if (receipt.status === 'retry') {
         // A retry only reconciles uncertain creates. Keep terminal work durable during outages.
         if (failures === 0) {
-          log('warn', `Could not confirm review progress (${channel}); will reconcile`)
+          log(
+            'warn',
+            `Could not confirm the review progress update (${channel}). Will check again.`,
+          )
         }
         yield* store.deferProgress(id, channel, {
           dueAt:

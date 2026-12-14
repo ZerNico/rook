@@ -120,7 +120,7 @@ pnpm rook config explain -C ~/src/project --rev main --path src/generated/client
 Revision: main (3f1c…)
 Sources: built-in defaults, .coderabbit.yaml (CodeRabbit V2)
 setting profile = chill  [.coderabbit.yaml (CodeRabbit V2) reviews.profile]
-budget: 1500s wall, 240 requests, 200 tool calls, 4000000 tokens, 6 verifications, 10 findings, 400 files, 2000000 diff bytes
+budget: 3600s wall, 240 requests, 400 tool calls, 4000000 tokens, 6 verifications, 10 findings, 400 files, 2000000 diff bytes
 exclusions: 39 built-in (secrets enforced)
   exclude **/generated/**  [.coderabbit.yaml (CodeRabbit V2) reviews.path_filters]
 path src/generated/client.ts: excluded: excluded by path filter (**/generated/** from .coderabbit.yaml (CodeRabbit V2) reviews.path_filters)

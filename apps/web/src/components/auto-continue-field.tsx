@@ -41,10 +41,9 @@ export function AutoContinueField({
   const pass = total === undefined ? undefined : effectivePassLimit(total, perPass)
   return (
     <div className="space-y-2.5">
-      <label className="flex items-start gap-3 py-1 text-[0.86rem] leading-snug">
+      <label className="flex cursor-pointer items-start gap-3 py-1 text-[0.86rem] leading-snug">
         <Switch
-          size="sm"
-          className="mt-[3px]"
+          className="mt-px"
           aria-label="Continue automatically"
           checked={enabled}
           onCheckedChange={(v) => onEnabledChange(Boolean(v))}
@@ -53,8 +52,8 @@ export function AutoContinueField({
           <span className="block font-medium">Continue automatically</span>
           <span className="block text-[0.8rem] text-muted-foreground">
             {enabled
-              ? 'Rook may start more private passes on its own until the total below is used.'
-              : `Off: one pass${perPass === undefined ? '' : `, up to ${formatNumber(perPass)} tokens`}. Continue by hand if incomplete.`}
+              ? 'Rook starts more private passes on its own until the total below is used up.'
+              : `Rook runs one pass${perPass === undefined ? '' : ` of up to ${formatNumber(perPass)} tokens`}. If it doesn’t finish, you can continue it yourself.`}
           </span>
         </span>
       </label>
@@ -82,31 +81,33 @@ export function AutoContinueField({
               </p>
             ) : total === undefined ? (
               <p className="text-muted-foreground">
-                {resuming ? 'For the remaining passes only.' : 'Across all passes of this review.'}{' '}
+                {resuming
+                  ? 'The most the remaining passes may use together.'
+                  : 'The most this review may use across all passes.'}{' '}
                 Between 1,000 and 20,000,000.
               </p>
             ) : (
               <>
                 <p className="text-muted-foreground">
                   {pass !== undefined
-                    ? `Each pass: up to ${formatNumber(pass)} tokens${pass < (perPass ?? 0) ? ', your total' : ', your review limit'}.`
+                    ? `Each pass can use up to ${formatNumber(pass)} tokens, set by ${pass < (perPass ?? 0) ? 'this total' : 'your review limit'}.`
                     : resuming
-                      ? 'Applies from this pass onward. Per-pass limits still apply.'
+                      ? 'This applies from this pass on. Your per-pass limit still applies.'
                       : perPassState === 'loading'
-                        ? 'Each pass: reading your review limit…'
-                        : 'Each pass: your review limit could not be read. Check Settings.'}
+                        ? 'Checking your per-pass limit…'
+                        : 'Couldn’t read your per-pass limit. Check Settings.'}
                 </p>
                 <p className="text-muted-foreground">
-                  Potential charge: up to about{' '}
+                  This could cost up to about{' '}
                   <span className="tnum font-medium text-foreground">{formatNumber(total)}</span>{' '}
-                  tokens {resuming ? 'using' : 'billed by'}{' '}
+                  tokens {resuming ? 'with' : 'on'}{' '}
                   <span className="font-mono text-foreground [overflow-wrap:anywhere]">{host}</span>
                   .
                 </p>
               </>
             )}
             <p className="text-muted-foreground">
-              A stop threshold on usage the provider reports, not a billing guarantee.
+              Rook stops based on the usage your provider reports. It isn’t a hard cap on your bill.
             </p>
           </div>
         </div>

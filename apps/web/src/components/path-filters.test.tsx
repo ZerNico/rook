@@ -65,7 +65,7 @@ describe('PathFiltersDialog', () => {
     expect(within(dialog).getByText(/path_filters/)).toBeTruthy()
     expect(within(dialog).getByText(/built-in exclusions/i)).toBeTruthy()
     expect(within(dialog).getByText(/\.coderabbit\.yaml/)).toBeTruthy()
-    expect(within(dialog).getByText(/only narrow access/)).toBeTruthy()
+    expect(within(dialog).getByText(/only narrow what Rook reads/)).toBeTruthy()
   })
 
   it('shows the saved rules and labels includes and excludes', () => {

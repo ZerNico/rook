@@ -22,7 +22,9 @@ import {
   completion,
   coverageOf,
   fileProgress,
+  plural,
   selectCandidates,
+  sentence,
   summaryOf,
   walkthroughOf,
 } from './assemble'
@@ -490,7 +492,7 @@ const structured = <A>(
     if (lastError !== undefined) {
       return yield* Effect.fail(
         new ReviewFailure(
-          `Model did not return a valid ${objectName}: ${describeError(lastError, e.apiKey)}`,
+          `The model did not return a valid ${objectName}: ${describeError(lastError, e.apiKey)}`,
           'invalid-output',
           true,
         ),
@@ -498,10 +500,7 @@ const structured = <A>(
     }
     return yield* Effect.fail(
       new ReviewFailure(
-        `${STOP_TEXT[stop ?? 'requests']} exhausted before the model returned a result`.replace(
-          /^./,
-          (c) => c.toUpperCase(),
-        ),
+        sentence(`${STOP_TEXT[stop ?? 'requests']} before the model answered`),
         stop ?? 'requests',
       ),
     )
@@ -588,20 +587,20 @@ const checkLocation = (snap: Snapshot, reader: Reader, entry: string) =>
   Effect.gen(function* () {
     const loc = parseLocation(reader, entry)
     if (!loc) {
-      return 'evidence has no location'
+      return 'its evidence has no file location'
     }
     if (exclusionReason(snap.policy, loc.path) !== undefined) {
-      return `evidence cites an excluded file`
+      return 'its evidence cites an excluded file'
     }
     const lines = yield* reader.lines(loc.rev, loc.path)
     if (typeof lines === 'string') {
-      return `evidence cites ${loc.path}, which cannot be read (${lines})`
+      return `its evidence cites ${loc.path}, which could not be read (${lines})`
     }
     if (loc.start < 1 || loc.end < loc.start) {
-      return `evidence cites an invalid range ${loc.path}:${loc.start}${loc.end !== loc.start ? `-${loc.end}` : ''}`
+      return `its evidence cites an invalid range ${loc.path}:${loc.start}${loc.end !== loc.start ? `-${loc.end}` : ''}`
     }
     if (loc.end > lines.length) {
-      return `evidence cites ${loc.path}:${loc.end}, beyond the end of the file`
+      return `its evidence cites ${loc.path}:${loc.end}, past the end of the file`
     }
     return undefined
   })
@@ -612,17 +611,17 @@ const validate = (snap: Snapshot, reader: Reader, c: Candidate) =>
     const path = reader.normalize(c.path)
     const file = snap.files.find((f) => f.path === path)
     if (!file) {
-      return `cites ${path}, which is not a reviewed changed file`
+      return `it points at ${path}, which is not one of the reviewed changed files`
     }
     if (!Number.isInteger(c.line) || !file.added.has(c.line)) {
-      return `anchor ${path}:${c.line} is not an added line in the diff`
+      return `it points at ${path}:${c.line}, which is not an added line in the diff`
     }
     if (!c.title.trim() || !c.explanation.trim() || !c.consequence.trim()) {
-      return 'missing explanation or consequence'
+      return 'it is missing an explanation or consequence'
     }
     const located = c.evidence.filter(isLocated)
     if (located.length === 0) {
-      return 'no evidence with a file location'
+      return 'none of its evidence has a file location'
     }
     for (const e of located) {
       const reason = yield* checkLocation(snap, reader, e)
@@ -670,7 +669,7 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
   Effect.gen(function* () {
     const baseBudget: Budget = { ...defaultBudget, ...options.budget }
     const progress0 = makeRun(baseBudget, input.onProgress).progress
-    progress0({ phase: 'preparing', message: 'Resolving revisions and policy' })
+    progress0({ phase: 'preparing', message: 'Reading the commits and repository settings' })
     const snap = yield* prepare({
       cwd: input.cwd,
       base: input.base,
@@ -696,7 +695,9 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
     }
     if (snap.policy.errors.length > 0) {
       return yield* Effect.fail(
-        new ReviewFailure(`Repository policy blocks this review: ${snap.policy.errors.join('; ')}`),
+        new ReviewFailure(
+          `The repository review settings have errors, so Rook did not start. ${snap.policy.errors.map(sentence).join(' ')}`,
+        ),
       )
     }
     if (
@@ -704,7 +705,7 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
       snap.policy.settings.findLast((s) => s.key === 'autoReview')?.value === 'false'
     ) {
       const message =
-        'Automatic review disabled by the target branch. Request a manual review to proceed.'
+        'The target branch turns off automatic reviews. Request a review manually to run one.'
       progress0({ phase: 'incomplete', message })
       return {
         summary: message,
@@ -736,7 +737,7 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
     if (budget.maxTokens > standardPass.maxTokens && keys.includes('maxTokens')) {
       run.progress({
         phase: 'preparing',
-        message: `Large change: up to ${tokenCount(budget.maxTokens)} tokens, ${budget.maxRequests} requests and ${budget.maxToolCalls} tool calls this pass`,
+        message: `Large change, so this pass may use up to ${tokenCount(budget.maxTokens)} tokens, ${budget.maxRequests} requests and ${budget.maxToolCalls} tool calls`,
       })
     }
     if (input.automatic && input.baseline) {
@@ -744,8 +745,8 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
       run.progress({
         phase: 'preparing',
         message: focus
-          ? `Follow-up since ${focus.head.slice(0, 7)}: ${focus.touched.size} eligible paths changed, ${focus.recheck.size} with earlier findings.`
-          : 'No comparable review baseline. Reviewing the full PR.',
+          ? `Follow-up since ${focus.head.slice(0, 7)}. ${plural(focus.touched.size, 'file')} changed, ${focus.recheck.size} with earlier findings.`
+          : 'No earlier review to compare against, so Rook is reviewing the whole pull request.',
       })
     }
     const skipped = snap.skipped.map(({ path, reason }) => ({ path, reason }))
@@ -759,12 +760,12 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
       }
       run.progress({
         phase: coverageComplete ? 'completed' : 'incomplete',
-        message: 'No reviewable changes',
+        message: 'No changes to review',
       })
       return {
         summary: coverageComplete
-          ? 'No reviewable changes after applying the repository policy.'
-          : 'No changes could be reviewed within the configured limits.',
+          ? 'No changes are left to review after applying the repository settings.'
+          : 'None of the changes fit within the configured size limits.',
         walkthrough: [],
         findings: [],
         rejected: [],
@@ -781,7 +782,9 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
         duration: Math.max(1, remainingMs),
         orElse: () =>
           Effect.fail(
-            new ReviewFailure(`Review exceeded the ${budget.wallSeconds}s wall-time budget`),
+            new ReviewFailure(
+              `The review ran past its time limit of ${budget.wallSeconds} seconds`,
+            ),
           ),
       }),
     )
@@ -804,6 +807,16 @@ const MAX_BUDGET_SPLITS = 3
 const MIN_PART_TOKENS = 1024
 
 const tokenCount = (n: number) => Math.round(n).toLocaleString('en-US')
+/**
+ * Why a group was not started once the budget ran out. The web workspace recognizes
+ * "No part of the change could be reviewed: request or token budget exhausted" by prefix.
+ */
+const BUDGET_STOP = 'request or token budget exhausted before review started'
+const VERDICT_LABEL: Record<Verdict['verdict'], string> = {
+  confirmed: 'Confirmed',
+  rejected: 'Ruled out',
+  insufficient: 'Not verified',
+}
 /** Share of the wall time after which no investigation request may still be running. */
 const INVESTIGATION_HARD_TIME = 0.85
 /** Share of the wall time kept free at the end to assemble a partial result. */
@@ -857,7 +870,7 @@ const inference = (
     if (reused.size) {
       run.progress({
         phase: 'investigating',
-        message: `Reusing ${reused.size} unchanged files from the previous complete review. Checking ${work.length} changed or affected files.`,
+        message: `Reusing ${plural(reused.size, 'unchanged file')} from the last complete review and checking ${plural(work.length, 'changed or affected file')}`,
       })
     }
     const budget = run.budget
@@ -994,7 +1007,7 @@ const inference = (
     if (!wholeFits && contextBytes === 0) {
       return yield* Effect.fail(
         new ReviewFailure(
-          'Review instructions and tool schemas leave no space for changes. Shorten the trusted guidance or increase the model context window.',
+          'The review instructions and tool definitions fill the whole context window, so there is no room for the changes. Shorten the repository guidance or use a larger context window.',
         ),
       )
     }
@@ -1002,7 +1015,7 @@ const inference = (
       const need = overhead + MIN_PART_TOKENS
       return yield* Effect.fail(
         new ReviewFailure(
-          `The review token budget is too small to start: one part of this change needs about ${tokenCount(2 * need)} tokens for a tool round and its answer, but ${tokenCount(Math.max(0, investigationPool.tokens))} of the ${tokenCount(budget.maxTokens)}-token budget are available for investigation. Increase the review token budget (maxTokens) or review a smaller change.`,
+          `The token budget is too small to start. Each group of this change needs about ${tokenCount(2 * need)} tokens for one round of reading and an answer, but only ${tokenCount(Math.max(0, investigationPool.tokens))} of the ${tokenCount(budget.maxTokens)} budgeted tokens are available for that. Raise the token budget (maxTokens) or review a smaller change.`,
           'tokens',
         ),
       )
@@ -1041,7 +1054,7 @@ const inference = (
     if (constrained) {
       run.progress({
         phase: 'investigating',
-        message: `Large change: ${queue.length} groups. Tool reads and answers may exceed this pass’s budget; checking multiple areas first.`,
+        message: `Large change split into ${queue.length} groups. They may not all fit this pass’s budget, so Rook starts with groups from different areas.`,
       })
     }
     let planned = queue.length
@@ -1082,7 +1095,7 @@ const inference = (
           planned += pieces.length - 1
           run.progress({
             phase: 'investigating',
-            message: `Split part ${index} into ${pieces.length} to fit the earlier provider limit`,
+            message: `Split group ${index} into ${pieces.length} smaller groups to fit the provider’s request size`,
             files: progressFiles.count(),
             completed: completedInvestigations,
             total: planned,
@@ -1094,7 +1107,7 @@ const inference = (
       if (part.oversized && part.bytes > contextBytes) {
         fail({
           part,
-          reason: 'a single line or file header is larger than the context window allows',
+          reason: 'a single line or file header is too large for the context window',
           code: 'context',
         })
         continue
@@ -1174,7 +1187,7 @@ const inference = (
             planned += pieces.length - 1
             run.progress({
               phase: 'investigating',
-              message: `Split part ${index} into ${pieces.length} to fit the remaining token budget`,
+              message: `Split group ${index} into ${pieces.length} smaller groups to fit the remaining token budget`,
               files: progressFiles.count(),
               completed: completedInvestigations,
               total: planned,
@@ -1188,26 +1201,24 @@ const inference = (
             const need = Math.ceil(2 * e.calibration * promptTokens)
             stop = {
               code,
-              reason: 'request or token budget exhausted before this part',
+              reason: BUDGET_STOP,
             }
             fail({
               part,
               code,
               reason:
                 code === 'tokens'
-                  ? `the first part needs about ${tokenCount(need)} tokens for a tool round and its answer, but ${tokenCount(Math.max(0, left.tokens))} of the ${tokenCount(budget.maxTokens)}-token review budget are available for investigation; increase the review token budget (maxTokens) or review a smaller change`
+                  ? `the first group needs about ${tokenCount(need)} tokens for one round of reading and an answer, but only ${tokenCount(Math.max(0, left.tokens))} of the ${tokenCount(budget.maxTokens)} budgeted tokens are available for that. Raise the token budget (maxTokens) or review a smaller change`
                   : code === 'requests'
-                    ? `the request budget (${budget.maxRequests}) leaves fewer than 2 requests for investigation; increase it or review a smaller change`
-                    : 'the wall-time budget was exhausted before investigation started',
+                    ? `the request budget of ${budget.maxRequests} leaves fewer than 2 requests for reviewing. Raise it or review a smaller change`
+                    : 'the time limit was reached before the review started',
             })
             continue
           }
           stop = {
             code,
             reason:
-              code === 'time'
-                ? 'wall-time budget exhausted before this part'
-                : 'request or token budget exhausted before this part',
+              code === 'time' ? 'the time limit was reached before review started' : BUDGET_STOP,
           }
           fail({ part, ...stop })
           continue
@@ -1246,8 +1257,8 @@ const inference = (
       run.progress({
         phase: 'investigating',
         message: part.whole
-          ? `Investigating ${snap.files.length} changed files`
-          : `Investigating part ${index} of ${planned} (${part.files.length} file entries)`,
+          ? `Reviewing ${plural(snap.files.length, 'changed file')}`
+          : `Reviewing group ${index} of ${planned} (${plural(part.files.length, 'file')})`,
         files: progressFiles.count(),
         completed: completedInvestigations,
         total: planned,
@@ -1272,7 +1283,7 @@ const inference = (
       const repair = reserveUnder(hard, verificationReserve(budget, found, perCandidateTokens))
       const outcome = yield* Effect.result(
         investigation(e, prompt, talk, repair, assessmentFiles, batchLimit).pipe(
-          byDeadline(investigationHardDeadline, 'wall-time budget exhausted during this part'),
+          byDeadline(investigationHardDeadline, 'The review ran past its time limit'),
         ),
       )
       if (outcome._tag === 'Success') {
@@ -1301,7 +1312,7 @@ const inference = (
           planned += pieces.length - 1
           run.progress({
             phase: 'investigating',
-            message: `Split part ${index} into ${pieces.length} after the provider rejected the request size`,
+            message: `Split group ${index} into ${pieces.length} smaller groups because the provider said the request was too large`,
             files: progressFiles.count(),
             completed: completedInvestigations,
             total: planned,
@@ -1313,14 +1324,14 @@ const inference = (
             part,
             reason:
               pieces.length === 0
-                ? 'does not fit the context window (retry limit reached)'
-                : 'does not fit the context window and cannot be split further',
+                ? 'it does not fit the context window, even after the allowed retries'
+                : 'it does not fit the context window and cannot be split further',
             code: 'context',
             error: outcome.failure,
           })
         }
       } else if (isNamed(outcome.failure, 'PartTimeout')) {
-        stop = { reason: outcome.failure.message, code: 'time' }
+        stop = { reason: STOP_TEXT.time, code: 'time' }
         fail({ part, ...stop, error: outcome.failure })
       } else {
         const code = codeOf(outcome.failure)
@@ -1335,15 +1346,15 @@ const inference = (
           retry,
           reason:
             retry === 'tool'
-              ? 'invalid tool arguments'
+              ? 'the model sent invalid tool arguments'
               : describeError(outcome.failure, input.model.apiKey),
           code,
           error: outcome.failure,
         })
         if (code === 'requests' || code === 'tokens') {
-          stop = { reason: 'request or token budget exhausted before this part', code }
+          stop = { reason: BUDGET_STOP, code }
         } else if (++modelErrors >= 2) {
-          stop = { reason: 'stopped after repeated model errors', code }
+          stop = { reason: 'Rook stopped after repeated model errors', code }
         }
       }
       const assessed = outcome._tag === 'Success' ? outcome.success.checked : undefined
@@ -1353,10 +1364,10 @@ const inference = (
         phase: 'investigating',
         message:
           assessed && stopped !== 'invalid-output'
-            ? `Part ${index}: checked ${assessed.size} of ${part.files.length} file entries · ${pending} ${pending === 1 ? 'needs' : 'need'} more context`
+            ? `Checked ${assessed.size} of ${plural(part.files.length, 'file')} in group ${index}. ${pending} ${pending === 1 ? 'needs' : 'need'} another look.`
             : stopped
-              ? `Part ${index} stopped: ${STOP_TEXT[stopped]}`
-              : `Investigated part ${index} of ${planned}`,
+              ? `Group ${index} stopped early because ${STOP_TEXT[stopped]}`
+              : `Finished group ${index} of ${planned}`,
         files: progressFiles.count(),
         completed: completedInvestigations,
         total: planned,
@@ -1400,7 +1411,7 @@ const inference = (
         new ReviewFailure(
           first
             ? `No part of the change could be reviewed: ${first.reason}`
-            : 'No part of the change could be reviewed',
+            : 'No part of the change could be reviewed.',
         ),
       )
     }
@@ -1478,8 +1489,8 @@ const inference = (
         run.progress({
           phase: 'investigating',
           message: prior.length
-            ? `Checking contracts across passes using ${prior.length} earlier ${prior.length === 1 ? 'file' : 'files'}`
-            : 'Checking contracts across parts',
+            ? `Checking how these changes fit with ${plural(prior.length, 'file')} from earlier passes`
+            : 'Checking how the groups fit together',
         })
         const talk = makeTalk(
           ceiling,
@@ -1489,7 +1500,7 @@ const inference = (
         )
         const outcome = yield* Effect.result(
           investigation(e, prompt, talk, ceiling).pipe(
-            byDeadline(ceiling.deadline, 'wall-time budget exhausted'),
+            byDeadline(ceiling.deadline, 'time limit reached'),
           ),
         )
         if (outcome._tag === 'Success') {
@@ -1498,7 +1509,7 @@ const inference = (
             if (prior.length) {
               run.progress({
                 phase: 'investigating',
-                message: `Cross-pass check finished with ${contracts?.count ?? 0} suggested relationships in scope`,
+                message: `Finished checking earlier passes (${plural(contracts?.count ?? 0, 'possible connection')} looked at)`,
               })
             }
           } else {
@@ -1520,13 +1531,13 @@ const inference = (
       run.progress({
         phase: 'investigating',
         message:
-          'Cross-pass check not completed. Only individual investigations count toward coverage.',
+          'Could not finish checking against earlier passes. Coverage counts only the groups reviewed on their own.',
       })
     }
     if (done.length > 1 && !synthesis) {
       run.progress({
         phase: 'investigating',
-        message: 'Using individual group summaries',
+        message: 'Combining the summaries of each group',
         files: progressFiles.count(),
         completed: completedInvestigations,
         total: planned,
@@ -1549,11 +1560,11 @@ const inference = (
             .filter((path) => path !== undefined),
         )
         if (!paths.has(candidate.path) || paths.size < 2) {
-          invalid = 'cross-pass finding needs located evidence on both sides'
+          invalid = 'it spans earlier passes but lacks evidence with a location on both sides'
         }
       }
       if (!invalid && reported.has(`${candidate.path}:${candidate.line}`)) {
-        invalid = 'already reported in this series'
+        invalid = 'it was already reported in an earlier pass'
       }
       screened.push({ candidate, invalid })
     }
@@ -1583,13 +1594,13 @@ const inference = (
         unsettledPaths.add(path)
       }
       unverified++
-      rejected.push({ title, reason: `Not verified: ${reason}` })
+      rejected.push({ title, reason: `Not verified because ${reason}` })
       if (code) {
         noteStop(run, code)
       }
     }
     for (const c of accepted.slice(budget.maxVerifications)) {
-      notVerified(c, 'verification limit reached', 'verifications')
+      notVerified(c, STOP_TEXT.verifications, 'verifications')
     }
 
     const findings: Array<Finding> = []
@@ -1597,7 +1608,7 @@ const inference = (
     if (total > 0) {
       run.progress({
         phase: 'verifying',
-        message: `Verifying ${total} candidates`,
+        message: `Verifying ${plural(total, 'possible issue')}`,
         completed: 0,
         total,
       })
@@ -1657,27 +1668,27 @@ const inference = (
           // and this candidate is reported as not verified.
           byDeadline(
             hard.deadline - wallMs * VERIFY_TIME_MARGIN,
-            'wall-time budget exhausted during verification',
+            'time limit reached during verification',
           ),
         ),
       )
-      let label = 'not verified'
+      let label = 'Not verified'
       if (outcome._tag === 'Failure') {
         const code = codeOf(outcome.failure)
         notVerified(
           c,
           isContextOverflow(outcome.failure)
-            ? 'the verification did not fit the context window'
+            ? 'the check did not fit the context window'
             : code === 'requests' || code === 'tokens' || code === 'time'
-              ? `${STOP_TEXT[code]} exhausted`
-              : describeError(outcome.failure, input.model.apiKey),
+              ? STOP_TEXT[code]
+              : `of an error. ${sentence(describeError(outcome.failure, input.model.apiKey))}`,
           code,
         )
       } else if (outcome.success.kind === 'skipped') {
         notVerified(c, outcome.success.reason, outcome.success.code)
       } else {
         const { verdict: v, tight, stopped } = outcome.success
-        label = v.verdict
+        label = VERDICT_LABEL[v.verdict]
         if (v.verdict === 'confirmed' && v.reason.trim()) {
           const evidence = yield* publishedEvidence(snap, reader, c.evidence, v.evidence)
           findings.push({
@@ -1691,17 +1702,17 @@ const inference = (
             ...(c.suggestion?.trim() ? { suggestion: c.suggestion.trim() } : null),
           })
         } else if (v.verdict === 'confirmed') {
-          label = 'not verified'
-          notVerified(c, 'the verifier confirmed without a reason', 'invalid-output')
+          label = 'Not verified'
+          notVerified(c, 'the check confirmed it without giving a reason', 'invalid-output')
         } else if (v.verdict === 'rejected') {
           rejected.push({
             title: c.title,
-            reason: `Rejected by verification: ${v.reason.trim()}`,
+            reason: `Ruled out during verification. ${sentence(v.reason)}`,
           })
         } else {
           notVerified(
             c,
-            `the verifier could not decide from the available evidence${v.reason.trim() ? ` (${v.reason.trim().slice(0, 300)})` : ''}`,
+            `the available evidence was not enough to decide${v.reason.trim() ? ` (${v.reason.trim().slice(0, 300)})` : ''}`,
             tight ? 'budget-reserve' : stopped,
           )
         }
@@ -1715,7 +1726,7 @@ const inference = (
       })
     }
     for (const f of findings.splice(budget.maxFindings)) {
-      rejected.push({ title: f.title, reason: 'Omitted: finding limit reached' })
+      rejected.push({ title: f.title, reason: 'Left out because the finding limit was reached' })
     }
 
     const reusedLines = changedLinesOf(plan.reused)
@@ -1759,7 +1770,7 @@ const inference = (
       changeMap: plan.map,
       ...(followUp ? { followUp } : null),
       summary: reused.size
-        ? `Updated areas: ${summary}${carried ? `\n\nAlso in this PR: ${carried}` : ''}`
+        ? `Updated areas: ${summary}${carried ? `\n\nAlso in this pull request: ${carried}` : ''}`
         : summary,
       walkthrough: walkthroughOf(
         [
@@ -1794,14 +1805,16 @@ const inference = (
       )
       if (complete && checkpoint.completedFiles !== checkpoint.totalFiles) {
         return yield* Effect.fail(
-          new ReviewFailure('Continuation coverage is inconsistent. Start a new review.'),
+          new ReviewFailure(
+            'The coverage records from earlier passes do not add up. Start a new review.',
+          ),
         )
       }
       options.onCheckpoint?.(checkpoint)
     }
     run.progress({
       phase: complete ? 'completed' : 'incomplete',
-      message: `${findings.length} finding(s), ${rejected.length} rejected${complete ? '' : ', incomplete'}`,
+      message: `${complete ? 'Review finished' : 'Review incomplete'} with ${plural(findings.length, 'finding')} and ${rejected.length} set aside`,
     })
     return result
   })
@@ -1900,13 +1913,13 @@ const recoverGaps = (
       })
       const reason =
         retry === 'tool'
-          ? 'invalid tool arguments'
+          ? 'the model sent invalid tool arguments'
           : retry === 'response'
-            ? 'invalid model response'
-            : 'more context needed'
+            ? 'the model’s answer was not usable'
+            : 'they needed more context'
       run.progress({
         phase: 'investigating',
-        message: `Rechecking ${files.length} ${files.length === 1 ? 'entry' : 'entries'}: ${reason}`,
+        message: `Taking a second look at ${plural(files.length, 'file')} because ${reason}`,
         files: progressFiles.count(),
       })
       const talk = makeTalk(share, Math.min(4, maxTurns), 'investigating', assessmentTokens)
@@ -1915,7 +1928,7 @@ const recoverGaps = (
         // The reads have already happened. A structured answer may borrow
         // unused room from this sweep, never from reserved verification work.
         investigation(e, prompt, talk, ceiling, files.length, 4).pipe(
-          byDeadline(ceiling.deadline, 'No time left for rechecks'),
+          byDeadline(ceiling.deadline, 'No time was left for a second look'),
         ),
       )
       if (outcome._tag === 'Failure') {
@@ -1923,7 +1936,7 @@ const recoverGaps = (
         noteStop(run, code)
         run.progress({
           phase: 'investigating',
-          message: `Recheck stopped: ${STOP_TEXT[code]}`,
+          message: `Second look stopped because ${STOP_TEXT[code]}`,
           files: progressFiles.count(),
         })
         if (++consecutiveErrors >= 2 || code === 'time' || code === 'provider') {
@@ -1940,7 +1953,7 @@ const recoverGaps = (
       }
       run.progress({
         phase: 'investigating',
-        message: `Recheck: completed ${recovered} of ${files.length} entries`,
+        message: `Second look finished ${recovered} of ${plural(files.length, 'file')}`,
         files: progressFiles.count(),
         completed: done.filter((d) => !d.stopped).length,
         total: planned,
@@ -1990,8 +2003,8 @@ const verify = (
         code,
         reason:
           tightStop === undefined
-            ? 'not enough budget left to check with tools, and the excerpts do not show every cited location'
-            : `${STOP_TEXT[code]} exhausted`,
+            ? 'too little budget was left to read more code, and the quoted excerpts do not show every cited line'
+            : STOP_TEXT[code],
       } satisfies VerifyOutcome
     }
     const vchat = yield* Chat.fromPrompt([
@@ -2101,7 +2114,7 @@ const checkPriorFindings = (
       tokens,
       chat
         .generateObject({ prompt, schema: Resolutions, objectName: 'fixes' })
-        .pipe(byDeadline(hard.deadline - 500, 'No time remaining to check earlier findings')),
+        .pipe(byDeadline(hard.deadline - 500, 'No time was left to check earlier findings')),
     )
     if (answer._tag === 'Failure') {
       return
@@ -2138,7 +2151,9 @@ export const reviewWith = (
       Effect.timeoutOrElse({
         duration: wallSeconds * 1000,
         orElse: () =>
-          Effect.fail(new ReviewFailure(`Review exceeded the ${wallSeconds}s wall-time budget`)),
+          Effect.fail(
+            new ReviewFailure(`The review ran past its time limit of ${wallSeconds} seconds`),
+          ),
       }),
       Effect.tapError(() =>
         Effect.sync(() => {

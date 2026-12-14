@@ -790,6 +790,49 @@ describe('automatic polling and publication', () => {
     expect(state.reviews).toHaveLength(0)
   })
 
+  it('stops automatic reviews of merged or closed pull requests but keeps manual ones', async () => {
+    const { client, running, state, providerId } = await ready()
+    await client.patch('/api/repositories/101', { enabled: true, publish: true })
+    state.pulls = [pr(5, 2), pr(6, 3)]
+    await Effect.runPromise(running.rook.pollOnce)
+    const manual = await client.post('/api/reviews', {
+      repositoryId: '101',
+      number: 6,
+      providerId,
+      headSha: sha(3),
+    })
+    expect(manual.status).toBe(200)
+    // Merged #5 and closed #6 drop out of the open list. The manual review of #6 keeps going.
+    state.pulls = []
+    state.ended = new Map([
+      [5, 'merged'],
+      [6, 'closed'],
+    ])
+    await Effect.runPromise(running.rook.pollOnce)
+    const reviews = (await client.get('/api/snapshot')).json.reviews as Array<{
+      id: string
+      phase: string
+      pr: { number: number }
+    }>
+    const phase = (number: number, id?: string) =>
+      reviews.find((r) => r.pr.number === number && (!id || r.id === id))?.phase
+    expect(phase(5)).toBe('cancelled')
+    expect(
+      reviews
+        .filter((r) => r.pr.number === 6)
+        .map((r) => r.phase)
+        .sort(),
+    ).toEqual(['cancelled', 'queued'])
+    expect(phase(6, manual.json.id)).toBe('queued')
+    const automatic = reviews.find((r) => r.pr.number === 5)!
+    const detail = (await client.get(`/api/reviews/${automatic.id}`)).json
+    expect(detail.activity.map((a: { message: string }) => a.message)).toContain(
+      'Stopping because the pull request was merged',
+    )
+    await drain(running)
+    expect(state.published).toHaveLength(0)
+  })
+
   it('deduplicates by run key and stays preview-only while publishing is off', async () => {
     const { client, running, state } = await ready()
     await Effect.runPromise(running.rook.pollOnce)
@@ -970,7 +1013,7 @@ describe('automatic polling and publication', () => {
     await drain(running)
     const review = (await client.get('/api/snapshot')).json.reviews[0]
     expect(review.phase).toBe('completed')
-    expect(review.error).toContain('Publication failed')
+    expect(review.error).toContain('Publishing failed')
     state.publishError = undefined
     await Effect.runPromise(running.rook.pollOnce)
     await drain(running)
@@ -1019,7 +1062,7 @@ describe('operator settings', () => {
 
     const initial = await client.get('/api/settings')
     expect(initial.status).toBe(200)
-    expect(initial.json.wallSeconds).toEqual({ value: 1500, source: 'default' })
+    expect(initial.json.wallSeconds).toEqual({ value: 3600, source: 'default' })
 
     const crossOrigin = await client.req(
       'PATCH',
@@ -1062,7 +1105,7 @@ describe('operator settings', () => {
     expect(state.budgets[0]).toEqual({
       wallSeconds: 60,
       maxRequests: 12,
-      maxToolCalls: 200,
+      maxToolCalls: 400,
       maxFindings: 3,
       maxFiles: 400,
       maxTokens: 4_000_000,
@@ -1112,7 +1155,7 @@ describe('operator settings', () => {
     back.cookie = client.cookie
     const restored = (await back.get('/api/settings')).json
     expect(restored.maxRequests).toEqual({ value: 12, source: 'database' })
-    expect(restored.maxToolCalls).toEqual({ value: 200, source: 'default' })
+    expect(restored.maxToolCalls).toEqual({ value: 400, source: 'default' })
   })
 
   it('refuses to start with an invalid external value', async () => {
@@ -1151,7 +1194,7 @@ describe('durability', () => {
     await Effect.runPromise(running.rook.recover(true))
     expect((await client.get(`/api/reviews/${active.json.id}`)).json).toMatchObject({
       phase: 'failed',
-      error: expect.stringContaining('not retried automatically'),
+      error: expect.stringContaining('will not be retried automatically'),
     })
     expect((await client.get(`/api/reviews/${queued.json.id}`)).json.phase).toBe('queued')
     await drain(running)

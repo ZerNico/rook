@@ -245,7 +245,7 @@ describe('Repositories', () => {
     const posting = screen.getByRole('link', { name: /Register with posting/ })
     expect(posting.getAttribute('href')).toContain('pull_requests=write')
     expect(posting.getAttribute('href')).toContain('checks=write')
-    expect(screen.getByText(/Checks: write is optional/)).toBeTruthy()
+    expect(screen.getByText(/asks for the Checks permission/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /sync from github/i })).toBeNull()
     expect(screen.queryByLabelText('Filter repositories')).toBeNull()
   })
@@ -340,11 +340,10 @@ describe('Repositories', () => {
     await choose(await modeFor('acme/gadgets'), /^Automatic · Publish to GitHub/)
     const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
     expect(dialog).toContain('Rook shows a progress comment')
-    expect(dialog).toContain('status only')
-    expect(dialog).toContain('never findings')
-    expect(dialog).toContain('never write to GitHub')
+    expect(dialog).toContain('no findings are posted')
+    expect(dialog).toContain('stay private until you publish them')
     // The check is off here, so the Checks permission is not asked about.
-    expect(dialog).not.toContain('Checks: write')
+    expect(dialog).not.toContain('Checks permission')
     expect(world.progressPatches).toEqual([])
   })
 
@@ -353,9 +352,9 @@ describe('Repositories', () => {
     await choose(await modeFor('acme/gadgets'), /^Automatic · Publish to GitHub/)
     const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
     expect(dialog).toContain('a status check and a progress comment')
-    expect(dialog).toContain('Checks: write')
-    expect(dialog).toContain('automatic comments still post')
-    expect(dialog).toContain('incomplete review may leave a status, but never findings')
+    expect(dialog).toContain('Checks permission')
+    expect(dialog).toContain('Comments still post without it')
+    expect(dialog).toContain('If the review doesn’t finish, no findings are posted')
   })
 
   it('says progress is off when both choices are off', async () => {
@@ -365,7 +364,7 @@ describe('Repositories', () => {
     await choose(await modeFor('acme/gadgets'), /^Automatic · Publish to GitHub/)
     const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
     expect(dialog).toContain('Progress is off')
-    expect(dialog).not.toContain('Checks: write')
+    expect(dialog).not.toContain('Checks permission')
   })
 
   it('opens the filters editor directly from the repository', async () => {
@@ -398,19 +397,19 @@ describe('Repositories: review mode', () => {
   it('says newly enabled Automatic skips pull requests that are already open', async () => {
     mount('/repositories', { repositories: [widgets, { ...gadgets, automaticSince: SINCE }] })
     expect((await settingsFor('acme/widgets')).textContent).toContain(
-      'Turning on Automatic skips pull requests already open.',
+      'Pull requests that are already open won’t be reviewed when you turn this on.',
     )
     const current = (await settingsFor('acme/gadgets')).textContent ?? ''
-    expect(current).toContain('Follows pull requests opened since')
-    expect(current).toContain('Earlier ones are skipped.')
+    expect(current).toContain('Reviews pull requests opened since')
+    expect(current).toContain('Older ones are skipped.')
     expect(current).not.toContain('already open')
   })
 
   it('marks an enabled repository without a start time as still following open pull requests', async () => {
     mount('/repositories', { repositories: [gadgets] })
     const panel = (await settingsFor('acme/gadgets')).textContent ?? ''
-    expect(panel).toContain('Also follows pull requests that were already open.')
-    expect(panel).not.toContain('Earlier ones are skipped.')
+    expect(panel).toContain('Reviews new pull requests and ones that were already open.')
+    expect(panel).not.toContain('Older ones are skipped.')
   })
 })
 
@@ -460,7 +459,7 @@ describe('Repositories: target branches', () => {
     const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
     expect(dialog).toContain('Only automatic reviews use this')
     expect(dialog).toContain('Manual reviews and explicit commands can still target other branches')
-    expect(dialog).toContain('commands on drafts and forks stay blocked')
+    expect(dialog).toContain('Commands on drafts and forks stay blocked')
   })
 
   it('saves the default branch alone as an empty list', async () => {
@@ -567,10 +566,9 @@ describe('Repositories: public progress', () => {
     expect((await checkFor('acme/mixed')).getAttribute('aria-checked')).toBe('false')
     expect((await commentFor('acme/mixed')).getAttribute('aria-checked')).toBe('true')
     const panel = await settingsFor('acme/widgets')
-    expect(panel.textContent).toContain('Used only if automatic posting is on')
-    expect(panel.textContent).toContain('Status only, never findings')
-    expect(panel.textContent).toContain('Checks: write')
-    expect(panel.textContent).toContain('comments still post')
+    expect(panel.textContent).toContain('These apply once you let Rook post automatic reviews')
+    expect(panel.textContent).toContain('Checks permission')
+    expect(panel.textContent).toContain('The comment works without it')
   })
 
   it('saves both values and never touches the posting flags', async () => {
@@ -593,7 +591,9 @@ describe('Repositories: public progress', () => {
     expect(world.patches).toEqual([])
     expect(world.descriptionPatches).toEqual([])
     expect((await modeFor('acme/poster')).textContent).toContain('Publish to GitHub')
-    expect((await settingsFor('acme/poster')).textContent).toContain('Shown while automatic')
+    expect((await settingsFor('acme/poster')).textContent).toContain(
+      'Findings are only posted once the review finishes',
+    )
   })
 
   it('shows the error and keeps the stored choice when saving fails', async () => {
@@ -630,7 +630,7 @@ describe('Repositories: summary placement', () => {
     const off = await placementFor('acme/widgets')
     expect(off.textContent).toContain('Walkthrough comment')
     expect(off.hasAttribute('disabled') || off.getAttribute('aria-disabled') === 'true').toBe(false)
-    expect(screen.getAllByText(/One updatable comment/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Rook keeps one comment up to date/).length).toBeGreaterThan(0)
     expect((await placementFor('acme/poster')).textContent).toContain('Walkthrough comment')
     expect((await placementFor('acme/described')).textContent).toContain('PR description')
     expect((await placementFor('acme/quiet')).textContent).toContain('Disabled')
@@ -646,10 +646,10 @@ describe('Repositories: summary placement', () => {
     const dialog = screen.getByRole('dialog', { hidden: true })
     const text = dialog.textContent ?? ''
     expect(text).toContain('acme/widgets')
-    expect(text).toContain('only when a review is published')
+    expect(text).toContain('Nothing changes on GitHub until a review is published')
     expect(text).toContain('only its own marked section')
-    expect(text).toContain('never turns on automatic posting')
-    expect(text).toContain('leaves the text already in descriptions as it is')
+    expect(text).toContain('doesn’t turn on automatic posting')
+    expect(text).toContain('text Rook already added stays where it is')
     expect(world.descriptionPatches).toEqual([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }))
@@ -701,7 +701,7 @@ describe('Repositories: summary placement', () => {
     expect(screen.queryByText(dialogTitle)).toBeNull()
     expect(world.patches).toEqual([])
     await waitFor(() =>
-      expect(screen.getAllByText(/One updatable comment/).length).toBeGreaterThan(0),
+      expect(screen.getAllByText(/Rook keeps one comment up to date/).length).toBeGreaterThan(0),
     )
   })
 
@@ -841,7 +841,7 @@ describe('Settings', () => {
   it('points to the shortcut help once instead of repeating the shortcut table', async () => {
     mount('/settings')
     await screen.findByRole('form', { name: 'Review limits' })
-    expect(screen.getByText(/for keyboard shortcuts/)).toBeTruthy()
+    expect(screen.getByText(/to see keyboard shortcuts/)).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Keyboard' })).toBeNull()
     expect(screen.queryByText('Open the command palette')).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Data flow' })).toBeNull()

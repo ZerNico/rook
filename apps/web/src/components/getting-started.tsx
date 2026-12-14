@@ -74,8 +74,8 @@ function SetupGuide({
             Set up Rook
           </DialogTitle>
           <DialogDescription>
-            Connect your repositories and a model. You can then turn on automatic reviews or start
-            one privately.
+            Connect your repositories and a model. Then you can turn on automatic reviews or start a
+            private one yourself.
           </DialogDescription>
         </DialogHeader>
         <div className="divide-y divide-border rounded-lg border border-border">

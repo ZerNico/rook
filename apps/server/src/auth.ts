@@ -212,7 +212,10 @@ export const openLocalAuth = (options: {
       try {
         expected = readFileSync(tokenPath, 'utf8').trim()
       } catch {
-        throw new AuthError(403, 'Setup token is unavailable; restart Rook to create one')
+        throw new AuthError(
+          403,
+          'The setup token is unavailable. Restart Rook to create a new one.',
+        )
       }
       if (!timingSafeEqual(sha256(token.trim()), sha256(expected))) {
         throw new AuthError(403, 'Invalid setup token')

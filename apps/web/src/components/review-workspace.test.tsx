@@ -85,14 +85,14 @@ describe('ReviewWorkspace', () => {
     expect(screen.getByText('5,120 of 9,480')).toBeTruthy()
     expect(screen.getByText('8 of 14')).toBeTruthy()
     expect(screen.getByText('32,768 tokens')).toBeTruthy()
-    expect(screen.getByText(/treat anything not covered as unreviewed/i)).toBeTruthy()
+    expect(screen.getByText(/anything not covered here wasn’t reviewed/i)).toBeTruthy()
   })
 
   it('keeps coverage quiet and uncertain for a complete run, and omits it when absent', () => {
     const { unmount } = mount(seeded('seed-clean'))
     openDiagnostics()
     expect(screen.getByRole('heading', { name: /^coverage/i })).toBeTruthy()
-    expect(screen.getByText(/not that nothing was missed/i)).toBeTruthy()
+    expect(screen.getByText(/don’t prove nothing was missed/i)).toBeTruthy()
     unmount()
     const historical = seeded('seed-clean')
     mount({ ...historical, result: { ...historical.result!, coverage: undefined } })
@@ -133,7 +133,7 @@ describe('ReviewWorkspace', () => {
     expect(sub).not.toContain('budget-reserve')
     openDiagnostics()
     expect(screen.getByRole('heading', { name: /^usage by stage/i })).toBeTruthy()
-    expect(screen.getByText('Why the run stopped')).toBeTruthy()
+    expect(screen.getByText('Why the review stopped')).toBeTruthy()
     expect(
       screen.getByText('Verification: Rook stopped early to keep budget for the remaining stages.'),
     ).toBeTruthy()
@@ -155,7 +155,7 @@ describe('ReviewWorkspace', () => {
     mount(seeded('seed-regression'))
     openDiagnostics()
     expect(screen.getByRole('heading', { name: /^usage by stage/i })).toBeTruthy()
-    expect(screen.queryByText('Why the run stopped')).toBeNull()
+    expect(screen.queryByText('Why the review stopped')).toBeNull()
     expect(screen.getByText('3 requests · 4 tool calls')).toBeTruthy()
     expect(screen.getByText('Tokens 10,600 in / 972 out')).toBeTruthy()
   })
@@ -175,7 +175,7 @@ describe('ReviewWorkspace', () => {
     expect(screen.getByRole('heading', { level: 2, name: '1 finding' })).toBeTruthy()
     openDiagnostics()
     expect(screen.getByRole('heading', { name: /^usage by stage/i })).toBeTruthy()
-    expect(screen.getByText('Limits reached, run still finished')).toBeTruthy()
+    expect(screen.getByText('Limits reached, but the review finished')).toBeTruthy()
     expect(
       screen.getByText('Verification: the limit on verification checks was reached.'),
     ).toBeTruthy()
@@ -192,7 +192,7 @@ describe('ReviewWorkspace', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Incomplete review' })).toBeTruthy()
     expect(screen.getByText(/not a clean result/i)).toBeTruthy()
     expect(screen.queryByRole('heading', { name: /^usage by stage/i })).toBeNull()
-    expect(screen.queryByText('Why the run stopped')).toBeNull()
+    expect(screen.queryByText('Why the review stopped')).toBeNull()
   })
 
   it('labels live counters by phase: groups while investigating, checks while verifying', () => {

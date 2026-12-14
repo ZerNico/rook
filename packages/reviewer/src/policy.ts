@@ -30,9 +30,9 @@ export interface Budget {
 // Operator-facing ceilings. The scheduler scales untouched values down on
 // smaller changes and can only reduce the trusted per-pass caps.
 export const defaultBudget: Budget = {
-  wallSeconds: 1500,
+  wallSeconds: 3600,
   maxRequests: 240,
-  maxToolCalls: 200,
+  maxToolCalls: 400,
   maxTokens: 4_000_000,
   maxVerifications: 6,
   maxFindings: 10,
@@ -452,7 +452,7 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
   const parsed = parseYamlStrict(text)
   if (parsed.error !== undefined) {
     b.errors.push(
-      `${file}: cannot parse YAML (${parsed.error}); its path filters cannot be applied`,
+      `${file}: cannot parse YAML (${parsed.error}), so its path filters cannot be applied`,
     )
     return
   }
@@ -501,7 +501,7 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
       if (terms) {
         b.settings.push({ key, value: JSON.stringify(terms), source })
       } else {
-        b.warnings.push(`${source}: invalid ${key}; automatic reviews blocked`)
+        b.warnings.push(`${source}: ${key} is invalid, so automatic reviews are blocked`)
       }
     }
   }
@@ -515,7 +515,9 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
         source: `${source} ${branchKey}`,
       })
     } else {
-      b.warnings.push(`${source}: ignored invalid ${branchKey}; no additional branches selected`)
+      b.warnings.push(
+        `${source}: ignored ${branchKey} because it is invalid, so no extra branches are selected`,
+      )
     }
   }
   // Publication preferences can restrict output. Only an operator can
@@ -526,7 +528,9 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
     const value = get(config, path)
     if (value !== undefined) {
       if (value !== 'description' && value !== 'walkthrough' && value !== 'off') {
-        b.warnings.push(`${source}: invalid ${path}; keeping the PR description unchanged`)
+        b.warnings.push(
+          `${source}: ${path} is invalid, so the pull request description stays unchanged`,
+        )
         b.settings.push({ key: 'summaryPlacement', value: 'walkthrough', source })
       } else {
         b.settings.push({ key: 'summaryPlacement', value, source: `${source} ${path}` })
@@ -545,7 +549,7 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
       )
       if (invalid) {
         b.warnings.push(
-          `${source}: summary settings must be booleans; keeping the PR description unchanged`,
+          `${source}: summary settings must be true or false, so the pull request description stays unchanged`,
         )
       }
       b.settings.push({
@@ -568,7 +572,7 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
   if (get(config, otherFilterKey) !== undefined) {
     handled.add(otherFilterKey)
     b.errors.push(
-      `${source}: ${otherFilterKey} is not valid for this version; move it to ${filterKey}`,
+      `${source}: ${otherFilterKey} does not apply to this version. Move it to ${filterKey}.`,
     )
   }
   if (!v3) {
@@ -720,7 +724,7 @@ const applyRook = (b: Builder, text: string) => {
         }
         if (value > b.budget[k]) {
           b.warnings.push(
-            `${source}: budget.${key}=${value} ignored; repositories can only reduce budgets`,
+            `${source}: ignored budget.${key}=${value} because repositories can only lower budgets`,
           )
         } else {
           b.budget[k] = Math.floor(value)

@@ -78,7 +78,7 @@ function SettingsPage() {
                 <SheetRow
                   icon={MountainIcon}
                   title="Landscape"
-                  description="Show it above the review inbox."
+                  description="Show the illustration above the review inbox."
                 >
                   <Switch
                     aria-label="Landscape"
@@ -88,7 +88,7 @@ function SettingsPage() {
                 </SheetRow>
               </Sheet>
               <p className="mt-2 text-[0.8rem] text-muted-foreground">
-                Stored in this browser. Press <Kbd>?</Kbd> for keyboard shortcuts.
+                These are saved in this browser. Press <Kbd>?</Kbd> to see keyboard shortcuts.
               </p>
             </SheetSection>
 
@@ -113,7 +113,7 @@ function SettingsPage() {
                         <span className="font-mono">{host.slug}</span> · {host.identity}
                       </>
                     ) : (
-                      'Connect an App to review pull requests from GitHub.'
+                      'Connect an App so Rook can review your pull requests.'
                     )
                   }
                 >

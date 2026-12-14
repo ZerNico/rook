@@ -171,7 +171,7 @@ describe('review continuations', () => {
         stage: 'investigation',
         code: 'needs-context',
       })
-      expect(events.some((e) => e.includes('checked 1 of 2'))).toBe(true)
+      expect(events.some((e) => e.includes('Checked 1 of 2'))).toBe(true)
       expect(provider.requests.length - start).toBe(kind === 'direct' ? 2 : 4)
       expect(provider.requests.at(-1)?.messages.map(textOf).join('\n')).toContain(
         '## Focused follow-up',
@@ -360,7 +360,7 @@ describe('review continuations', () => {
     expect(last.result.rejected.map((r) => r.reason)).toEqual([
       expect.stringContaining('not an added line'),
       expect.stringContaining('both sides'),
-      expect.stringContaining('Rejected by verification'),
+      expect.stringContaining('Ruled out during verification'),
     ])
   })
 
@@ -406,7 +406,7 @@ describe('review continuations', () => {
     const first = await run({ pathFilters: filters, budget: { maxFiles: 1 } })
     const second = await run({ pathFilters: filters, resume: first.cursor })
     expect(second.result.rejected).toMatchObject([
-      { reason: expect.stringContaining('not a reviewed changed file') },
+      { reason: expect.stringContaining('not one of the reviewed changed files') },
     ])
     expect(second.result.findings).toHaveLength(0)
   })

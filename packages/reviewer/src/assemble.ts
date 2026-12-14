@@ -4,22 +4,37 @@ import type { Finding, ReviewCoverage, ReviewResult, ReviewStopCode } from '@roo
 import type { FileDiff } from './diff'
 import type { Candidate } from './prompts'
 
-/** How a stop reads in summaries and coverage reasons. */
+/**
+ * Why work stopped, as a clause that reads after "because" or on its own as a reason, e.g.
+ * "Group 2 stopped early because the token budget ran out".
+ */
 export const STOP_TEXT: Record<ReviewStopCode, string> = {
-  requests: 'request budget',
-  tokens: 'token budget',
-  tools: 'tool budget',
-  time: 'time budget',
-  turns: 'turn limit',
-  output: 'output token limit',
-  context: 'context limit',
-  verifications: 'verification limit',
-  coverage: 'size limits',
-  provider: 'provider error',
-  'invalid-output': 'invalid model output',
-  'budget-reserve': 'budget kept for verification',
-  'needs-context': 'additional context needed',
+  requests: 'the request budget ran out',
+  tokens: 'the token budget ran out',
+  tools: 'the tool call limit was reached',
+  time: 'the time limit was reached',
+  turns: 'the turn limit was reached',
+  output: 'the model reply hit its length limit',
+  context: 'the material did not fit the context window',
+  verifications: 'the verification limit was reached',
+  coverage: 'some files were over the size limits',
+  provider: 'the model provider returned an error',
+  'invalid-output': 'the model returned output Rook could not use',
+  'budget-reserve': 'Rook kept the remaining budget for verification',
+  'needs-context': 'more context was needed',
 }
+
+/** Capitalize and end with a period, so reason fragments can be listed as sentences. */
+export const sentence = (text: string) => {
+  const t = text.trim()
+  return t === '' ? '' : `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? '' : '.'}`
+}
+
+/** "a", "a and b", "a, b and c". */
+export const listOf = (items: ReadonlyArray<string>) =>
+  items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** Added plus deleted lines. */
 export const changedLinesOf = (files: ReadonlyArray<FileDiff>) =>
@@ -82,13 +97,13 @@ export const selectCandidates = (
     const key = titleKey(c.path, c.title)
     const anchor = `${c.path}:${c.line}`
     if (invalid) {
-      rejected.push({ title: c.title, reason: `Invalid: ${invalid}` })
+      rejected.push({ title: c.title, reason: `Set aside because ${invalid}` })
     } else if (seen.has(key) || seen.has(anchor)) {
-      rejected.push({ title: c.title, reason: 'Duplicate of another candidate' })
+      rejected.push({ title: c.title, reason: 'Duplicate of another possible issue' })
     } else if (earlier.has(key)) {
       rejected.push({ title: c.title, reason: 'Already reported in an earlier review' })
     } else if (chill && c.severity === 'minor') {
-      rejected.push({ title: c.title, reason: 'Minor issue omitted by the chill review profile' })
+      rejected.push({ title: c.title, reason: 'Minor issue left out by the chill review profile' })
     } else {
       seen.add(key)
       seen.add(anchor)
@@ -137,8 +152,8 @@ export const coverageOf = (
         failedPaths.set(
           file.path,
           checked && stopped !== 'invalid-output'
-            ? 'more context needed after the planned tool rounds'
-            : `investigation stopped at ${STOP_TEXT[stopped]}`,
+            ? 'more context was needed after the planned tool rounds'
+            : `stopped early because ${STOP_TEXT[stopped]}`,
         )
         continue
       }
@@ -149,7 +164,7 @@ export const coverageOf = (
           }
           if (line.clipped) {
             clipped++
-            failedPaths.set(file.path, 'a changed line exceeded the source line limit')
+            failedPaths.set(file.path, 'a changed line was longer than the source line limit')
           } else {
             reviewed++
           }
@@ -176,7 +191,7 @@ export const coverageOf = (
     /** Paths with missing coverage, in the order their reason was first recorded. */
     uncovered: [...failedPaths].map(([path, reason]) => ({
       path,
-      reason: `${donePaths.has(path) ? 'partially reviewed' : 'not reviewed'}: ${reason}`,
+      reason: `${donePaths.has(path) ? 'partly reviewed' : 'not reviewed'}: ${reason}`,
     })),
   }
 }
@@ -206,23 +221,28 @@ export const completion = (o: {
     unverified === 0
   const notes: Array<string> = []
   if (coverage.groupsCompleted + stopped.length < done.length) {
-    notes.push('one or more changed lines were too long to review in full')
+    notes.push('Some changed lines were too long to review in full.')
   }
   if (stopped.length > 0) {
     notes.push(
-      `investigation stopped early (${[...new Set(stopped.map((s) => STOP_TEXT[s]))].join(', ')})${multi ? ` in ${stopped.length} of ${planned} parts` : ''}`,
+      `The review stopped early${multi ? ` in ${stopped.length} of ${plural(planned, 'group')}` : ''} because ${listOf([...new Set(stopped.map((s) => STOP_TEXT[s]))])}.`,
     )
   }
   if (failed.length > 0) {
     notes.push(
-      `${failed.length} of ${planned} parts of the change were not reviewed (${[...new Set(failed.map((f) => f.reason))].join('; ')})`,
+      [
+        `${failed.length} of ${plural(planned, 'group')} could not be reviewed.`,
+        ...new Set(failed.map((f) => sentence(f.reason))),
+      ].join(' '),
     )
   }
   if (!coverageComplete) {
-    notes.push('some files were not reviewed because of size limits')
+    notes.push('Some files were not reviewed because of size limits.')
   }
   if (unverified > 0) {
-    notes.push(`${unverified} candidate(s) could not be verified`)
+    notes.push(
+      `${plural(unverified, 'possible issue')} could not be verified, so ${unverified === 1 ? 'it is' : 'they are'} not reported.`,
+    )
   }
   return { complete, notes }
 }
@@ -234,7 +254,10 @@ export const summaryOf = (
   notes: ReadonlyArray<string>,
 ) => {
   const summary = synthesis?.trim() || parts.flatMap((s) => s.trim() || []).join('\n\n')
-  return [summary.slice(0, 4000), notes.length > 0 ? `Incomplete review: ${notes.join('; ')}.` : '']
+  return [
+    summary.slice(0, 4000),
+    notes.length > 0 ? `This review is incomplete. ${notes.join(' ')}` : '',
+  ]
     .filter(Boolean)
     .join('\n\n')
 }

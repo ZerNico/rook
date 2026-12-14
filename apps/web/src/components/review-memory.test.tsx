@@ -179,7 +179,7 @@ describe('automatic continuation panel', () => {
     expect(panel.getAttribute('data-auto-continue')).toBe('active')
     expect(within(panel).getByText('150,000')).toBeTruthy()
     expect(within(panel).getByText('400,000 tokens')).toBeTruthy()
-    expect(panel.textContent).toMatch(/not a billing guarantee/)
+    expect(panel.textContent).toMatch(/isn’t a hard cap on your bill/)
     expect(screen.queryByRole('button', { name: 'Continue review' })).toBeNull()
   })
 
@@ -192,7 +192,7 @@ describe('automatic continuation panel', () => {
     )
     const panel = screen.getByRole('region', { name: 'Automatic continuation' })
     expect(panel.textContent).toContain('unknown (not reported)')
-    expect(panel.textContent).toContain('not a clean result')
+    expect(panel.textContent).toContain('Some changes were not reviewed')
     expect(screen.getByRole('button', { name: 'Continue review' })).toBeTruthy()
   })
 

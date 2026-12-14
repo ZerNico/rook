@@ -909,7 +909,7 @@ test('new review requires a visible selection and fresh fork consent for the exa
   const total = dialog.getByRole('textbox', { name: 'Total token budget' })
   await total.fill('1,200,000')
   await expect(start).toBeEnabled()
-  await expect(dialog.getByText(/Each pass: up to 600,000/)).toBeVisible()
+  await expect(dialog.getByText(/Each pass can use up to 600,000/)).toBeVisible()
   expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   const request = page.waitForRequest(
     (r) => r.method() === 'POST' && r.url() === `${baseUrl}/api/reviews`,

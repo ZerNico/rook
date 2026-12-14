@@ -76,6 +76,8 @@ export const result = (complete = true): ReviewResult => ({
 export interface FakeState {
   reviewConfig?: (baseSha: string) => Promise<string | undefined>
   pulls: Array<PullRequest>
+  /** Pull requests no longer open: their final state for pullStatus. */
+  ended?: Map<number, 'merged' | 'closed'>
   commands: Array<{ id: string; number: number; createdAt: string }>
   published: Array<Review>
   reviews: Array<ReviewInput>
@@ -144,6 +146,10 @@ export const fakeEngines = (state: FakeState): Engines => ({
       reviewConfig: async (_config, _repo, baseSha) => state.reviewConfig?.(baseSha),
       pulls: async () => state.pulls,
       pullStatus: async (_config, _repo, number) => {
+        const ended = state.ended?.get(number)
+        if (ended) {
+          return { state: ended, headSha: sha(2), baseSha: sha(1) }
+        }
         const p = state.pulls.find((item) => item.number === number)
         if (!p) {
           throw new Error('PR unavailable')

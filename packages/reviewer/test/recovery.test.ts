@@ -88,7 +88,7 @@ describe('focused recovery within a pass', () => {
         canContinue: false,
       })
       expect(result.skipped).toEqual([])
-      expect(events.filter((p) => p.message.startsWith('Rechecking '))).toHaveLength(2)
+      expect(events.filter((p) => p.message.startsWith('Taking a second look '))).toHaveLength(2)
       expect(JSON.stringify(events)).not.toContain('BROKEN_SECRET')
       expect(result.usage.inputTokens).toBeNull()
       expect(result.usage.reported?.inputTokens).toBeGreaterThan(0)

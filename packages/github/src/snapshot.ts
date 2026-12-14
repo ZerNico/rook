@@ -158,7 +158,7 @@ export async function withSnapshot<T>(
   }
   if (live.number !== pr.number || liveHead.sha !== pr.headSha) {
     throw new StaleError(
-      'Pull request head changed since it was selected; review the new head instead',
+      'The pull request has new commits since it was selected. Review the latest commit instead.',
     )
   }
 

@@ -31,7 +31,9 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
       return
     }
     if (!looksLikePrivateKey(privateKey)) {
-      setKeyError('This does not look like a PEM private key (-----BEGIN … PRIVATE KEY-----).')
+      setKeyError(
+        'This doesn’t look like a private key. It should start with -----BEGIN and end with PRIVATE KEY-----.',
+      )
       return
     }
     setKeyError(undefined)
@@ -80,7 +82,7 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
         required
         value={appId}
         onChange={(e) => setAppId(e.target.value)}
-        hint="Shown at the top of your GitHub App settings page."
+        hint="You’ll find it at the top of your GitHub App’s settings page."
         className="max-w-48 [&_input]:font-mono"
       />
       <AreaField
@@ -98,7 +100,7 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
         }}
         placeholder="-----BEGIN RSA PRIVATE KEY-----"
         error={keyError}
-        hint="Encrypted at rest on this server and never sent back to the browser."
+        hint="Rook stores it encrypted on this server and never shows it again."
         className="[&_textarea]:font-mono [&_textarea]:text-[0.75rem]"
       />
       <div className="flex flex-wrap items-center gap-2">
@@ -118,7 +120,9 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
           <FileKeyIcon data-icon="inline-start" />
           Load .pem file
         </Button>
-        <span className="text-[0.78rem] text-muted-foreground">Read locally in your browser.</span>
+        <span className="text-[0.78rem] text-muted-foreground">
+          The file stays in your browser.
+        </span>
       </div>
       <FormError>{error}</FormError>
       <SubmitButton
@@ -140,29 +144,28 @@ export function RegisterHelp() {
     <ol className="m-0 grid list-none gap-4 p-0 text-[0.86rem] leading-snug [counter-reset:step]">
       <Step title="Register an App on GitHub">
         <p className="text-muted-foreground">
-          Webhooks stay off, so no public URL is needed. The read-only App covers private reviews;
-          choose posting only if Rook may leave comment-only reviews. Checks: write is optional and
-          adds status checks; without it, comments still post. To add it to an existing App, change
-          its permissions and accept the update on GitHub.
+          Rook doesn’t use webhooks, so your server doesn’t need a public URL. A read-only App is
+          enough for private reviews. Pick posting if you want Rook to comment on pull requests. It
+          also asks for the Checks permission, which lets Rook show a status check. To add these to
+          an App you already have, change its permissions on GitHub and accept the update.
         </p>
         <ul className="m-0 mt-2 flex list-none flex-wrap gap-2 p-0">
           <li>
             <ExternalButton href={REGISTER_READ_ONLY}>Register read-only App</ExternalButton>
           </li>
           <li>
-            <ExternalButton href={REGISTER_WITH_POSTING}>
-              Register with posting (pull requests + checks: write)
-            </ExternalButton>
+            <ExternalButton href={REGISTER_WITH_POSTING}>Register with posting</ExternalButton>
           </li>
         </ul>
       </Step>
       <Step title="Generate a private key and install the App">
         <p className="text-muted-foreground">
-          On the App’s page, generate a key, then install it on the repositories to review.
+          On the App’s page, generate a private key. Then install the App on the repositories you
+          want reviewed.
         </p>
       </Step>
       <Step title="Paste the App ID and key">
-        <p className="text-muted-foreground">Use the form to connect. Rook then syncs the list.</p>
+        <p className="text-muted-foreground">Rook connects and loads your repositories.</p>
       </Step>
     </ol>
   )

@@ -106,12 +106,12 @@ export function assertLive(
   }
   if (head.sha !== pr.headSha) {
     throw new StaleError(
-      'The pull request head changed after this review; it will not be published',
+      'The pull request has new commits since this review, so it will not be published',
     )
   }
   if (base.ref !== pr.base || base.sha !== pr.baseSha) {
     throw new StaleError(
-      'The pull request target or trusted policy revision changed; request another review',
+      'The pull request’s target branch changed or has new commits since this review. Request a new review.',
     )
   }
 }
@@ -139,14 +139,14 @@ async function attempt(
       applied = await landed()
     } catch (reconcileError) {
       throw new AmbiguousError(
-        'A GitHub write may or may not have been applied and could not be checked; inspect the pull request before retrying',
+        'Rook could not confirm whether a GitHub write went through. Check the pull request before trying again.',
         { cause: reconcileError },
       )
     }
     if (applied) {
       return
     }
-    throw new WriteError('A GitHub write failed and did not land; it was not retried', {
+    throw new WriteError('A GitHub write failed and was not retried', {
       cause: error,
     })
   }
@@ -272,7 +272,7 @@ export async function publish(
     }
     if (existingSummaries.length > 1) {
       throw new AmbiguousError(
-        `Found ${existingSummaries.length} Rook summary comments on this pull request; nothing was written. Remove the duplicates and retry.`,
+        `Found ${existingSummaries.length} Rook summary comments on this pull request, so nothing was written. Remove the duplicates and try again.`,
       )
     }
     let newComments = rendered.comments
@@ -348,7 +348,7 @@ export async function publish(
         const found = summaries(await issueComments())
         if (found.length > 1) {
           throw new AmbiguousError(
-            'Multiple Rook summary comments exist after a write; inspect the pull request',
+            'There is more than one Rook summary comment after this write. Check the pull request.',
           )
         }
         return sameAsTarget(found[0])

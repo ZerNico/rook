@@ -27,11 +27,11 @@ import type { ReviewHistory as History } from '../lib/series'
 import { cn } from '../lib/utils'
 
 const POSTING_TITLE: Record<PostingState, string> = {
-  private: 'Only visible to you. Nothing is posted to GitHub.',
+  private: 'Private. Nothing was posted to GitHub.',
   posted: 'Posted to GitHub',
-  check: 'The review finished, but the GitHub write failed or is unconfirmed.',
-  pending: 'No review has been posted yet. Automatic runs may show a progress status.',
-  none: 'No findings were posted by this run. A progress status may remain on GitHub.',
+  check: 'The review finished, but posting to GitHub failed or couldn’t be confirmed.',
+  pending: 'Not posted yet. Automatic reviews may show their progress on GitHub.',
+  none: 'This run posted no findings. Its progress status may still show on GitHub.',
 }
 
 /** Whether the open review shows the whole series or only the pass being viewed. */
@@ -123,7 +123,8 @@ export function ReviewHistory({
         <div className="shrink-0 border-b border-border px-3.5 py-3">
           <PopoverTitle>Review history</PopoverTitle>
           <PopoverDescription className="mt-1">
-            {plural(records.length, 'run')} of this pull request. Opening one only shows it.
+            {plural(records.length, 'run')} of this pull request. Opening one doesn’t start or
+            change anything.
           </PopoverDescription>
         </div>
         {onScopeChange && (
@@ -194,7 +195,7 @@ export function ReviewHistory({
         </ul>
         {history.maybeOlder && (
           <p className="m-0 shrink-0 border-t border-border px-3.5 py-2.5 text-[0.78rem] leading-snug text-muted-foreground">
-            This list shows the runs Rook has loaded. Older runs of this pull request may not be
+            This shows the runs Rook has loaded so far. Older runs of this pull request may not be
             included.
           </p>
         )}

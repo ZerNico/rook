@@ -63,8 +63,9 @@ function PathFiltersForm({
         Path filters
       </DialogTitle>
       <DialogDescription className="text-[0.88rem] leading-snug text-muted-foreground">
-        <span className="font-mono [overflow-wrap:anywhere]">{repo.fullName}</span> · One{' '}
-        <code>path_filters</code> glob per line. Prefix with <code>!</code> to exclude.
+        <span className="font-mono [overflow-wrap:anywhere]">{repo.fullName}</span> · One glob per
+        line, written like <code>path_filters</code>. Start a line with <code>!</code> to skip
+        matching paths.
       </DialogDescription>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
         <AreaField
@@ -104,7 +105,7 @@ function PathFiltersForm({
         )}
         <p className="text-[0.8rem] leading-snug text-muted-foreground">
           Built-in exclusions and <code className="font-mono text-[0.76rem]">.coderabbit.yaml</code>{' '}
-          still apply. These filters can only narrow access.
+          still apply. These filters can only narrow what Rook reads.
         </p>
         <FormError>{save.isError ? errorMessage(save.error) : undefined}</FormError>
         <DialogFooter className="flex flex-row justify-end gap-2 [&>button]:h-10 sm:[&>button]:h-9">

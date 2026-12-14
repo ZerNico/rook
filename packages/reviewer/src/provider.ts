@@ -158,12 +158,13 @@ export const testProvider = (
                 name: 'Usage reporting',
                 ok: false,
                 detail:
-                  'Token usage missing on some responses; Rook estimates missing costs and will not auto-continue',
+                  'Some responses did not report token usage. Rook estimates the missing costs and will not continue reviews automatically.',
               }
             : {
                 name: 'Usage reporting',
                 ok: false,
-                detail: 'No token usage reported; Rook estimates costs and will not auto-continue',
+                detail:
+                  'The provider did not report token usage. Rook estimates costs and will not continue reviews automatically.',
               },
       )
       return checks

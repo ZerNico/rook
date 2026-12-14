@@ -42,13 +42,13 @@ function validateUrl(value: string): string | undefined {
   try {
     const u = new URL(value.trim())
     if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-      return 'Use an http(s) URL.'
+      return 'The URL must start with http:// or https://.'
     }
     if (u.username || u.password) {
-      return 'Do not put credentials in the URL. Use the API key field.'
+      return 'Put the key in the API key field, not in the URL.'
     }
   } catch {
-    return 'Enter a full URL, for example https://api.example.com/v1.'
+    return 'Enter a full URL, like https://api.example.com/v1.'
   }
   return undefined
 }
@@ -185,7 +185,7 @@ export function ProviderDialog({
                 error={urlError}
                 hint={
                   insecure
-                    ? 'This is plain http. Prompts and your key would cross the network unencrypted.'
+                    ? 'This URL uses plain http, so your code and key travel unencrypted.'
                     : undefined
                 }
                 className="[&_input]:font-mono"
@@ -209,10 +209,10 @@ export function ProviderDialog({
                 placeholder={existing?.hasKey && !originChanged ? '•••••••• saved' : ''}
                 hint={
                   originChanged
-                    ? 'The endpoint host changed, so the saved key is not reused. Enter a key if the new endpoint needs one.'
+                    ? 'The host changed, so Rook won’t reuse the saved key. Enter a new one if this endpoint needs it.'
                     : existing?.hasKey
                       ? 'Leave blank to keep the saved key.'
-                      : 'Optional. Encrypted on the server.'
+                      : 'Optional. Rook stores it encrypted.'
                 }
               />
               {!open && !limitsInvalid && (
@@ -227,12 +227,14 @@ export function ProviderDialog({
             <TabsContent value="limits" className="min-h-0 overflow-y-auto px-4 pb-4">
               <div className="space-y-3">
                 <p className="text-[0.8rem] leading-snug text-muted-foreground">
-                  Leave a field blank to use the value shown: what the endpoint reports, otherwise
-                  Rook’s default. Separate from the review token budget in Settings.
+                  Leave a field blank to use the value shown. That’s what the endpoint reports, or
+                  Rook’s default if it doesn’t say. These are separate from the token limit in
+                  Settings.
                 </p>
                 {changed && hadProfile && (
                   <p role="status" className="text-[0.8rem] leading-snug text-warning">
-                    Endpoint or model changed. Limits saved for the old one are cleared.
+                    You changed the endpoint or model, so the limits saved for the old one are
+                    cleared.
                   </p>
                 )}
                 {LIMIT_KEYS.map((key) => {
@@ -339,12 +341,13 @@ export function TestDialog({
           Test {provider?.name}
         </DialogTitle>
         <DialogDescription className="text-sm leading-snug text-muted-foreground">
-          Sends short synthetic prompts to{' '}
+          Rook sends a few short test prompts to{' '}
           <span className="font-mono text-foreground">
             {provider ? hostOf(provider.baseUrl) : ''}
           </span>{' '}
-          to check connectivity, tool calls and structured output. No repository code is sent. It
-          may use a small amount of paid quota. Rook may also ask the endpoint for model limits.
+          to check that it connects, can call tools and returns structured output. No code from your
+          repositories is sent. This may use a little paid quota. Rook may also ask the endpoint for
+          its model limits.
         </DialogDescription>
         {results && (
           <ul className="m-0 list-none space-y-2 p-0">

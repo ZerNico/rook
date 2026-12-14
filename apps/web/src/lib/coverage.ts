@@ -78,7 +78,7 @@ export function coverageModel(
     rows,
     partial,
     note: partial
-      ? 'Some planned work was not reported as finished. Treat anything not covered as unreviewed.'
-      : 'Counts reported by the run. They show what was attempted, not that nothing was missed.',
+      ? 'Rook didn’t finish everything it planned. Anything not covered here wasn’t reviewed.'
+      : 'These counts show what Rook looked at. They don’t prove nothing was missed.',
   }
 }

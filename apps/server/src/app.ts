@@ -144,7 +144,7 @@ export const autoContinueAfter = (input: {
   }
   return at('active')
 }
-const RUN_TIMEOUT_MS = 30 * 60_000
+const RUN_TIMEOUT_MS = 75 * 60_000
 const SNAPSHOT_LIMIT = 200
 
 export interface RookDeps {
@@ -208,14 +208,14 @@ const scopeProblem = (
     provider.model !== continuation.model ||
     originOf(provider.baseUrl) !== continuation.origin
   ) {
-    return 'The provider changed since the earlier pass; review again to start over'
+    return 'The provider changed after the earlier pass. Start a new review instead.'
   }
   const filters = repo.pathFilters ?? []
   if (
     filters.length !== continuation.pathFilters.length ||
     filters.some((filter, index) => filter !== continuation.pathFilters[index])
   ) {
-    return 'The path filters changed since the earlier pass; review again to start over'
+    return 'The path filters changed after the earlier pass. Start a new review instead.'
   }
   return undefined
 }
@@ -849,7 +849,7 @@ export const makeRook = (deps: RookDeps) => {
         return yield* fail(404, 'Pull request not found or not open')
       }
       if (pr.headSha !== input.headSha) {
-        return yield* fail(409, 'The pull request head changed; refresh and try again')
+        return yield* fail(409, 'The pull request has new commits. Refresh and try again.')
       }
       const row = yield* enqueue({
         repo,
@@ -925,7 +925,7 @@ export const makeRook = (deps: RookDeps) => {
       }
       const continuation = continuationOf(parent)
       if (!continuable(parent) || !continuation) {
-        return yield* fail(409, 'This review cannot be continued; review again to start over')
+        return yield* fail(409, 'This review can’t be continued. Start a new review instead.')
       }
       const repo = yield* requireRepository(parent.repositoryId)
       const problem = scopeProblem(
@@ -942,7 +942,7 @@ export const makeRook = (deps: RookDeps) => {
         return yield* fail(404, 'Review not found')
       }
       if (outcome.status === 'unavailable') {
-        return yield* fail(409, 'This review cannot be continued; review again to start over')
+        return yield* fail(409, 'This review can’t be continued. Start a new review instead.')
       }
       return yield* review(outcome.id)
     })
@@ -1050,20 +1050,23 @@ export const makeRook = (deps: RookDeps) => {
           yield* finish(
             id,
             { publication: 'none' },
-            'Publication stopped before any GitHub write',
+            'Publishing stopped before anything was written to GitHub',
             'completed',
           )
           return yield* fail(409, `Nothing posted. ${message}`)
         }
         yield* finish(
           id,
-          { publication: 'ambiguous', error: `Check the pull request before retrying. ${message}` },
-          'Publication unconfirmed; inspect GitHub before retrying',
+          {
+            publication: 'ambiguous',
+            error: `Check the pull request before trying again. ${message}`,
+          },
+          'Publishing could not be confirmed. Check the pull request on GitHub before trying again.',
           'completed',
         )
         return yield* fail(
           502,
-          'Publication could not be confirmed. Check the pull request on GitHub.',
+          'Publishing could not be confirmed. Check the pull request on GitHub.',
         )
       }
       yield* finish(id, { publication: 'published' }, 'Published to GitHub by request', 'completed')
@@ -1079,7 +1082,7 @@ export const makeRook = (deps: RookDeps) => {
       const controller = new AbortController()
       running.set(id, controller)
       const timeout = setTimeout(
-        () => controller.abort(new Error('Review exceeded the wall-time budget')),
+        () => controller.abort(new Error('The review ran past its time limit')),
         RUN_TIMEOUT_MS,
       )
       const writer = progressWriter(id)
@@ -1129,7 +1132,7 @@ export const makeRook = (deps: RookDeps) => {
             return yield* finish(
               id,
               { error: 'The earlier pass can no longer be continued', ...halted },
-              'Review failed: the earlier pass can no longer be continued',
+              'Review failed because the earlier pass can no longer be continued',
               'failed',
             )
           }
@@ -1151,7 +1154,7 @@ export const makeRook = (deps: RookDeps) => {
             ? auto.maxTotalTokens - auto.usedTokens
             : 0
         if (auto && remaining < MIN_PASS_TOKENS) {
-          const message = 'The total token budget for automatic continuation is used up'
+          const message = 'The total token budget for automatic continuation is used up.'
           return yield* finish(
             id,
             {
@@ -1275,7 +1278,7 @@ export const makeRook = (deps: RookDeps) => {
           return yield* finish(
             id,
             { ...committed, ...(nextAuto ? { autoContinue: nextAuto } : null) },
-            'Review incomplete; nothing will be published',
+            'Review incomplete, so nothing will be published',
             'incomplete',
           )
         }
@@ -1326,7 +1329,9 @@ export const makeRook = (deps: RookDeps) => {
           return yield* finish(
             id,
             { ...committed, ...(nextAuto ? { autoContinue: nextAuto } : null) },
-            row.preview ? 'Review complete' : 'Completed; publishing is off',
+            row.preview
+              ? 'Review complete'
+              : 'Review complete. Publishing is off for this repository.',
             'completed',
           )
         }
@@ -1363,8 +1368,8 @@ export const makeRook = (deps: RookDeps) => {
           // Never retry a write blindly: the request may have succeeded.
           return yield* finish(
             id,
-            { publication: 'ambiguous', error: `Publication failed: ${message}` },
-            'Publication failed; inspect GitHub before retrying',
+            { publication: 'ambiguous', error: `Publishing failed. ${message}` },
+            'Publishing failed. Check the pull request on GitHub before trying again.',
             'completed',
           )
         }
@@ -1462,7 +1467,7 @@ export const makeRook = (deps: RookDeps) => {
           unavailable.add(pr.baseSha)
           log(
             'warn',
-            `Could not verify automatic review rules for ${repo.fullName}; skipping this target`,
+            `Could not read the automatic review rules for ${repo.fullName}. Skipping it until the next check.`,
           )
           continue
         }
@@ -1473,6 +1478,45 @@ export const makeRook = (deps: RookDeps) => {
     }
     return eligible
   }
+
+  // A merged or closed pull request can't receive the review anymore, so stop
+  // spending on it. Only automatic and command runs, never reviews started by
+  // hand. The open list can be truncated, so confirm each one with the host.
+  const stopClosed = (
+    config: HostConfig & { driver: HostDriver },
+    repo: Repository,
+    open: Array<PullRequest>,
+  ) =>
+    Effect.gen(function* () {
+      const listed = new Set(open.map((pr) => pr.number))
+      const candidates = (yield* q(store.openAutomatic(repo.id))).filter(
+        (r) => !listed.has(r.number),
+      )
+      const states = new Map<number, string | undefined>()
+      for (const row of candidates) {
+        if (!states.has(row.number)) {
+          const status = yield* Effect.tryPromise(() =>
+            config.driver.pullStatus(config, repo, row.number),
+          ).pipe(Effect.option)
+          states.set(row.number, status._tag === 'Some' ? status.value.state : undefined)
+        }
+        const state = states.get(row.number)
+        if (state !== 'merged' && state !== 'closed') {
+          continue
+        }
+        yield* q(
+          store.transition(
+            row.id,
+            {},
+            { phase: 'cancelled', message: `Stopping because the pull request was ${state}` },
+          ),
+        )
+        const cancelled = yield* notify(q(store.requestCancel(row.id)))
+        if (cancelled.outcome === 'requested') {
+          running.get(cancelled.id)?.abort()
+        }
+      }
+    })
 
   const pollRepository = (
     config: HostConfig & { driver: HostDriver },
@@ -1557,6 +1601,7 @@ export const makeRook = (deps: RookDeps) => {
           yield* q(store.linkCommand(request.id, created.id))
         }
       }
+      yield* stopClosed(config, repo, open)
       yield* q(store.markPolled(repo, startedAt))
     })
 

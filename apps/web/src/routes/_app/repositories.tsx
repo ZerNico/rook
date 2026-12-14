@@ -244,8 +244,8 @@ const SUMMARIES: Array<{ value: Summary; label: string }> = [
 ]
 
 const SUMMARY_NOTES: Record<Summary, string> = {
-  comment: 'One updatable comment.',
-  description: 'Updates only Rook’s section on publish.',
+  comment: 'Rook keeps one comment up to date.',
+  description: 'Rook edits only its own section of the description.',
   disabled: 'No summary. Inline comments still post.',
 }
 
@@ -256,16 +256,16 @@ const SUMMARY_NOTES: Record<Summary, string> = {
  */
 function modeNote(repo: Repository, mode: Mode): string {
   if (mode === 'manual') {
-    return 'Turning on Automatic skips pull requests already open.'
+    return 'Pull requests that are already open won’t be reviewed when you turn this on.'
   }
   if (!repo.automaticSince) {
-    return 'Also follows pull requests that were already open.'
+    return 'Reviews new pull requests and ones that were already open.'
   }
   const since = new Date(repo.automaticSince)
   const when = Number.isNaN(since.getTime())
     ? undefined
     : since.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  return `Follows pull requests opened${when ? ` since ${when}` : ' after it was turned on'} and their pushes. Earlier ones are skipped.`
+  return `Reviews pull requests opened${when ? ` since ${when}` : ' after this was turned on'}, and each new push. Older ones are skipped.`
 }
 
 function RepoRow({ repo }: { repo: Repository }) {
@@ -485,14 +485,12 @@ function RepoRow({ repo }: { repo: Repository }) {
         }
       >
         <ul className="list-disc space-y-1 pl-5 text-[0.84rem] leading-snug text-muted-foreground">
-          <li>
-            It applies only when a review is published. Nothing is written by turning this on.
-          </li>
+          <li>Nothing changes on GitHub until a review is published.</li>
           <li>
             Rook edits only its own marked section. The rest of the description stays as written.
           </li>
-          <li>It never turns on automatic posting. Posting stays a separate choice.</li>
-          <li>Turning it off later leaves the text already in descriptions as it is.</li>
+          <li>This doesn’t turn on automatic posting. That stays a separate choice.</li>
+          <li>If you turn it off later, text Rook already added stays where it is.</li>
         </ul>
       </ConfirmDialog>
       <ConfirmDialog
@@ -502,17 +500,17 @@ function RepoRow({ repo }: { repo: Repository }) {
         confirmLabel="Allow posting"
         description={
           <>
-            Automatic reviews on <span className="font-mono">{repo.fullName}</span> will update a
-            walkthrough comment and may add inline comments.{' '}
+            For automatic reviews on <span className="font-mono">{repo.fullName}</span>, Rook will
+            keep a walkthrough comment up to date and may add inline comments.{' '}
             {summary === 'description' ? (
               <strong className="font-medium text-foreground">
-                Rook will also add or update its summary section in the PR description, leaving the
-                author’s text intact.
+                Rook will also add or update its summary section in the PR description. The author’s
+                text stays as it is.
               </strong>
             ) : summary === 'disabled' ? (
-              'No high-level summary or PR description edits.'
+              'It won’t post a summary or edit the PR description.'
             ) : (
-              'The summary stays in the comment. The PR description won’t change.'
+              'The summary goes in that comment. The PR description won’t change.'
             )}
           </>
         }
@@ -524,18 +522,22 @@ function RepoRow({ repo }: { repo: Repository }) {
         <ul className="list-disc space-y-1 pl-5 text-[0.84rem] leading-snug text-muted-foreground">
           <li>
             {progress
-              ? `While a review runs, Rook shows ${progress}. This is status only; an incomplete review may leave a status, but never findings.`
-              : 'Progress is off: no status check or progress comment while a review runs.'}
+              ? `While a review runs, Rook shows ${progress} on the pull request. If the review doesn’t finish, no findings are posted.`
+              : 'Progress is off, so nothing appears on the pull request while a review runs.'}
           </li>
           {choices.progressChecks && (
-            <li>Status checks need Checks: write. Without it, automatic comments still post.</li>
+            <li>
+              The status check needs the Checks permission on your GitHub App. Comments still post
+              without it.
+            </li>
           )}
-          <li>Reviews you start manually, and private reviews, never write to GitHub.</li>
+          <li>Reviews you start yourself stay private until you publish them.</li>
         </ul>
         <p className="flex items-start gap-2 text-[0.84rem] leading-snug text-muted-foreground">
           <GitPullRequestIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span>
-            Requires Pull requests: write. Rook never approves, requests changes or pushes code.
+            Your GitHub App needs write access to pull requests. Rook never approves, requests
+            changes or pushes code.
           </span>
         </p>
       </ConfirmDialog>

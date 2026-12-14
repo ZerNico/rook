@@ -108,7 +108,7 @@ Trusted CodeRabbit settings can restrict this behavior. In V2, `reviews.high_lev
 
 ### New pushes and retries
 
-Auto-review polls eligible open PRs. When Rook observes a new head it supersedes queued automatic work, aborts stale investigation and verification, and queues the new revision. A manual review stays pinned. Polling is not instantaneous and cannot retract a request or a GitHub write already sent.
+Auto-review polls eligible open PRs. When Rook observes a new head it supersedes queued automatic work, aborts stale investigation and verification, and queues the new revision. A manual review stays pinned. When a pull request is merged or closed, Rook stops its automatic reviews of it at the next poll. Reviews you started yourself keep running. Polling is not instantaneous and cannot retract a request or a GitHub write already sent.
 
 Rook keeps the current full diff, prioritizes new edits and rechecks callers and dependencies. For comparable completed automatic reviews it can reuse unchanged, independent JS/TS changes. A different target, force-push, missing history or unsupported dependency graph triggers fresh investigation. A review records new, still-present, addressed, outdated and unconfirmed findings. Not seeing a finding again does not prove a fix or resolve a GitHub thread.
 
@@ -157,7 +157,7 @@ These controls reduce exposure, but they do not isolate one review from the serv
 
 Under **Providers**, choose **Make default** to change the endpoint for automatic reviews. Under **Settings → Review limits**, **Restore default** removes an individual saved override and restores automatic sizing for adaptive limits.
 
-Set the **per-request context window** under **Providers → Edit → Model limits**. Testing a saved connection can discover limits if the endpoint advertises them. Otherwise Rook assumes 32,768 tokens unless you specify a value. The CLI accepts `--context-window`, `--max-input` and `--max-output`. The per-pass allowance is separate, under **Settings → Review limits**. The built-in allowance starts at 600,000 tokens, 60 requests, 80 tool calls and 10 minutes. Large changes can use up to 4,000,000 tokens, 240 requests, 200 tool calls and 25 minutes **per pass**. This applies to automatic reviews too. Set a lower token ceiling to limit exposure. Only values still using the defaults scale with the change; explicit operator limits and smaller repository or remaining chain limits win.
+Set the **per-request context window** under **Providers → Edit → Model limits**. Testing a saved connection can discover limits if the endpoint advertises them. Otherwise Rook assumes 32,768 tokens unless you specify a value. The CLI accepts `--context-window`, `--max-input` and `--max-output`. The per-pass allowance is separate, under **Settings → Review limits**. The built-in allowance starts at 600,000 tokens, 60 requests, 80 tool calls and 10 minutes. Large changes can use up to 4,000,000 tokens, 240 requests, 400 tool calls and an hour **per pass**. This applies to automatic reviews too. Set a lower token ceiling to limit exposure. Only values still using the defaults scale with the change; explicit operator limits and smaller repository or remaining chain limits win.
 
 A small context window means smaller batches, not a smaller total token budget. The default reply allowance is one eighth of the window, capped at 4,096 tokens. The endpoint must support tool calling and structured output. Rook uses an OpenAI-compatible Chat Completions endpoint, not a ChatGPT subscription login.
 

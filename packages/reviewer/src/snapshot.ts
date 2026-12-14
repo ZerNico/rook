@@ -196,8 +196,8 @@ export const prepare = (input: PrepareInput) =>
       const atFileLimit = files.length >= policy.budget.maxFiles
       if (atFileLimit || full) {
         const reason = atFileLimit
-          ? `file limit of ${policy.budget.maxFiles} reached`
-          : `total diff limit of ${policy.budget.maxDiffBytes} bytes reached`
+          ? `the limit of ${policy.budget.maxFiles} files per review was reached`
+          : `the total diff limit of ${policy.budget.maxDiffBytes} bytes was reached`
         if (pass) {
           // Record one boundary rather than copying the entire untouched tail
           // into every pass, snapshot, and model prompt on a very large change.
@@ -209,7 +209,7 @@ export const prepare = (input: PrepareInput) =>
           }
           skipped.push({
             path: change.path,
-            reason: `${reason}; ${remaining} file(s) deferred from here`,
+            reason: `${reason}, so ${remaining === 1 ? 'this file waits' : `this file and ${remaining - 1} more wait`} for the next pass`,
             incomplete: true,
           })
           break
@@ -221,7 +221,7 @@ export const prepare = (input: PrepareInput) =>
       if (files.length >= policy.budget.maxFiles) {
         skipped.push({
           path: change.path,
-          reason: `file limit of ${policy.budget.maxFiles} reached`,
+          reason: `the limit of ${policy.budget.maxFiles} files per review was reached`,
           incomplete: true,
         })
         continue
@@ -243,7 +243,7 @@ export const prepare = (input: PrepareInput) =>
         if (out.truncated || out.stdout.length > limit) {
           skipped.push({
             path: change.path,
-            reason: `diff larger than ${limit} bytes`,
+            reason: `its diff is larger than the ${limit}-byte limit`,
             incomplete: true,
           })
           continue
@@ -262,7 +262,7 @@ export const prepare = (input: PrepareInput) =>
         full = Boolean(pass && files.length > 0)
         skipped.push({
           path: change.path,
-          reason: `total diff limit of ${policy.budget.maxDiffBytes} bytes reached`,
+          reason: `the total diff limit of ${policy.budget.maxDiffBytes} bytes was reached`,
           incomplete: true,
         })
         continue
@@ -270,7 +270,8 @@ export const prepare = (input: PrepareInput) =>
       if (pass?.more.has(change.path)) {
         skipped.push({
           path: change.path,
-          reason: 'remaining hunks deferred by the per-pass file limit',
+          reason:
+            'the rest of this file’s changes wait for the next pass because of the per-file size limit',
           incomplete: true,
         })
       }

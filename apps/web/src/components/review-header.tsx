@@ -362,8 +362,8 @@ export function ReviewHeader({
         }}
       >
         <p className="text-sm text-muted-foreground">
-          This uses a fresh budget and may incur provider charges. Your existing results stay in
-          History. Nothing is posted to GitHub.
+          This uses a fresh budget and may incur provider charges. Your current results stay in the
+          review history. Nothing is posted to GitHub.
         </p>
       </ConfirmDialog>
     </header>

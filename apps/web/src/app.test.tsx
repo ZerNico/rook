@@ -241,7 +241,7 @@ describe('authentication flow', () => {
         jsonResponse({ auth: 'anonymous', mode: 'trusted-proxy' } satisfies Status),
     })
     renderApp('/login')
-    expect(await screen.findByText('Access is managed by your proxy')).toBeTruthy()
+    expect(await screen.findByText('Sign in through your proxy')).toBeTruthy()
     expect(screen.queryByLabelText('Password')).toBeNull()
   })
 })

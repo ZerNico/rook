@@ -66,7 +66,9 @@ export const scoreResult = (c: EvalCase, result: ReviewResult, ms: number): Case
     found,
     missed,
     falsePositives,
-    invalidAnchors: result.rejected.filter((r) => r.reason.startsWith('Invalid: anchor')).length,
+    invalidAnchors: result.rejected.filter((r) =>
+      /^Set aside because it points at .* not an added line/.test(r.reason),
+    ).length,
     duplicates: result.rejected.filter((r) => r.reason.startsWith('Duplicate')).length,
     rejected: result.rejected.length,
     complete: result.complete,

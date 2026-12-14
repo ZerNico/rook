@@ -166,9 +166,9 @@ describe('evidence', () => {
     const result = await runEffect(reviewWith(input))
     const reasons = Object.fromEntries(result.rejected.map((r) => [r.title, r.reason]))
     expect(reasons['Reversed']).toMatch(/invalid range/)
-    expect(reasons['After last line']).toMatch(/beyond the end/)
+    expect(reasons['After last line']).toMatch(/past the end/)
     // store.ts has 4 lines at base and 6 at head: line 5 exists only at head.
-    expect(reasons['Base range']).toMatch(/beyond the end/)
+    expect(reasons['Base range']).toMatch(/past the end/)
     expect(result.findings).toEqual([])
   })
 

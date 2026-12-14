@@ -53,7 +53,7 @@ export function ProgressControls({
       <p id={`${id}-title`} className="text-[0.82rem] font-medium">
         Progress on GitHub
       </p>
-      <div className="flex flex-wrap gap-x-6 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-7">
         <ProgressSwitch
           label="Status check"
           name={repo.fullName}
@@ -69,12 +69,12 @@ export function ProgressControls({
           onCheckedChange={(v) => onChange({ ...choices, progressComment: v })}
         />
       </div>
-      <p id={`${id}-hint`} className="text-[0.8rem] leading-snug text-muted-foreground">
+      <p id={`${id}-hint`} className="max-w-prose text-[0.8rem] leading-snug text-muted-foreground">
         {publishing
-          ? 'Shown while automatic reviews run.'
-          : 'Used only if automatic posting is on.'}{' '}
-        Status only, never findings. Status checks need Checks: write; without it, comments still
-        post.
+          ? 'Rook shows its progress on the pull request while an automatic review runs. Findings are only posted once the review finishes.'
+          : 'These apply once you let Rook post automatic reviews.'}{' '}
+        The status check needs the Checks permission on your GitHub App. The comment works without
+        it.
       </p>
     </div>
   )
@@ -94,9 +94,8 @@ function ProgressSwitch({
   onCheckedChange: (checked: boolean) => void
 }) {
   return (
-    <label className="flex min-h-10 items-center gap-2.5 text-[0.86rem] sm:min-h-9">
+    <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-[0.84rem] sm:min-h-9">
       <Switch
-        size="sm"
         aria-label={`${label} for ${name}`}
         checked={checked}
         disabled={disabled}

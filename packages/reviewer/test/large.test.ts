@@ -342,7 +342,7 @@ describe('large reviews', () => {
       ]),
     )
     expect(result.summary).toMatch(
-      /Incomplete review: 1 of \d+ parts of the change were not reviewed/,
+      /This review is incomplete\. .*1 of \d+ groups could not be reviewed/,
     )
     expect(result.findings.map((f) => [f.path, f.line])).toEqual([['src/mod7.ts', 21]])
   })
@@ -354,7 +354,7 @@ describe('large reviews', () => {
     expect(coverage.groupsCompleted).toBeGreaterThan(0)
     expect(coverage.groupsCompleted).toBeLessThan(coverage.groupsPlanned)
     expect(result.complete).toBe(false)
-    expect(result.summary).toMatch(/request or token budget exhausted before this part/)
+    expect(result.summary).toMatch(/Request or token budget exhausted before review started/)
     expect(result.findings.map((f) => f.path)).toEqual(['src/mod0.ts'])
     expect(provider.requests.length).toBeLessThanOrEqual(8)
   })
@@ -609,7 +609,9 @@ describe('large windows under a fixed 600k token budget', () => {
     // Lines counted as reviewed reached a successful investigation request.
     expect(seen.size).toBeGreaterThanOrEqual(coverage.reviewedLines)
     expect(result.diagnostics?.stages.synthesis.requests).toBe(0)
-    expect(result.summary).toMatch(/Incomplete review: .*token budget exhausted before this part/)
+    expect(result.summary).toMatch(
+      /This review is incomplete\. .*token budget exhausted before review started/,
+    )
     expect(result.usage.inputTokens! + result.usage.outputTokens!).toBeLessThanOrEqual(600_000)
     expect(provider.requests.length).toBeLessThanOrEqual(60)
   }, 60_000)
@@ -667,7 +669,7 @@ describe('large windows under a fixed 600k token budget', () => {
   it('says how to proceed when the token budget cannot pay for any part', async () => {
     const { provider, input } = await setup(script(), twelve(), SMALL)
     await expect(runEffect(reviewWith(input, { budget: { maxTokens: 12_000 } }))).rejects.toThrow(
-      /review token budget is too small to start.*Increase the review token budget/,
+      /token budget is too small to start.*Raise the token budget/,
     )
     expect(provider.requests).toHaveLength(0)
   })

@@ -50,29 +50,28 @@ export interface AutoContinueModel {
 const STATUS: Record<AutoContinue['status'], { label: string; detail: string }> = {
   active: {
     label: 'Continuing automatically',
-    detail: 'Rook starts another private pass while changes remain and the budget allows.',
+    detail: 'Rook starts another private pass while changes remain and there is budget left.',
   },
   complete: {
     label: 'Review complete',
-    detail: 'Every pass the series needed ran. Nothing further will start.',
+    detail: 'Every pass this review needed has run.',
   },
   limit: {
     label: 'Automatic limit reached',
-    detail:
-      'The token allowance or 32-pass limit stopped further work. This is not a clean result.',
+    detail: 'Rook reached the token budget or the 32-pass limit. Some changes were not reviewed.',
   },
   stalled: {
-    label: 'Cannot continue automatically',
-    detail: 'No progress or no usable checkpoint remained. This is not a clean result.',
+    label: 'Can’t continue automatically',
+    detail: 'Rook couldn’t make further progress on its own. Some changes were not reviewed.',
   },
   unknown: {
-    label: 'Stopped: usage not reported',
+    label: 'Stopped because usage wasn’t reported',
     detail:
-      'The provider did not report token usage, so the budget could not be enforced. This is not a clean result.',
+      'The provider didn’t report token usage, so Rook couldn’t keep to the budget. Some changes were not reviewed.',
   },
   stopped: {
     label: 'Stopped',
-    detail: 'Nothing further will start automatically.',
+    detail: 'Nothing more will start automatically.',
   },
 }
 

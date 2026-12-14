@@ -47,13 +47,13 @@ export function PublicationPreview({
         <p>
           {incomplete
             ? preview
-              ? 'Private review. Nothing was posted to GitHub. Finish the review before publishing it.'
-              : 'Rook does not publish incomplete findings. A progress update may still be visible on GitHub.'
+              ? 'This review is private and didn’t finish. Finish it before you publish.'
+              : 'Rook doesn’t post findings from a review that didn’t finish. Its progress update may still show on GitHub.'
             : preview
               ? description
                 ? 'Private preview. Only Rook’s own section of the PR description will change.'
-                : 'Nothing here has been written to GitHub. Rook never approves or requests changes.'
-              : 'Review plan. GitHub may omit duplicate or outdated inline comments. See Activity for publication status.'}{' '}
+                : 'Nothing here has been written to GitHub yet. Rook never approves or requests changes.'
+              : 'This is what Rook posts to GitHub. GitHub may leave out duplicate or outdated inline comments. Activity shows whether posting worked.'}
         </p>
       </div>
 
@@ -105,8 +105,8 @@ export function PublicationPreview({
         </h3>
         {publication.comments.length === 0 ? (
           <p className="text-[0.88rem] text-muted-foreground">
-            No inline review would be posted. Supported findings without a reliable anchor appear in
-            the summary.
+            No inline comments. Findings that can’t be tied to a changed line go in the summary
+            instead.
           </p>
         ) : (
           <>
@@ -114,7 +114,7 @@ export function PublicationPreview({
               <p className="mb-3 flex items-start gap-1.5 text-[0.84rem] text-warning">
                 <TriangleAlertIcon aria-hidden className="mt-[2px] size-3.5 shrink-0" />
                 {plural(unanchored.length, 'comment')} would not anchor to an added line in this
-                diff. Review them before enabling posting.
+                diff. Check them before you turn on posting.
               </p>
             )}
             <div className="space-y-5">

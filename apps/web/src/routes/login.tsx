@@ -44,10 +44,10 @@ function LoginPage() {
   if (proxy) {
     return (
       <AuthShell
-        title="Access is managed by your proxy"
-        lead="Rook is running behind a trusted authentication proxy. Sign in there; Rook does not accept a password in this mode."
+        title="Sign in through your proxy"
+        lead="Rook runs behind an authentication proxy, so it doesn’t use its own password. Sign in with your proxy instead."
       >
-        <FormError>Your proxy did not present an allowed identity for this request.</FormError>
+        <FormError>Your proxy didn’t send an identity that Rook accepts.</FormError>
         <Button className="mt-4" variant="outline" onClick={() => void status.refetch()}>
           Check again
         </Button>
@@ -89,8 +89,8 @@ function LoginPage() {
         </SubmitButton>
       </form>
       <p className="mt-4 text-[0.8rem] leading-snug text-muted-foreground">
-        There is no email recovery. If you lost the password, reset it with the local CLI on the
-        host.
+        Forgot your password? There’s no email recovery, but you can reset it with the Rook CLI on
+        the server.
       </p>
     </AuthShell>
   )

@@ -58,7 +58,7 @@ function ProvidersPage() {
     <div className="h-full overflow-y-auto">
       <PageHeader
         title="Providers"
-        description="OpenAI-compatible models for reviews. Selected code goes only to the endpoints you add."
+        description="The OpenAI-compatible models Rook reviews with. Your code only goes to endpoints you add here."
         actions={
           <Button onClick={() => setEditing('new')}>
             <PlusIcon data-icon="inline-start" />
@@ -192,7 +192,7 @@ function ProvidersPage() {
         description={
           <>
             <span className="font-medium text-foreground">{deleting?.name}</span> and its saved API
-            key will be removed. Past reviews keep their record.
+            key will be removed. Past reviews stay as they are.
           </>
         }
         confirmLabel="Delete"

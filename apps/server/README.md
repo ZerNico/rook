@@ -57,9 +57,9 @@ Operator review limits resolve per field: reviewer defaults < values saved in th
 
 | Field | Variable | Range | Default ceiling |
 | --- | --- | --- | --- |
-| `wallSeconds` | `ROOK_REVIEW_WALL_SECONDS` | 10–1800 | 1500 |
+| `wallSeconds` | `ROOK_REVIEW_WALL_SECONDS` | 10–3600 | 3600 |
 | `maxRequests` | `ROOK_REVIEW_MAX_REQUESTS` | 1–240 | 240 |
-| `maxToolCalls` | `ROOK_REVIEW_MAX_TOOL_CALLS` | 1–200 | 200 |
+| `maxToolCalls` | `ROOK_REVIEW_MAX_TOOL_CALLS` | 1–400 | 400 |
 | `maxFindings` | `ROOK_REVIEW_MAX_FINDINGS` | 1–20 | 10 |
 | `maxFiles` | `ROOK_REVIEW_MAX_FILES` | 1–500 | 400 |
 | `maxTokens` | `ROOK_REVIEW_MAX_TOKENS` | 1000–4000000 | 4000000 |
