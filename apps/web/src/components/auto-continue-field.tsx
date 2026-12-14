@@ -21,6 +21,7 @@ export function AutoContinueField({
   perPass,
   perPassState,
   host,
+  resuming = false,
 }: {
   enabled: boolean
   onEnabledChange: (enabled: boolean) => void
@@ -31,6 +32,7 @@ export function AutoContinueField({
   perPass: number | undefined
   perPassState: 'loading' | 'ready' | 'unavailable'
   host: string
+  resuming?: boolean
 }) {
   const id = useId()
   const total = parsed && 'value' in parsed ? parsed.value : undefined
@@ -80,22 +82,26 @@ export function AutoContinueField({
               </p>
             ) : total === undefined ? (
               <p className="text-muted-foreground">
-                Across all passes of this review. Between 1,000 and 20,000,000.
+                {resuming ? 'For the remaining passes only.' : 'Across all passes of this review.'}{' '}
+                Between 1,000 and 20,000,000.
               </p>
             ) : (
               <>
                 <p className="text-muted-foreground">
                   {pass !== undefined
                     ? `Each pass: up to ${formatNumber(pass)} tokens${pass < (perPass ?? 0) ? ', your total' : ', your review limit'}.`
-                    : perPassState === 'loading'
-                      ? 'Each pass: reading your review limit…'
-                      : 'Each pass: your review limit could not be read. Check Settings.'}
+                    : resuming
+                      ? 'Applies from this pass onward. Per-pass limits still apply.'
+                      : perPassState === 'loading'
+                        ? 'Each pass: reading your review limit…'
+                        : 'Each pass: your review limit could not be read. Check Settings.'}
                 </p>
                 <p className="text-muted-foreground">
                   Potential charge: up to about{' '}
                   <span className="tnum font-medium text-foreground">{formatNumber(total)}</span>{' '}
-                  tokens, billed by <span className="font-mono text-foreground">{host}</span> at its
-                  own rates.
+                  tokens {resuming ? 'using' : 'billed by'}{' '}
+                  <span className="font-mono text-foreground [overflow-wrap:anywhere]">{host}</span>
+                  .
                 </p>
               </>
             )}

@@ -115,6 +115,32 @@ export async function repositories(ctx: Context, config: AppConfig): Promise<Arr
   return [...found.values()].sort((a, b) => a.fullName.localeCompare(b.fullName))
 }
 
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/
+
+/** A GitHub timestamp, normalized to `toISOString()`. Anything else is dropped, never guessed. */
+function isoInstant(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !ISO_INSTANT.test(value)) {
+    return undefined
+  }
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
+}
+
+/** The repository's default branch as reported by GitHub. Absent when missing or implausible. */
+function branchName(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 255) {
+    return undefined
+  }
+  // Control characters are single UTF-16 units, so scanning units is exact.
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) {
+      return undefined
+    }
+  }
+  return value
+}
+
 export function pullFromPayload(item: Rec, repositoryId: number, fullName: string): PullRequest {
   const base = rec(item.base, 'pull base')
   const head = rec(item.head, 'pull head')
@@ -129,7 +155,18 @@ export function pullFromPayload(item: Rec, repositoryId: number, fullName: strin
   const headRepo = optRec(head.repo)
   const user = optRec(item.user)
   const id = user?.id
+  const createdAt = isoInstant(item.created_at)
+  const defaultBranch = branchName(baseRepo.default_branch)
+  const labels =
+    Array.isArray(item.labels) && item.labels.length <= 100
+      ? item.labels.map((label: unknown) => optStr(optRec(label)?.name))
+      : undefined
   return {
+    ...(createdAt ? { createdAt } : null),
+    ...(defaultBranch ? { defaultBranch } : null),
+    ...(labels?.every((label): label is string => !!label && label.length <= 100)
+      ? { labels }
+      : null),
     ...(typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? { authorId: id } : null),
     number,
     title: str(item.title, 'pull title').slice(0, 300),

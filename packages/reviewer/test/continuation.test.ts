@@ -516,7 +516,7 @@ describe('review continuations', () => {
     const review = { ...input, onProgress: (p: { message: string }) => messages.push(p.message) }
     const next = await runEffect(reviewWith(review, { resume }))
     expect(next.complete).toBe(true)
-    expect(messages.some((m) => m.includes('2,000,000 tokens'))).toBe(true)
+    expect(messages.some((m) => m.includes('4,000,000 tokens'))).toBe(true)
     messages.length = 0
     await runEffect(
       reviewWith(review, { resume, budget: { maxTokens: 700_000 }, adaptive: ['maxTokens'] }),

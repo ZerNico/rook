@@ -120,30 +120,39 @@ export interface ProgressCount {
 export function readCount(
   a: Pick<Activity, 'phase' | 'completed' | 'total' | 'files'> | undefined,
 ): ProgressCount | undefined {
-  if (!a) {
+  return readFiles(a) ?? readUnits(a)
+}
+
+type CountRow = Pick<Activity, 'phase' | 'completed' | 'total' | 'files'>
+
+function validCount(completed: unknown, total: unknown): [number, number] | undefined {
+  return typeof completed === 'number' &&
+    typeof total === 'number' &&
+    Number.isSafeInteger(completed) &&
+    Number.isSafeInteger(total) &&
+    total > 0 &&
+    completed >= 0 &&
+    completed <= total
+    ? [completed, total]
+    : undefined
+}
+
+/** Files checked so far, reported by investigation rows only. */
+export function readFiles(a: CountRow | undefined): ProgressCount | undefined {
+  const c =
+    a?.phase === 'investigating' ? validCount(a.files?.completed, a.files?.total) : undefined
+  return c && { completed: c[0], total: c[1], kind: 'files' }
+}
+
+/** The phase's own unit: review groups while investigating, checks while verifying. */
+export function readUnits(a: CountRow | undefined): ProgressCount | undefined {
+  const c = a && validCount(a.completed, a.total)
+  if (!a || !c) {
     return undefined
   }
-  const files = a.phase === 'investigating' ? a.files : undefined
-  const { completed, total } = files ?? a
-  if (
-    typeof completed !== 'number' ||
-    typeof total !== 'number' ||
-    !Number.isSafeInteger(completed) ||
-    !Number.isSafeInteger(total) ||
-    total <= 0 ||
-    completed < 0 ||
-    completed > total
-  ) {
-    return undefined
-  }
-  const kind: CountKind = files
-    ? 'files'
-    : a.phase === 'investigating'
-      ? 'groups'
-      : a.phase === 'verifying'
-        ? 'checks'
-        : 'items'
-  return { completed, total, kind }
+  const kind: CountKind =
+    a.phase === 'investigating' ? 'groups' : a.phase === 'verifying' ? 'checks' : 'items'
+  return { completed: c[0], total: c[1], kind }
 }
 
 /** "2 of 5 groups" while investigating, "1 of 3 checked" while verifying. */
@@ -174,12 +183,37 @@ export function countShort(count: ProgressCount): string {
       : base
 }
 
-/** A real count when the latest activity carries one, never an invented percentage. */
-export function progressCount(review: Pick<Review, 'activity' | 'phase'>) {
+export interface PhaseCounts {
+  files?: ProgressCount
+  units?: ProgressCount
+}
+
+/**
+ * The newest real counters reported during the current phase. Tool and note rows between two
+ * counter rows carry none, so reading only the latest row made the count flicker away. Each
+ * counter is taken from its own newest valid row; earlier phases never leak in.
+ */
+export function phaseCounts(review: Pick<Review, 'activity' | 'phase'>): PhaseCounts {
   if (!isActive(review.phase)) {
-    return undefined
+    return {}
   }
-  return readCount(latestActivity(review))
+  const counts: PhaseCounts = {}
+  const rows = normalizeActivity(review.activity)
+  for (let i = rows.length - 1; i >= 0 && !(counts.files && counts.units); i--) {
+    const row = rows[i]
+    if (row?.phase !== review.phase) {
+      continue
+    }
+    counts.files ??= readFiles(row)
+    counts.units ??= readUnits(row)
+  }
+  return counts
+}
+
+/** One real count for the header and list, steady through tool events, never a percentage. */
+export function progressCount(review: Pick<Review, 'activity' | 'phase'>) {
+  const { files, units } = phaseCounts(review)
+  return files ?? units
 }
 
 export type Notice = 'retrying' | 'waiting-provider'

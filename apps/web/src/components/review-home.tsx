@@ -1,6 +1,5 @@
-import { Link, useSearch } from '@tanstack/react-router'
-import { ArrowUpRightIcon } from 'lucide-react'
-import { GettingStarted } from './getting-started'
+import { useSearch } from '@tanstack/react-router'
+import { EmptyInbox } from './getting-started'
 import { ErrorPanel } from './route-states'
 import { RookMark } from './brand'
 import { ReviewDetail } from './review-detail'
@@ -8,7 +7,7 @@ import { filterReviews } from './review-list'
 import { inboxReviews } from '../lib/series'
 import { useSnapshot } from '../lib/use-snapshot'
 
-export function ReviewHome() {
+export function ReviewHome({ picking = false }: { picking?: boolean }) {
   const snapshot = useSnapshot()
   const { q, f } = useSearch({ from: '/_app' })
   const hasReviews = (snapshot.data?.reviews.length ?? 0) > 0
@@ -25,26 +24,7 @@ export function ReviewHome() {
   }
 
   if (snapshot.data && !hasReviews) {
-    return (
-      <div className="h-full overflow-y-auto">
-        <div className="mx-auto max-w-2xl px-5 py-5 sm:px-10 sm:py-10">
-          <h1 className="text-2xl font-semibold tracking-tight">Set up your first review</h1>
-          <p className="mt-3 mb-6 text-[0.95rem] leading-snug text-muted-foreground">
-            Reviews you start here are private. Nothing is posted to GitHub.
-          </p>
-          <GettingStarted />
-          <p className="mt-6 text-sm text-muted-foreground">
-            <Link
-              to="/demo"
-              search={{ run: 'regression' }}
-              className="inline-flex items-center gap-1 font-medium text-primary underline-offset-4 hover:underline"
-            >
-              Watch a sample review <ArrowUpRightIcon aria-hidden className="size-3.5" />
-            </Link>
-          </p>
-        </div>
-      </div>
-    )
+    return <EmptyInbox snapshot={snapshot.data} picking={picking} />
   }
 
   const selected = filterReviews(inboxReviews(snapshot.data?.reviews ?? []), q ?? '', f ?? 'all')[0]

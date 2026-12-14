@@ -11,6 +11,91 @@ afterEach(cleanup)
 const phase = (name: string) =>
   screen.getByRole('button', { name: new RegExp(name) }).closest('li')!
 
+/** A 77-part investigation 20 parts in, each part with a read and a search between its notes. */
+const long = () => {
+  const activity = [act(1, 1, 'preparing', 'Resolved merge base')]
+  for (let part = 1; part <= 20; part++) {
+    const base = 10 + part * 4
+    activity.push(
+      act(2 + part * 4, base, 'investigating', `Investigating part ${part} of 77`, {
+        files: { completed: part * 4, total: 319 },
+        completed: part - 1,
+        total: 77,
+      }),
+      act(3 + part * 4, base + 1, 'investigating', 'Read', {
+        tool: 'readFile',
+        path: `src/p${part}.ts`,
+      }),
+      act(4 + part * 4, base + 2, 'investigating', 'Search', { tool: 'searchCode' }),
+      act(5 + part * 4, base + 3, 'investigating', `Investigated part ${part} of 77`),
+    )
+  }
+  return makeReview({ phase: 'investigating', activity })
+}
+
+const livePanel = (container: HTMLElement) => {
+  const panel = container.querySelector('[data-live-panel]')
+  if (!panel) {
+    throw new Error('no live panel')
+  }
+  return panel
+}
+
+describe('ReviewTimeline live run', () => {
+  it('leads with the real counters and the newest step, without a tall gradient', () => {
+    const { container } = render(<ReviewTimeline review={long()} now={NOW} />)
+    const panel = livePanel(container)
+    expect(panel.textContent).toContain('80 of 319 files')
+    expect(panel.textContent).toContain('19 of 77 groups')
+    expect(panel.textContent).toContain('Investigated part 20 of 77')
+    expect(panel.textContent).not.toContain('%')
+    expect(container.querySelector('[class*="bg-linear"]')).toBeNull()
+  })
+
+  it('keeps the counters on screen when the newest step is a tool call', () => {
+    const review = long()
+    const tool = {
+      ...review,
+      activity: [
+        ...review.activity,
+        act(500, 200, 'investigating', 'Read', { tool: 'readFile', path: 'src/latest.ts' }),
+      ],
+    }
+    const { container } = render(<ReviewTimeline review={tool} now={NOW} />)
+    const panel = livePanel(container)
+    expect(panel.textContent).toContain('80 of 319 files')
+    expect(panel.textContent).toContain('src/latest.ts')
+  })
+
+  it('bounds the recent rows and opens older events in a scrollable region', () => {
+    const { container } = render(<ReviewTimeline review={long()} now={NOW} />)
+    const items = () => container.querySelectorAll('li li')
+    expect(items().length).toBeLessThanOrEqual(6)
+    const toggle = screen.getByRole('button', { name: /Show \d+ earlier events/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    const region = screen.getByRole('region', { name: 'Earlier activity' })
+    expect(region.querySelectorAll('li').length).toBeGreaterThan(40)
+    expect(region.className).toContain('overflow-y-auto')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide earlier events' }))
+    expect(screen.getByRole('button', { name: /Show \d+ earlier events/ })).toBeTruthy()
+  })
+
+  it('adds no nested accordion: only phases and the earlier-events toggle are buttons', () => {
+    render(<ReviewTimeline review={long()} now={NOW} />)
+    const names = screen.getAllByRole('button').map((b) => b.textContent)
+    expect(names.some((n) => /Read \d+ files?|Searched code/.test(n ?? ''))).toBe(false)
+  })
+
+  it('shows no panel for a finished phase', () => {
+    const done = long()
+    const { container } = render(
+      <ReviewTimeline review={{ ...done, phase: 'completed' }} now={NOW} />,
+    )
+    expect(container.querySelector('[data-live-panel]')).toBeNull()
+  })
+})
+
 describe('ReviewTimeline partial phases', () => {
   const review = makeReview({
     phase: 'incomplete',

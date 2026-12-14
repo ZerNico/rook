@@ -16,6 +16,7 @@ import { ConfirmDialog } from '../../components/confirm-dialog'
 import { ErrorPanel } from '../../components/route-states'
 import { Dialog, DialogTitle, DialogContent, DialogDescription } from '../../components/ui/dialog'
 import { PathFiltersDialog } from '../../components/path-filters'
+import { BaseBranchesDialog, branchSummary } from '../../components/base-branches'
 import {
   ProgressControls,
   progressChoices,
@@ -248,6 +249,25 @@ const SUMMARY_NOTES: Record<Summary, string> = {
   disabled: 'No summary. Inline comments still post.',
 }
 
+/**
+ * What the review mode covers. Turning Automatic on stamps a start time: pull requests already
+ * open are skipped, newer ones and their pushes are followed. Enabled repositories without a start
+ * time predate that and still follow pull requests that were already open.
+ */
+function modeNote(repo: Repository, mode: Mode): string {
+  if (mode === 'manual') {
+    return 'Turning on Automatic skips pull requests already open.'
+  }
+  if (!repo.automaticSince) {
+    return 'Also follows pull requests that were already open.'
+  }
+  const since = new Date(repo.automaticSince)
+  const when = Number.isNaN(since.getTime())
+    ? undefined
+    : since.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return `Follows pull requests opened${when ? ` since ${when}` : ' after it was turned on'} and their pushes. Earlier ones are skipped.`
+}
+
 function RepoRow({ repo }: { repo: Repository }) {
   const patch = usePatchRepository()
   const descriptionPatch = useSetDescriptionSummary()
@@ -255,6 +275,7 @@ function RepoRow({ repo }: { repo: Repository }) {
   const [confirmPost, setConfirmPost] = useState(false)
   const [confirmDescription, setConfirmDescription] = useState(false)
   const [editFilters, setEditFilters] = useState(false)
+  const [editBranches, setEditBranches] = useState(false)
 
   const mode: Mode = !repo.enabled ? 'manual' : repo.publish ? 'publish' : 'private'
   // Legacy and explicitly comment-only repositories omit descriptionSummary.
@@ -371,6 +392,7 @@ function RepoRow({ repo }: { repo: Repository }) {
               ))}
             </SelectContent>
           </Select>
+          <p className="text-[0.8rem] leading-snug text-muted-foreground">{modeNote(repo, mode)}</p>
         </div>
         <SelectField
           label="Summary placement"
@@ -410,6 +432,22 @@ function RepoRow({ repo }: { repo: Repository }) {
             </Button>
           </div>
         </div>
+        <div className="min-w-0 space-y-1.5 sm:col-span-2">
+          <p className="text-[0.82rem] font-medium">Target branches</p>
+          <div className="flex min-h-10 items-center gap-3 sm:min-h-9">
+            <span className="min-w-0 flex-1 text-[0.84rem] text-muted-foreground [overflow-wrap:anywhere]">
+              {branchSummary(repo.baseBranches)}
+            </span>
+            <Button
+              variant="outline"
+              className="h-10 sm:h-9"
+              aria-label={`Edit target branches for ${repo.fullName}`}
+              onClick={() => setEditBranches(true)}
+            >
+              Edit
+            </Button>
+          </div>
+        </div>
         <ProgressControls
           repo={repo}
           publishing={mode === 'publish'}
@@ -425,6 +463,7 @@ function RepoRow({ repo }: { repo: Repository }) {
         )}
       </div>
       <PathFiltersDialog repo={repo} open={editFilters} onOpenChange={setEditFilters} />
+      <BaseBranchesDialog repo={repo} open={editBranches} onOpenChange={setEditBranches} />
       <ConfirmDialog
         open={confirmDescription && summary !== 'description'}
         onOpenChange={setConfirmDescription}

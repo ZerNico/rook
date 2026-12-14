@@ -42,7 +42,13 @@ import type { Fetcher } from './model-metadata'
 import type { Engines, ModelConfig } from './ports'
 import type { HostIdentity, HostConfig, HostDriver } from './hosts'
 import { connectionKey, credentialKey, githubInstance, ownsRepository, sameInstance } from './hosts'
-import { adaptiveKeys, normalizeBaseUrl, pathFiltersError } from '@rook/reviewer'
+import {
+  adaptiveKeys,
+  automaticRules,
+  branchMatcher,
+  normalizeBaseUrl,
+  pathFiltersError,
+} from '@rook/reviewer'
 import type { ReviewCheckpoint } from '@rook/reviewer'
 import { open, seal } from './secret'
 import type { Keys } from './secret'
@@ -82,6 +88,10 @@ const MAX_ATTEMPTS = 3
 /** Accepted total token budget for automatic continuation (matches the API contract). */
 const MIN_TOTAL_TOKENS = 1000
 const MAX_TOTAL_TOKENS = 20_000_000
+const invalidAllowance = (max?: number) =>
+  max !== undefined &&
+  (!Number.isSafeInteger(max) || max < MIN_TOTAL_TOKENS || max > MAX_TOTAL_TOKENS)
+const allowanceError = `maxTotalTokens must be an integer between ${MIN_TOTAL_TOKENS} and ${MAX_TOTAL_TOKENS}`
 /** Automatic chains never exceed this many passes, whatever budget is left. */
 export const MAX_AUTO_PASSES = 32
 /** Smallest per-pass token budget worth starting; equals the lowest accepted maxTokens setting. */
@@ -732,13 +742,27 @@ export const makeRook = (deps: RookDeps) => {
       return repo ?? (yield* fail(404, 'Repository not found'))
     })
 
+  const setBaseBranches = (id: string, baseBranches: Array<string> | null) =>
+    Effect.gen(function* () {
+      if (baseBranches && !branchMatcher(baseBranches)) {
+        return yield* fail(
+          400,
+          'Use up to 32 simple RE2 branch patterns, each at most 256 characters.',
+        )
+      }
+      const repo = yield* notify(q(store.setFilters(id, { baseBranches })))
+      return repo ?? (yield* fail(404, 'Repository not found'))
+    })
+
   const setPathFilters = (id: string, pathFilters: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const problem = pathFiltersError(pathFilters)
       if (problem) {
         return yield* fail(400, problem)
       }
-      const repo = yield* notify(q(store.setPathFilters(id, [...pathFilters])))
+      const repo = yield* notify(
+        q(store.setFilters(id, { pathFilters: pathFilters.length ? [...pathFilters] : null })),
+      )
       return repo ?? (yield* fail(404, 'Repository not found'))
     })
 
@@ -784,6 +808,7 @@ export const makeRook = (deps: RookDeps) => {
               : null),
           },
           input.host,
+          input.host ? input.repo : undefined,
         ),
       ),
     ).pipe(
@@ -810,14 +835,8 @@ export const makeRook = (deps: RookDeps) => {
         return yield* fail(400, 'headSha must be a full commit id')
       }
       const max = input.maxTotalTokens
-      if (
-        max !== undefined &&
-        (!Number.isSafeInteger(max) || max < MIN_TOTAL_TOKENS || max > MAX_TOTAL_TOKENS)
-      ) {
-        return yield* fail(
-          400,
-          `maxTotalTokens must be an integer between ${MIN_TOTAL_TOKENS} and ${MAX_TOTAL_TOKENS}`,
-        )
+      if (invalidAllowance(max)) {
+        return yield* fail(400, allowanceError)
       }
       const provider = yield* q(store.provider(input.providerId))
       if (!provider) {
@@ -891,8 +910,11 @@ export const makeRook = (deps: RookDeps) => {
    * Queue the next pass of an incomplete review: the same pinned change, provider and filters, a
    * fresh budget, always a private manual preview. Repeating the request returns the live child.
    */
-  const continueReview = (id: string) =>
+  const continueReview = (id: string, maxTotalTokens?: number) =>
     Effect.gen(function* () {
+      if (invalidAllowance(maxTotalTokens)) {
+        return yield* fail(400, allowanceError)
+      }
       const parent = yield* q(store.reviewRow(id))
       if (!parent) {
         return yield* fail(404, 'Review not found')
@@ -915,7 +937,7 @@ export const makeRook = (deps: RookDeps) => {
       if (problem) {
         return yield* fail(409, problem)
       }
-      const outcome = yield* notify(q(store.insertContinuation(id, randomUUID())))
+      const outcome = yield* notify(q(store.insertContinuation(id, randomUUID(), maxTotalTokens)))
       if (outcome.status === 'missing') {
         return yield* fail(404, 'Review not found')
       }
@@ -931,17 +953,21 @@ export const makeRook = (deps: RookDeps) => {
   const progressWriter = (id: string) => {
     let chain: Promise<unknown> = Promise.resolve()
     let count = 0
+    let files: Progress['files']
     return {
       push(p: Progress, context?: { diff: string; policy: Array<string> }) {
         if (count++ > 2000) {
           return
         } // bound the durable activity record
+        // The inbox snapshot carries just the latest event. A tool call isn't a
+        // new coverage measurement and must not erase the last real file count.
+        files = p.phase === 'investigating' ? (p.files ?? files) : undefined
         const activity: Progress = {
           phase: p.phase,
           message: String(p.message ?? '').slice(0, 300),
           ...(p.tool ? { tool: String(p.tool).slice(0, 80) } : null),
           ...(p.path ? { path: String(p.path).slice(0, 300) } : null),
-          ...(p.files ? { files: p.files } : null),
+          ...(files ? { files } : null),
           ...(typeof p.completed === 'number' ? { completed: p.completed } : null),
           ...(typeof p.total === 'number' ? { total: p.total } : null),
         }
@@ -1391,6 +1417,63 @@ export const makeRook = (deps: RookDeps) => {
   // ---- polling ----
   const failures = new Map<string, { count: number; until: number }>()
 
+  // Key the small, in-memory policy cache to an immutable target and exact
+  // connection. Store only parsed predicates, never raw config or credentials.
+  const rules = new Map<string, ReturnType<typeof automaticRules>>()
+  const eligiblePulls = async (
+    config: HostConfig & { driver: HostDriver },
+    repo: Repository,
+    open: Array<PullRequest>,
+  ) => {
+    const eligible: Array<PullRequest> = []
+    const override = repo.baseBranches ? branchMatcher(repo.baseBranches) : undefined
+    if (repo.baseBranches && !override) {
+      return eligible
+    }
+    const unavailable = new Set<string>()
+    for (const pr of open) {
+      if (
+        pr.draft ||
+        pr.fork ||
+        !pr.defaultBranch ||
+        (repo.automaticSince &&
+          !(Date.parse(pr.createdAt ?? '') > Date.parse(repo.automaticSince))) ||
+        (override && pr.base !== pr.defaultBranch && !override(pr.base)) ||
+        unavailable.has(pr.baseSha)
+      ) {
+        continue
+      }
+      const key = JSON.stringify([connectionKey(config), repo.id, repo.installationId, pr.baseSha])
+      let allows = rules.get(key)
+      if (!allows) {
+        try {
+          const text = await config.driver.reviewConfig?.(config, repo, pr.baseSha)
+          allows = automaticRules(text)
+          if (rules.size >= 128) {
+            const first = rules.keys().next()
+            if (!first.done) {
+              rules.delete(first.value)
+            }
+          }
+          rules.set(key, allows)
+        } catch {
+          // A transient failure is not an absent policy. Keep other targets
+          // and explicit commands working and retry this target on the next poll.
+          unavailable.add(pr.baseSha)
+          log(
+            'warn',
+            `Could not verify automatic review rules for ${repo.fullName}; skipping this target`,
+          )
+          continue
+        }
+      }
+      if (allows(pr, override)) {
+        eligible.push(pr)
+      }
+    }
+    return eligible
+  }
+
   const pollRepository = (
     config: HostConfig & { driver: HostDriver },
     repo: Repository,
@@ -1405,9 +1488,12 @@ export const makeRook = (deps: RookDeps) => {
         const open = await config.driver.pulls(config, repo)
         const row = await Effect.runPromise(store.repositoryRow(repo.id))
         const since = row?.commandsSince ?? new Date(Date.now() - 60 * 60_000).toISOString()
-        const startedAt = new Date().toISOString()
+        // GitHub timestamps have second precision. Overlap the cursor and
+        // deduplicate by comment id, without crossing the opt-in boundary.
+        const startedAt = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString()
         const requests = await config.driver.commands(config, repo, since)
-        return { open, requests, startedAt }
+        const eligible = await eligiblePulls(config, repo, open)
+        return { open, eligible, requests, startedAt }
       }).pipe(Effect.result)
       if (result._tag === 'Failure') {
         const count = (backoff?.count ?? 0) + 1
@@ -1422,16 +1508,12 @@ export const makeRook = (deps: RookDeps) => {
         return
       }
       failures.delete(repo.id)
-      const { open, requests, startedAt } = result.success
+      const { open, eligible, requests, startedAt } = result.success
       const activeHost = yield* q(store.hostConnection)
       if (!activeHost || connectionKey(activeHost) !== connectionKey(config)) {
         return
       }
-      for (const pr of open) {
-        // Drafts and forks are manual-only by default.
-        if (pr.draft || pr.fork) {
-          continue
-        }
+      for (const pr of eligible) {
         const runKey = [repo.installationId, repo.id, pr.number, pr.base, pr.headSha].join(':')
         yield* enqueue({
           repo,
@@ -1445,6 +1527,12 @@ export const makeRook = (deps: RookDeps) => {
         })
       }
       for (const request of requests) {
+        if (
+          repo.automaticSince &&
+          !(Date.parse(request.createdAt) >= Date.parse(repo.automaticSince))
+        ) {
+          continue
+        }
         const fresh = yield* q(
           store.recordCommand(request.id, repo.id, request.number, request.createdAt),
         )
@@ -1469,7 +1557,7 @@ export const makeRook = (deps: RookDeps) => {
           yield* q(store.linkCommand(request.id, created.id))
         }
       }
-      yield* q(store.markPolled(repo.id, startedAt))
+      yield* q(store.markPolled(repo, startedAt))
     })
 
   const pollOnce = Effect.gen(function* () {
@@ -1514,6 +1602,7 @@ export const makeRook = (deps: RookDeps) => {
     setRepositoryFlags,
     setDescriptionSummary,
     setPathFilters,
+    setBaseBranches,
     createPreview,
     cancel,
     retry,

@@ -38,7 +38,7 @@ export interface PublicationState {
   isLoading: boolean
   error?: string
   retry?: () => void
-  /** Explicit one-time publish. Absent in the demo, which can never write anywhere. */
+  /** Explicit one-time publish, when available. */
   publish?: PublishState
 }
 
@@ -47,7 +47,7 @@ export interface ReviewActions {
   /** Starts a new private review from scratch. */
   retry: () => void
   /** Another private pass on the same revision; only offered when the review has a series. */
-  continueReview?: () => void
+  continueReview?: (maxTotalTokens?: number) => void
   cancelling: boolean
   retrying: boolean
   continuing?: boolean
@@ -83,8 +83,6 @@ export interface ReviewWorkspaceProps {
   detailLoading?: boolean
   /** Mobile back affordance supplied by the route. */
   leading?: ReactNode
-  /** Extra header content, e.g. a demo banner. */
-  banner?: ReactNode
   /** Links to the previous and next pass of a continued review. */
   seriesNav?: SeriesNav
   /** The review history picker, supplied by the route so this component stays router-free. */
@@ -160,7 +158,6 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
     ))
   return (
     <div className="@container/detail flex h-full min-h-0 min-w-0 flex-col">
-      {props.banner}
       <ReviewHeader
         key={review.id}
         tab={tab}
@@ -194,7 +191,7 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
         className="min-h-0 min-w-0 flex-1 gap-0"
       >
         <div className={cn('flex shrink-0 items-center gap-4 border-b border-border', PAD)}>
-          <div className="no-scrollbar -mb-px min-w-0 overflow-x-auto">
+          <div className="no-scrollbar -mb-px flex min-w-0 overflow-x-auto overflow-y-hidden">
             <TabsList
               variant="line"
               aria-label="Review sections"
@@ -451,6 +448,7 @@ function GithubPlan({
       appSlug={publication.appSlug}
       files={files}
       preview={review.preview && !publishing}
+      incomplete={review.phase === 'incomplete'}
     />
   )
 }

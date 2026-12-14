@@ -1,6 +1,6 @@
 import type { Activity, Phase, Review } from '@rook/core'
-import { countLabel, isActive, normalizeActivity, readCount } from './review'
-import type { ProgressCount } from './review'
+import { countLabel, isActive, normalizeActivity, readCount, readFiles, readUnits } from './review'
+import type { PhaseCounts, ProgressCount } from './review'
 
 /**
  * Pure view-model for the review timeline. Components render this; they never see raw
@@ -50,6 +50,10 @@ export interface PhaseGroup {
   total?: number
   /** What the counter counts: review groups while investigating, checks while verifying. */
   countKind?: ProgressCount['kind']
+  /** Newest real counters of this phase: files checked, and the phase's own groups or checks. */
+  counts: PhaseCounts
+  /** Tool tallies alone ("12 reads · 9 searches"), for where the counter is already shown. */
+  tally: string
   summary: string
 }
 
@@ -216,18 +220,17 @@ export function buildTimeline(
       }
     }
 
-    // Latest valid counter in this phase (investigation groups, verification checks).
-    let completed: number | undefined
-    let total: number | undefined
-    let countKind: ProgressCount['kind'] | undefined
+    // Newest valid counters in this phase. Each is kept from its own last row, so tool rows
+    // that carry none never blank them.
+    const counts: PhaseCounts = {}
     for (const a of acts) {
-      const c = readCount(a)
-      if (c) {
-        completed = c.completed
-        total = c.total
-        countKind = c.kind
-      }
+      counts.files = readFiles(a) ?? counts.files
+      counts.units = readUnits(a) ?? counts.units
     }
+    const primary = counts.files ?? counts.units
+    const completed = primary?.completed
+    const total = primary?.total
+    const countKind = primary?.kind
 
     // A phase that ended with its own counter short of the total is partial, not done.
     const ended = unfinished({ completed, total }) ? 'partial' : 'done'
@@ -269,9 +272,12 @@ export function buildTimeline(
       completed,
       total,
       countKind,
+      counts,
+      tally: '',
       summary: '',
     }
     group.summary = summarize(key, entries, group)
+    group.tally = summarize(key, entries, { state: group.state })
     return group
   })
 

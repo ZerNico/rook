@@ -9,7 +9,7 @@ import { plural, shortSha } from '../lib/format'
 import { publishTarget } from '../lib/publish'
 import type { PublishTarget } from '../lib/publish'
 
-/** Supplied by the route. The demo never provides one, so it can never offer to publish. */
+/** Only the authenticated route supplies the one-time publish action. */
 export interface PublishState {
   run: (confirmation: string) => void
   pending: boolean

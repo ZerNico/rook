@@ -18,11 +18,13 @@ export function PublicationPreview({
   publication,
   files,
   preview,
+  incomplete,
 }: {
   publication: Publication
   appSlug?: string
   files: Array<DiffFile>
   preview: boolean
+  incomplete?: boolean
 }) {
   const [raw, setRaw] = useState(false)
   const [rawDescription, setRawDescription] = useState(false)
@@ -43,11 +45,15 @@ export function PublicationPreview({
       <div className="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-[0.84rem] leading-snug">
         <LockIcon aria-hidden className="mt-[2px] size-3.5 shrink-0 text-muted-foreground" />
         <p>
-          {preview
-            ? description
-              ? 'Private preview. Only Rook’s own section of the PR description will change.'
-              : 'Nothing here has been written to GitHub. Rook never approves or requests changes.'
-            : 'Review plan. GitHub may omit duplicate or outdated inline comments. See Activity for publication status.'}{' '}
+          {incomplete
+            ? preview
+              ? 'Private review. Nothing was posted to GitHub. Finish the review before publishing it.'
+              : 'Rook does not publish incomplete findings. A progress update may still be visible on GitHub.'
+            : preview
+              ? description
+                ? 'Private preview. Only Rook’s own section of the PR description will change.'
+                : 'Nothing here has been written to GitHub. Rook never approves or requests changes.'
+              : 'Review plan. GitHub may omit duplicate or outdated inline comments. See Activity for publication status.'}{' '}
         </p>
       </div>
 

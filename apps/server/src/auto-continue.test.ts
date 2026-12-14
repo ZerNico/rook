@@ -230,6 +230,35 @@ describe('automatic continuation', () => {
     expect(await reviews(client)).toHaveLength(0)
   })
 
+  it('allows a new bounded grant on continue without reusing or rewriting a settled allowance', async () => {
+    const { client, running, state, providerId } = await ready()
+    script(state, [
+      { cp: checkpoint(1, 10), complete: false, tokens: 30_000 },
+      { cp: checkpoint(2, 20), complete: false, tokens: 10_000 },
+      { cp: checkpoint(3, 30, false), complete: true, tokens: 10_000 },
+    ])
+    const parent = await start(client, providerId, 30_000)
+    await drain(running)
+    const path = `/api/reviews/${parent.id}/continue`
+    expect((await client.post(path, { maxTotalTokens: 999 })).status).toBe(400)
+    expect((await client.post(path, { maxTotalTokens: 30_000, publish: true })).status).toBe(400)
+    const child = (await client.post(path, { maxTotalTokens: 30_000 })).json
+    expect(child.autoContinue).toEqual({ maxTotalTokens: 30_000, usedTokens: 0, status: 'active' })
+    expect((await client.post(path, { maxTotalTokens: 50_000 })).json.id).toBe(child.id)
+    await client.post(`/api/reviews/${parent.id}/cancel`)
+    await drain(running)
+    expect(state.budgets.map((b) => b.maxTokens)).toEqual([30_000, 30_000, 20_000])
+    expect((await get(client, parent.id)).autoContinue).toMatchObject({
+      status: 'limit',
+      usedTokens: 30_000,
+    })
+    expect((await get(client, child.id)).autoContinue).toMatchObject({
+      status: 'complete',
+      usedTokens: 20_000,
+    })
+    expect(state.published).toHaveLength(0)
+  })
+
   it('runs passes until complete, caps each pass by what is left and persists cumulative spend', async () => {
     const { client, running, state, providerId } = await ready()
     expect((await client.patch('/api/settings', { maxTokens: 50_000 })).status).toBe(200)
@@ -293,7 +322,7 @@ describe('automatic continuation', () => {
     await drain(running)
     expect(state.reviews).toHaveLength(3)
     // The explicit pass used the ordinary per-pass budget and queued nothing on its own.
-    expect(state.budgets[2]?.maxTokens).toBe(2_000_000)
+    expect(state.budgets[2]?.maxTokens).toBe(4_000_000)
     expect((await get(client, manual.json.id)).phase).toBe('incomplete')
     expect(await reviews(client)).toHaveLength(3)
     expect((await get(client, two.id)).autoContinue.status).toBe('limit')

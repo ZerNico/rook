@@ -483,15 +483,16 @@ function ReviewDetails({
         }
         className="min-w-0 gap-4"
       >
-        <div className="no-scrollbar overflow-x-auto">
-          <TabsList aria-label="Review details" className="group-data-horizontal/tabs:h-9">
-            {result.summary && <TabsTrigger value="summary">Summary</TabsTrigger>}
-            {result.walkthrough.length > 0 && (
-              <TabsTrigger value="walkthrough">Walkthrough</TabsTrigger>
-            )}
-            <TabsTrigger value="diagnostics">Diagnostics</TabsTrigger>
-          </TabsList>
-        </div>
+        <TabsList
+          aria-label="Review details"
+          className="max-w-full shrink-0 flex-wrap group-data-horizontal/tabs:h-auto [&_[role=tab]]:h-8 @max-sm/detail:[&_[role=tab]]:px-1 @max-sm/detail:[&_[role=tab]]:text-xs"
+        >
+          {result.summary && <TabsTrigger value="summary">Summary</TabsTrigger>}
+          {result.walkthrough.length > 0 && (
+            <TabsTrigger value="walkthrough">Walkthrough</TabsTrigger>
+          )}
+          <TabsTrigger value="diagnostics">Diagnostics</TabsTrigger>
+        </TabsList>
         <TabsContent value="summary">
           {result.summary && (
             <Markdown

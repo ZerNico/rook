@@ -70,7 +70,7 @@ describe('external review limits', () => {
   it.each([
     ['unknown top-level key', 'auth:\n  mode: trusted-proxy\n'],
     ['unknown review key', 'review:\n  maxVerifications: 3\n'],
-    ['out of range', 'review:\n  maxRequests: 101\n'],
+    ['out of range', 'review:\n  maxRequests: 241\n'],
     ['fraction', 'review:\n  maxRequests: 2.5\n'],
     ['quoted number', 'review:\n  maxRequests: "10"\n'],
     ['interpolation', 'review:\n  maxRequests: ${ROOK_SECRET}\n'],

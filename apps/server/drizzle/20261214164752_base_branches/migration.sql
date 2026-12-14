@@ -1,0 +1,1 @@
+ALTER TABLE `repositories` ADD `base_branches` text;

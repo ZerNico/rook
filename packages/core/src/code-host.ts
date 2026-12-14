@@ -41,6 +41,8 @@ export type ProgressReceipt =
 export interface CodeHost<Connection> {
   connect(config: Connection, fresh?: boolean): Promise<{ slug: string }>
   repositories(config: Connection): Promise<Array<Repository>>
+  /** Read root CodeRabbit configuration only at the trusted target commit. */
+  reviewConfig?(config: Connection, repo: Repository, baseSha: string): Promise<string | undefined>
   pulls(config: Connection, repo: Repository): Promise<Array<PullRequest>>
   pullStatus(config: Connection, repo: Repository, number: number): Promise<PullStatus>
   withSnapshot<T>(

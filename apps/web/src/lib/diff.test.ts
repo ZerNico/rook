@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { anchorState, lineText, parseDiff } from './diff'
-import { SCENARIOS } from '../demo/fixtures'
+import { SCENARIOS } from '../test/reviews'
 
 const SAMPLE = `diff --git a/src/a.ts b/src/a.ts
 index 111..222 100644
@@ -78,7 +78,7 @@ describe('anchorState', () => {
   })
 })
 
-describe('demo scenarios', () => {
+describe('review fixtures', () => {
   it('anchor the regression finding to an added line that exists in the diff', () => {
     const files = parseDiff(SCENARIOS.regression.diff)
     for (const f of SCENARIOS.regression.outcome.result?.findings ?? []) {

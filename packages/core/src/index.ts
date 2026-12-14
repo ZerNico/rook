@@ -8,7 +8,7 @@ export type {
 export * from './model-limits'
 export { groupWalkthrough, type ChangeGroup } from './walkthrough'
 
-// Derive the domain DTOs without making the CLI or demo load runtime codecs.
+// Derive the domain DTOs without making the CLI load runtime codecs.
 // A few consumers build records incrementally, so their top-level keys stay mutable.
 // oxlint-disable-next-line import/no-namespace -- type-only schema registry, no runtime dependency
 import type * as Schemas from './schemas'
@@ -43,9 +43,9 @@ export type ReviewSettings = RecordOf<'ReviewSettings'>
 export type ReviewLimits = { [K in keyof ReviewSettings]: number }
 export const limitRanges = {
   wallSeconds: [10, 1800],
-  maxRequests: [1, 100],
+  maxRequests: [1, 240],
   maxToolCalls: [1, 200],
   maxFindings: [1, 20],
   maxFiles: [1, 500],
-  maxTokens: [1000, 2_000_000],
+  maxTokens: [1000, 4_000_000],
 } as const satisfies Record<keyof ReviewLimits, readonly [number, number]>

@@ -311,13 +311,28 @@ describe('review detail route', () => {
   })
 })
 
-describe('/demo route', () => {
-  it('is public, never calls the API and never opens an event stream', async () => {
-    const { fn } = stubFetch({})
-    renderApp('/demo')
-    expect(await screen.findByText(/Simulated in your browser/)).toBeTruthy()
-    expect(screen.getAllByText(/Return null from findAccount/).length).toBeGreaterThan(0)
-    expect(fn).not.toHaveBeenCalled()
-    expect(FakeEventSource.instances).toHaveLength(0)
-  })
+describe('empty inbox', () => {
+  it.each([false, true])(
+    'needs no first review once connected (automatic: %s)',
+    async (enabled) => {
+      const data = snapshot()
+      const { calls } = stubFetch({
+        'GET /api/status': () => jsonResponse(authed),
+        'GET /api/snapshot': () =>
+          jsonResponse({
+            ...data,
+            reviews: [],
+            repositories: data.repositories.map((repo) => ({ ...repo, enabled })),
+          }),
+      })
+      renderApp('/reviews')
+      const name = enabled ? 'Manage repositories' : 'Set up automatic reviews'
+      const link = await screen.findByRole('link', { name })
+      expect(link.getAttribute('href')).toBe('/repositories')
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.queryByText('Review a pull request')).toBeNull()
+      expect(Boolean(screen.queryByText(/Automatic reviews are on for 1 repository/))).toBe(enabled)
+      expect(calls.every((call) => call.method === 'GET')).toBe(true)
+    },
+  )
 })

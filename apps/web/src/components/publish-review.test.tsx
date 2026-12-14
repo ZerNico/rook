@@ -5,7 +5,7 @@ import type { Publication, Review } from '@rook/core'
 import { ReviewWorkspace } from './review-workspace'
 import type { SeriesViewState, WorkspaceTab } from './review-workspace'
 import type { PublishState } from './publish-review'
-import { buildDemoPublication, seedReviews } from '../demo/fixtures'
+import { testPublication, seedReviews } from '../test/reviews'
 import { parseDiff } from '../lib/diff'
 import { installBrowserStubs } from '../test/dom'
 
@@ -17,10 +17,10 @@ function seeded(id: string, over: Partial<Review> = {}): Review {
   return { ...seedReviews(NOW).find((s) => s.review.id === id)!.review, ...over }
 }
 
-const regression = (over: Partial<Review> = {}) => seeded('demo-seed-regression', over)
+const regression = (over: Partial<Review> = {}) => seeded('seed-regression', over)
 
 function plan(review: Review, over: Partial<Publication> = {}): Publication {
-  return { ...buildDemoPublication(review)!, confirmation: DIGEST, ...over }
+  return { ...testPublication(review)!, confirmation: DIGEST, ...over }
 }
 
 function publishState(over: Partial<PublishState> = {}): PublishState {
@@ -97,12 +97,12 @@ describe('publish eligibility', () => {
   })
 
   it('never offers publishing for an incomplete review, even with a confirmation', () => {
-    const review = seeded('demo-seed-incomplete')
+    const review = seeded('seed-incomplete')
     mount({ review, publication: plan(review), publish: publishState() })
     expect(trigger()).toBeNull()
   })
 
-  it('never offers publishing where the route supplies no publish action (demo)', () => {
+  it('never offers publishing where the route supplies no publish action', () => {
     const review = regression()
     mount({ review, publication: plan(review) })
     expect(trigger()).toBeNull()
@@ -291,7 +291,7 @@ describe('PR description section', () => {
     expect(disabled(inDialog('Publish now'))).toBe(true)
   })
 
-  it('shows no publish action for the description in a demo (no publish action supplied)', () => {
+  it('shows no publish action for the description without a publish action', () => {
     const review = regression()
     mount({ review, publication: withDescription(review) })
     expect(trigger()).toBeNull()

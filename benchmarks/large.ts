@@ -32,6 +32,17 @@ const wide = Object.fromEntries(
     wideSource(i, 97),
   ]),
 )
+// A small gateway, many independent directories, and a mixture of large and
+// tiny files. Match the observed file/line counts without using real PR data.
+const split = Object.fromEntries(
+  Array.from({ length: 319 }, (_, i) => [
+    `src/module_${Math.floor(i / 4)}/part_${i}.ts`,
+    wideSource(i, [8, 25, 55, 160][i % 4] + (i < 125 ? 1 : 0)).replaceAll(
+      'on: 0',
+      'enabled: false, on: 0',
+    ),
+  ]),
+)
 interface Scenario {
   name: string
   files: Record<string, string>
@@ -45,6 +56,15 @@ interface Scenario {
   expect: 'complete' | 'partial'
 }
 const scenarios: Array<Scenario> = [
+  {
+    name: 'adaptive-split-32k',
+    files: split,
+    window: 32_768,
+    adaptive: true,
+    requestReads: true,
+    estimateUsage: true,
+    expect: 'complete',
+  },
   {
     name: 'adaptive-32k',
     files: many,

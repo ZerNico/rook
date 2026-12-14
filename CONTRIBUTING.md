@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open <http://127.0.0.1:3000/demo> for an in-memory demo. Use a disposable `ROOK_DATA_DIR` for development; never share data with another process. A backend watch restart can interrupt real jobs. Do not configure production credentials for testing.
+Use a disposable `ROOK_DATA_DIR` for development; never share data with another process. A backend watch restart can interrupt real jobs. Do not configure production credentials for testing.
 
 ## Pull requests
 

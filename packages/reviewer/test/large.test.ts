@@ -359,6 +359,67 @@ describe('large reviews', () => {
     expect(provider.requests.length).toBeLessThanOrEqual(8)
   })
 
+  it('reclaims unused verification headroom for parts that need more context, within the hard limits', async () => {
+    // A small model keeps asking for context, so no part finishes cleanly and
+    // the clean-group reclaim never applies. Only measured reclaim helps.
+    const budget = { maxRequests: 24, maxToolCalls: 48, maxVerifications: 2 }
+    let reads = 0
+    const { provider, input } = await setup(
+      script((req, kind) => {
+        if (kind !== 'part') {
+          return undefined
+        }
+        if (!req.response_format) {
+          const startLine = 1 + (reads++ % 20)
+          return {
+            toolCalls: [{ name: 'readFile', arguments: { path: 'src/mod0.ts', startLine } }],
+          }
+        }
+        // Assess only the entry with the marker; the rest need more context.
+        const reply = script()(req)
+        if (typeof reply !== 'object' || !('content' in reply)) {
+          return reply
+        }
+        const assessed = inventoryOf(userText(req)).marker ? '[1]' : '[]'
+        // A repeated key wins in JSON.parse, overriding the default full assessment.
+        return { content: reply.content.replace(/\}$/, `,"reviewedFiles":${assessed}}`) }
+      }),
+      {
+        base: { 'README.md': 'x\n' },
+        changes: [
+          Object.fromEntries(
+            Array.from({ length: 30 }, (_, i) => [
+              `src/mod${i}.ts`,
+              i === 2
+                ? moduleFile(i).replace(`value_${i}_20 = 20`, `value_${i}_20 = ${MARKER}`)
+                : moduleFile(i),
+            ]),
+          ),
+        ],
+      },
+      SMALL,
+    )
+    const result = await runEffect(reviewWith(input, { budget }))
+    const d = result.diagnostics!
+    expect(provider.requests.length).toBeLessThanOrEqual(budget.maxRequests)
+    expect(result.usage.toolCalls).toBeLessThanOrEqual(budget.maxToolCalls)
+    // More than the initial 65% investigation share, but the candidate is still verified.
+    expect(d.stages.investigation.requests).toBeGreaterThan(Math.floor(0.65 * budget.maxRequests))
+    expect(d.stages.investigation.requests).toBeLessThanOrEqual(
+      Math.floor(0.85 * budget.maxRequests),
+    )
+    expect(d.stops.filter((s) => s.stage === 'verification')).toEqual([])
+    expect(result.findings.map((f) => f.path)).toEqual(['src/mod2.ts'])
+    // Every part was reached, but coverage stays honest: only assessed entries count.
+    const coverage = result.coverage!
+    expect(provider.requests.filter((r) => kindOf(r) === 'part' && r.response_format)).toHaveLength(
+      coverage.groupsPlanned,
+    )
+    expect(coverage.groupsCompleted).toBeLessThan(coverage.groupsPlanned)
+    expect(coverage.reviewedLines).toBeLessThan(coverage.changedLines)
+    expect(result.complete).toBe(false)
+  })
+
   it('cancels a multi-part review in flight', async () => {
     let parts = 0
     const { provider, input } = await setup(

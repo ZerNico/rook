@@ -34,10 +34,11 @@ export const Login = S.Struct(credentials)
 export type Login = typeof Login.Type
 export const Setup = S.Struct({ ...credentials, token: str(200) })
 export type Setup = typeof Setup.Type
+const maxTotalTokens = S.optionalKey(
+  S.Int.check(S.isGreaterThanOrEqualTo(1000), S.isLessThanOrEqualTo(20_000_000)),
+)
 export const CreatePreview = S.Struct({
-  maxTotalTokens: S.optionalKey(
-    S.Int.check(S.isGreaterThanOrEqualTo(1000), S.isLessThanOrEqualTo(20_000_000)),
-  ),
+  maxTotalTokens,
   repositoryId: str(200),
   providerId: str(200),
   headSha: str(64),
@@ -159,7 +160,7 @@ const api = Group.make('rook').add(
   }),
   Endpoint.post('continueReview', '/api/reviews/:id/continue', {
     params,
-    payload: empty,
+    payload: S.Struct({ maxTotalTokens }),
     success: Review,
     error,
   }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
@@ -218,6 +219,14 @@ const api = Group.make('rook').add(
     success: S.mutable(S.Array(Repository)),
     error,
   }),
+  Endpoint.patch('setBaseBranches', '/api/repositories/:id/base-branches', {
+    params,
+    payload: S.Struct({
+      baseBranches: S.NullOr(S.mutable(S.Array(str(256))).check(S.isMaxLength(32))),
+    }),
+    success: Repository,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
   Endpoint.patch('setPathFilters', '/api/repositories/:id/path-filters', {
     params,
     payload: PathFilters,

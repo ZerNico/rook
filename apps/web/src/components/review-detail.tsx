@@ -242,12 +242,15 @@ export function ReviewDetail({ id, search }: { id: string; search: ReviewSearch 
               }
             },
           }),
-        continueReview: () =>
-          continuation.mutate(id, {
-            onSuccess: (next) => {
-              void navigate({ to: '/reviews/$id', params: { id: next.id }, search: {} })
+        continueReview: (maxTotalTokens) =>
+          continuation.mutate(
+            { id, maxTotalTokens },
+            {
+              onSuccess: (next) => {
+                void navigate({ to: '/reviews/$id', params: { id: next.id }, search: {} })
+              },
             },
-          }),
+          ),
         cancelling: cancel.isPending,
         retrying: retry.isPending,
         continuing: continuation.isPending,

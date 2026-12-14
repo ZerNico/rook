@@ -15,6 +15,8 @@ export {
   defaultBudget,
   exclusionReason,
   pathFiltersError,
+  branchMatcher,
+  automaticRules,
   type Budget,
   type Policy,
 } from './policy'

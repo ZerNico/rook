@@ -106,7 +106,11 @@ describe('pulls', () => {
   it('maps open pull requests and flags forks', async () => {
     const fake = new FakeGitHub()
     fake.pulls = [
-      pullPayload({ number: 1, title: 'T'.repeat(500) }),
+      pullPayload({
+        number: 1,
+        title: 'T'.repeat(500),
+        labels: [{ name: 'ready' }, { name: 'urgent' }],
+      }),
       pullPayload({ number: 2, head: { ref: 'x', sha: 'c'.repeat(40), repo: { id: 4242 } } }),
       pullPayload({
         number: 3,
@@ -123,6 +127,7 @@ describe('pulls', () => {
       [3, true, true, 'ghost'],
     ])
     expect(prs[0].title).toHaveLength(300)
+    expect(prs[0].labels).toEqual(['ready', 'urgent'])
     expect(prs[0]).toMatchObject({
       base: 'main',
       head: 'feature',

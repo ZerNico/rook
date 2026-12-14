@@ -86,6 +86,9 @@ export const repositories = sqliteTable('repositories', {
   descriptionSummary: integer('description_summary', { mode: 'boolean' }).notNull().default(false),
   /** Present in the latest GitHub sync; repositories no longer accessible are kept but inactive. */
   active: integer('active', { mode: 'boolean' }).notNull().default(true),
+  // Null on previously enabled repositories: keep following their existing PRs.
+  automaticSince: text('automatic_since'),
+  baseBranches: text('base_branches', { mode: 'json' }).$type<Array<string>>(),
   lastPolledAt: text('last_polled_at'),
   commandsSince: text('commands_since'),
   /** Operator-chosen path filters (JSON array); null means none. Survives sync and restart. */

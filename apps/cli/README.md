@@ -25,7 +25,7 @@ Any OpenAI-compatible Chat Completions endpoint works. The endpoint must support
 | Max input tokens | `--max-input <n>` | `ROOK_MODEL_MAX_INPUT_TOKENS` |
 | Max output tokens | `--max-output <n>` | `ROOK_MODEL_MAX_OUTPUT_TOKENS` |
 
-Use decimal integers, e.g. `--context-window 131072 --max-output 8192`. The CLI does not use settings stored on the server. It assumes 32,768 tokens if the window is omitted and reserves one eighth of the window for output, up to 4,096 tokens, unless specified. The built-in per-pass allowance scales from 600,000 to at most 2,000,000 tokens for large changes. `config explain` shows ceilings before the change is sized. The excerpt below shows a deployment with an additional input limit:
+Use decimal integers, e.g. `--context-window 131072 --max-output 8192`. The CLI does not use settings stored on the server. It assumes 32,768 tokens if the window is omitted and reserves one eighth of the window for output, up to 4,096 tokens, unless specified. The built-in per-pass allowance scales from 600,000 to at most 4,000,000 tokens for large changes. `config explain` shows ceilings before the change is sized. The excerpt below shows a deployment with an additional input limit:
 
 ```sh
 pnpm rook review --context-only --base main --context-window 65536 --max-input 48000 --max-output 4096
@@ -120,7 +120,7 @@ pnpm rook config explain -C ~/src/project --rev main --path src/generated/client
 Revision: main (3f1c…)
 Sources: built-in defaults, .coderabbit.yaml (CodeRabbit V2)
 setting profile = chill  [.coderabbit.yaml (CodeRabbit V2) reviews.profile]
-budget: 1500s wall, 100 requests, 200 tool calls, 2000000 tokens, 6 verifications, 10 findings, 400 files, 2000000 diff bytes
+budget: 1500s wall, 240 requests, 200 tool calls, 4000000 tokens, 6 verifications, 10 findings, 400 files, 2000000 diff bytes
 exclusions: 39 built-in (secrets enforced)
   exclude **/generated/**  [.coderabbit.yaml (CodeRabbit V2) reviews.path_filters]
 path src/generated/client.ts: excluded: excluded by path filter (**/generated/** from .coderabbit.yaml (CodeRabbit V2) reviews.path_filters)
@@ -135,7 +135,7 @@ Read from the trusted base revision, in this order. Later sources may narrow acc
 1. **Built-ins.** Secret and credential files (`.env*`, `*.pem`, `*.key`, SSH keys, `.npmrc`, `secrets/**`, …) are always excluded. Generated, vendored and lock files (`dist/`, `node_modules/`, lockfiles, `*.min.js`, …) are excluded by default.
 2. **CodeRabbit** `.coderabbit.yaml` (preferred) or `.coderabbit.yml`. With no `version` or `version: 2` it is read as V2; `version: 3` as V3. Supported keys:
    - `language`; `reviews.profile` (V2) / `reviews.behavior.profile` (V3): `chill` omits minor findings;
-   - `reviews.auto_review.enabled` and `.drafts`, recorded for the server's automation;
+   - `reviews.auto_review.enabled`, `.base_branches` and `.labels` (V2 and V3) plus `.ignore_usernames` and `.ignore_title_keywords` (V2 only), for [server automation](../../README.md#who-can-start-a-review). `.drafts` is recognized but cannot enable automatic draft reviews;
    - `reviews.high_level_summary`, `reviews.high_level_summary_in_walkthrough` (V2) and `reviews.output.summary.placement` (V3, `description` / `walkthrough` / `off`), recorded for the server publisher. Editing a PR description requires independent operator permission. The CLI has no GitHub write action;
    - `reviews.path_filters` (V2) / `reviews.behavior.path_filters` (V3): minimatch globs, case-insensitive, dotfiles included. `!` excludes and exclusions always win. Any include turns the list into an allowlist. An include that exactly matches a default generated-file exclusion removes that default. Secret exclusions cannot be removed;
    - `reviews.path_instructions` (V2) and `.coderabbit/instructions/**/*.md` documents with `id`, `name`, `paths`, `exclude`, `enabled` frontmatter (paths relative to the directory containing `.coderabbit/`).

@@ -122,10 +122,13 @@ const serve = async (development: boolean) => {
   }
   const tokenPath = running.localAuth?.setupTokenPath()
   if (tokenPath) {
-    consoleLogger(
-      'info',
-      `Setup pending. One-time setup token: ${tokenPath} (read it with: cat ${tokenPath})`,
-    )
+    // A container's data path isn't a path on the operator's host. Log the
+    // retrieval command, never the administrator bootstrap credential.
+    const command =
+      tokenPath === '/data/setup-token'
+        ? 'docker compose exec rook cat /data/setup-token'
+        : `cat -- '${tokenPath.replaceAll("'", String.raw`'\''`)}'`
+    consoleLogger('info', `Setup pending. Read the one-time setup token: ${command}`)
   }
   let stopping = false
   const shutdown = (signal: string) => {

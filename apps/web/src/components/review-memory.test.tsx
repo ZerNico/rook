@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import type { Review, ReviewResult } from '@rook/core'
 import { ReviewWorkspace } from './review-workspace'
-import { buildDemoPublication, seedReviews } from '../demo/fixtures'
+import { testPublication, seedReviews } from '../test/reviews'
 import { installBrowserStubs } from '../test/dom'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
@@ -17,7 +17,7 @@ function mount(review: Review, followUpLink?: React.ReactNode) {
     <ReviewWorkspace
       review={review}
       now={NOW}
-      publication={{ data: buildDemoPublication(review), isLoading: false }}
+      publication={{ data: testPublication(review), isLoading: false }}
       tab="findings"
       onTabChange={vi.fn()}
       onViewInDiff={vi.fn()}
@@ -49,7 +49,7 @@ const followUp = (
   findings,
 })
 
-const clean = () => seeded('demo-seed-clean')
+const clean = () => seeded('seed-clean')
 const auto = (over: Partial<NonNullable<Review['autoContinue']>> = {}) => ({
   maxTotalTokens: 400_000,
   usedTokens: 150_000,
@@ -135,7 +135,7 @@ describe('follow-up panel', () => {
 describe('change map', () => {
   it('lists area counts and likely contract paths behind a disclosure', async () => {
     mount(
-      withResult(seeded('demo-seed-clean'), {
+      withResult(seeded('seed-clean'), {
         changeMap: {
           files: 14,
           links: 6,
@@ -169,12 +169,12 @@ describe('automatic continuation panel', () => {
   }
 
   it('is absent for a single-pass review', () => {
-    mount(seeded('demo-seed-incomplete'))
+    mount(seeded('seed-incomplete'))
     expect(screen.queryByRole('region', { name: 'Automatic continuation' })).toBeNull()
   })
 
   it('shows budget, reported spend and state, and offers no manual continue while active', () => {
-    mount(seeded('demo-seed-incomplete', { series, autoContinue: auto() }))
+    mount(seeded('seed-incomplete', { series, autoContinue: auto() }))
     const panel = screen.getByRole('region', { name: 'Automatic continuation' })
     expect(panel.getAttribute('data-auto-continue')).toBe('active')
     expect(within(panel).getByText('150,000')).toBeTruthy()
@@ -185,7 +185,7 @@ describe('automatic continuation panel', () => {
 
   it('reports an unknown spend and a stop as incomplete, and returns the manual continue', () => {
     mount(
-      seeded('demo-seed-incomplete', {
+      seeded('seed-incomplete', {
         series,
         autoContinue: auto({ usedTokens: null, status: 'unknown' }),
       }),
@@ -197,7 +197,7 @@ describe('automatic continuation panel', () => {
   })
 
   it('keeps cancel available on a running budgeted pass', () => {
-    const running = seeded('demo-seed-incomplete', {
+    const running = seeded('seed-incomplete', {
       phase: 'investigating',
       result: undefined,
       series,

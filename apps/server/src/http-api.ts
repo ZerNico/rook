@@ -238,7 +238,8 @@ const handlers = (deps: ApiDeps) => {
       createPreview: ({ payload }) => typed(rook.createPreview(payload)),
       cancel: ({ params }) => typed(rook.cancel(params.id)),
       retry: ({ params }) => typed(rook.retry(params.id)),
-      continueReview: ({ params }) => typed(rook.continueReview(params.id)),
+      continueReview: ({ params, payload }) =>
+        typed(rook.continueReview(params.id, payload.maxTotalTokens)),
       // detectedLimits is not part of the payload schema: only a provider test can set it.
       saveProvider: ({ payload }) => typed(rook.saveProvider(payload)),
       deleteProvider: ({ params }) => typed(rook.deleteProvider(params.id)),
@@ -262,6 +263,8 @@ const handlers = (deps: ApiDeps) => {
         typed(rook.setRepositoryProgress(params.id, payload)),
       setRepositoryFlags: ({ params, payload }) =>
         typed(rook.setRepositoryFlags(params.id, payload.enabled, payload.publish)),
+      setBaseBranches: ({ params, payload }) =>
+        typed(rook.setBaseBranches(params.id, payload.baseBranches)),
       setPathFilters: ({ params, payload }) =>
         typed(rook.setPathFilters(params.id, payload.pathFilters)),
     }),

@@ -1,99 +1,139 @@
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRightIcon, CheckIcon } from 'lucide-react'
+import { ArrowRightIcon, CheckIcon, InboxIcon, ServerIcon, BookMarkedIcon } from 'lucide-react'
+import type { Snapshot } from '@rook/core'
+import { connectedHost } from '../lib/code-host'
 import { statusQuery } from '../lib/queries'
-import { useSnapshot } from '../lib/use-snapshot'
-import { cn } from '../lib/utils'
+import { Button } from './ui/button'
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from './ui/dialog'
 
-type Dest = '/repositories' | '/providers' | '/new'
-
-/** A checklist derived from real server state. Nothing here is a guess or a placeholder. */
-export function GettingStarted() {
-  const status = useQuery(statusQuery)
-  const { data } = useSnapshot()
-  if (!status.data || !data) {
-    return null
+const preference = 'rook:setup-dismissed'
+let dismissedInTab = false
+function showInitially() {
+  try {
+    return localStorage.getItem(preference) !== 'true'
+  } catch {
+    return !dismissedInTab
   }
+}
 
-  const steps: Array<{ title: string; detail: string; done: boolean; to: Dest; cta: string }> = [
+function SetupGuide({
+  connected,
+  hasRepos,
+  hasProvider,
+}: {
+  connected: boolean
+  hasRepos: boolean
+  hasProvider: boolean
+}) {
+  const [open, setOpen] = useState(showInitially)
+  const changeOpen = (next: boolean) => {
+    setOpen(next)
+    if (!next) {
+      dismissedInTab = true
+      try {
+        localStorage.setItem(preference, 'true')
+      } catch {
+        // Dismissal still works for this tab without browser storage.
+      }
+    }
+  }
+  const steps = [
     {
-      title: 'Connect your GitHub App',
-      detail: 'Read access is enough for private reviews.',
-      done: Boolean(status.data.host ?? status.data.github),
+      icon: BookMarkedIcon,
+      title: !connected
+        ? 'Connect a GitHub App'
+        : hasRepos
+          ? 'Repositories synced'
+          : 'Sync repositories',
       to: '/repositories',
-      cta: 'Connect',
+      done: connected && hasRepos,
     },
     {
-      title: 'Add a provider',
-      detail: 'Use an OpenAI-compatible model endpoint.',
-      done: data.providers.length > 0,
+      icon: ServerIcon,
+      title: hasProvider ? 'Model provider added' : 'Add a model provider',
       to: '/providers',
-      cta: 'Add provider',
+      done: hasProvider,
     },
-    {
-      title: 'Sync repositories',
-      detail: 'Import the repositories your GitHub App can access.',
-      done: data.repositories.length > 0,
-      to: '/repositories',
-      cta: 'Sync',
-    },
-    {
-      title: 'Review a pull request',
-      detail: 'Your first review stays private.',
-      done: data.reviews.length > 0,
-      to: '/new',
-      cta: 'New review',
-    },
-  ]
-  const next = steps.findIndex((s) => !s.done)
-  if (next === -1) {
-    return null
-  }
-
+  ] as const
   return (
-    <ol className="m-0 list-none divide-y divide-border rounded-xl border border-border bg-card px-5 shadow-xs">
-      {steps.map((s, i) => (
-        <li
-          key={s.title}
-          className="grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-2 py-4 sm:grid-cols-[auto_1fr_auto]"
-        >
-          <span
-            className={cn(
-              'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[0.7rem] font-medium tnum',
-              s.done
-                ? 'border-success/40 bg-success/10 text-success'
-                : i === next
-                  ? 'border-primary text-primary'
-                  : 'border-border text-muted-foreground',
-            )}
-          >
-            {s.done ? <CheckIcon aria-hidden className="size-3" /> : i + 1}
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className={cn('text-[0.92rem] font-medium', s.done && 'text-muted-foreground')}>
-              {s.title}
-            </p>
-            {i === next && (
-              <p className="mt-0.5 text-[0.84rem] leading-snug text-muted-foreground">{s.detail}</p>
-            )}
-          </div>
-          {!s.done && (i === next || i === 1) && (
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DialogTrigger render={<Button variant="outline" />}>Set up Rook</DialogTrigger>
+      <DialogContent className="max-h-[90dvh] gap-5 overflow-y-auto p-6 sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="pr-6 text-xl font-semibold tracking-tight">
+            Set up Rook
+          </DialogTitle>
+          <DialogDescription>
+            Connect your repositories and a model. You can then turn on automatic reviews or start
+            one privately.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="divide-y divide-border rounded-lg border border-border">
+          {steps.map(({ icon: Icon, title, to, done }) => (
             <Link
-              to={s.to}
+              key={to}
+              to={to}
               search={{}}
-              className={cn(
-                'col-start-2 inline-flex h-8 items-center justify-self-start gap-1.5 rounded-md px-3 text-[0.84rem] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:col-start-3 sm:self-center',
-                i === next
-                  ? 'bg-primary text-primary-foreground hover:bg-primary/85'
-                  : 'border border-border hover:bg-accent',
-              )}
+              onClick={() => changeOpen(false)}
+              className="flex items-center gap-3 p-3 font-medium outline-none first:rounded-t-lg last:rounded-b-lg hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {s.cta}
-              <ArrowRightIcon aria-hidden className="size-3.5" />
+              <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="flex-1">{title}</span>
+              {done ? (
+                <CheckIcon className="size-4 text-success" aria-hidden />
+              ) : (
+                <ArrowRightIcon className="size-4 text-primary" aria-hidden />
+              )}
             </Link>
-          )}
-        </li>
-      ))}
-    </ol>
+          ))}
+        </div>
+        <DialogClose
+          render={<Button variant="ghost" className="justify-self-end text-muted-foreground" />}
+        >
+          Skip for now
+        </DialogClose>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function EmptyInbox({ snapshot, picking }: { snapshot: Snapshot; picking: boolean }) {
+  const status = useQuery(statusQuery)
+  const connected = Boolean(connectedHost(status.data))
+  const hasRepos = snapshot.repositories.length > 0
+  const hasProvider = snapshot.providers.length > 0
+  const ready = connected && hasRepos && hasProvider
+  const enabled = snapshot.repositories.filter((r) => r.enabled).length
+  return (
+    <div className="mx-auto flex max-w-sm flex-col items-center gap-3 px-4 py-[clamp(2rem,10vh,7rem)] text-center">
+      <InboxIcon className="mb-1 size-8 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+      <h2 className="text-xl font-semibold tracking-tight">No reviews yet</h2>
+      <p className="text-sm leading-relaxed text-pretty text-muted-foreground">
+        {!ready
+          ? 'Your reviews will appear here.'
+          : enabled > 0
+            ? `Automatic reviews are on for ${enabled} ${enabled === 1 ? 'repository' : 'repositories'}. Eligible pull requests will appear here.`
+            : 'Start a private review or choose which repositories Rook reviews automatically.'}
+      </p>
+      <div className="mt-2">
+        {ready ? (
+          <Button variant="outline" render={<Link to="/repositories" search={{}} />}>
+            {enabled > 0 ? 'Manage repositories' : 'Set up automatic reviews'}
+          </Button>
+        ) : !picking && status.data ? (
+          <SetupGuide connected={connected} hasRepos={hasRepos} hasProvider={hasProvider} />
+        ) : null}
+      </div>
+    </div>
   )
 }

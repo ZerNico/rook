@@ -1,5 +1,5 @@
 // Browser-safe response schemas. Keep them on their own subpath: the repository
-// tools and demo only need the domain types, not the HTTP or schema runtimes.
+// tools only need the domain types, not the HTTP or schema runtimes.
 import { Schema as S } from 'effect'
 
 const list = <A extends S.Top>(item: A) => S.mutable(S.Array(item))
@@ -124,6 +124,8 @@ const progress = {
 export const Progress = S.Struct(progress)
 export const Activity = S.Struct({ ...progress, at: S.String, id: count })
 export const Repository = S.Struct({
+  automaticSince: optionalString,
+  baseBranches: S.optionalKey(list(S.String)),
   progressChecks: S.optionalKey(S.Boolean),
   progressComment: S.optionalKey(S.Boolean),
   summaryDisabled: S.optionalKey(S.Boolean),
@@ -145,6 +147,10 @@ export const PullStatus = S.Struct({
   baseSha: S.String,
 })
 export const PullRequest = S.Struct({
+  defaultBranch: optionalString,
+  labels: S.optionalKey(list(S.String)),
+  // Immutable creation time on the host. Absent on older saved reviews.
+  createdAt: optionalString,
   authorId,
   number: count,
   title: S.String,

@@ -9,7 +9,7 @@ import {
   findingText,
   suggestionCode,
 } from './finding-pager'
-import { SCENARIOS } from '../demo/fixtures'
+import { SCENARIOS } from '../test/reviews'
 import { parseDiff } from '../lib/diff'
 import { findingKey } from '../lib/review'
 import { installBrowserStubs } from '../test/dom'

@@ -147,7 +147,7 @@ function InboxWorkspace({ picking }: { picking: boolean }) {
         onboarding={onboarding}
         list={showList ? <ReviewListPane {...pane} /> : null}
       >
-        {showDetail && (picking ? <ReviewHome /> : <Outlet />)}
+        {showDetail && (picking ? <ReviewHome picking /> : <Outlet />)}
       </ReviewDesk>
       {picking && <Outlet />}
     </>

@@ -5,7 +5,7 @@ Rook is one deployable application with three entry points and four libraries. A
 | Package | Owns | Internal dependencies |
 | --- | --- | --- |
 | `apps/server` | Application lifetime, HTTP handlers, authentication, SQLite, polling, review queue and publication decisions | `api`, `core`, `github`, `reviewer` |
-| `apps/web` | React screens, TanStack Router and Query, subscriptions and the in-memory demo | `api`, `core` |
+| `apps/web` | React screens, TanStack Router and Query, live subscriptions | `api`, `core` |
 | `apps/cli` | Local review, config inspection and provider checks without a running server | `reviewer`, `core` |
 | `packages/core` | Shared domain data, model-limit resolution, coverage checks and walkthrough grouping | None |
 | `packages/api` | HTTP methods, paths, request and response schemas, error status mapping, stream frames and OpenAPI export | `core` |
@@ -16,7 +16,7 @@ Rook is one deployable application with three entry points and four libraries. A
 
 A finding, a review result and a provider profile mean the same thing in the browser, CLI and server. `@rook/core/schemas` defines these records with Effect Schema. The default `@rook/core` entry exports their inferred types and small pure helpers; type-only imports do not load the schema runtime. Keep Git, Node I/O, React, SQL, credentials and model SDKs out of this package.
 
-An operation like `saveProvider` has different constraints from a public `Provider` record: it can receive a secret but must never return it. That is why request types and endpoint declarations live in `@rook/api`. `@rook/reviewer` and `@rook/github` never need to know about HTTP routes. The browser builds its client lazily, and the demo never needs the API transport.
+An operation like `saveProvider` has different constraints from a public `Provider` record: it can receive a secret but must never return it. That is why request types and endpoint declarations live in `@rook/api`. `@rook/reviewer` and `@rook/github` never need to know about HTTP routes. The browser builds its client lazily.
 
 ## Where changes belong
 

@@ -6,6 +6,8 @@ import { canContinue, seriesModel } from '../lib/series'
 import { formatCount, shortSha } from '../lib/format'
 import { ConfirmDialog } from './confirm-dialog'
 import { Button } from './ui/button'
+import { AutoContinueField } from './auto-continue-field'
+import { parseTotalTokens } from '../lib/auto-continue'
 import { AutoContinuePanel } from './auto-continue-panel'
 
 export interface SeriesNav {
@@ -26,11 +28,14 @@ export function SeriesPanel({
   review: Review
   totalLines?: number
   nav?: SeriesNav
-  onContinue?: () => void
+  onContinue?: (maxTotalTokens?: number) => void
   pending?: boolean
   disabled?: boolean
 }) {
   const [confirm, setConfirm] = useState(false)
+  const [budget, setBudget] = useState<string>()
+  const parsed = budget === undefined ? undefined : parseTotalTokens(budget)
+  const maxTotalTokens = parsed && 'value' in parsed ? parsed.value : undefined
   const model = seriesModel(review)
   const series = review.series
   const auto = review.autoContinue?.status === 'active'
@@ -59,9 +64,13 @@ export function SeriesPanel({
         </p>
         {!auto && !series.nextId && (
           <p className="mt-1 text-[.83rem] text-muted-foreground">
-            {review.result?.diagnostics?.stops.some((s) => s.code === 'tokens')
-              ? 'This pass reached its investigation budget.'
-              : 'Some changes need another look.'}
+            {review.result?.diagnostics?.stops.some(
+              (s) => s.stage === 'investigation' && s.code === 'requests',
+            )
+              ? 'Investigation reached its request limit.'
+              : review.result?.diagnostics?.stops.some((s) => s.code === 'tokens')
+                ? 'This pass reached its investigation budget.'
+                : 'Some changes need another look.'}
           </p>
         )}
       </div>
@@ -71,7 +80,10 @@ export function SeriesPanel({
           <Button
             size="sm"
             disabled={disabled || pending}
-            onClick={() => setConfirm(true)}
+            onClick={() => {
+              setBudget(undefined)
+              setConfirm(true)
+            }}
             className="@max-sm/detail:w-full @max-sm/detail:h-10"
           >
             <StepForwardIcon data-icon="inline-start" />
@@ -82,15 +94,31 @@ export function SeriesPanel({
             onOpenChange={setConfirm}
             title="Continue this review?"
             description={`Review the remaining changes at ${shortSha(review.pr.headSha)} with a fresh budget.`}
-            confirmLabel="Start another pass"
+            confirmLabel={budget === undefined ? 'Start another pass' : 'Continue automatically'}
+            confirmDisabled={budget !== undefined && maxTotalTokens === undefined}
             pending={pending}
             onConfirm={() => {
-              onContinue?.()
+              onContinue?.(maxTotalTokens)
               setConfirm(false)
             }}
           >
+            {series.pass < 31 && (
+              <AutoContinueField
+                resuming
+                enabled={budget !== undefined}
+                onEnabledChange={(enabled) => setBudget(enabled ? '' : undefined)}
+                text={budget ?? ''}
+                onTextChange={setBudget}
+                parsed={parsed}
+                perPass={undefined}
+                perPassState="unavailable"
+                host={review.model}
+              />
+            )}
             <p className="text-sm text-muted-foreground">
-              Your provider may charge for this pass. Nothing is posted to GitHub.
+              Your provider may charge for this pass
+              {budget !== undefined ? ' and each additional pass' : ''}. Nothing is posted to
+              GitHub.
             </p>
           </ConfirmDialog>
         </>

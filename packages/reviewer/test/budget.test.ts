@@ -7,6 +7,7 @@ import type { ChatRequest, Json, Script, ScriptReply } from '../../../evals/scri
 import { reviewWith, runEffect } from '../src/index'
 import { defaultBudget } from '../src/policy'
 import {
+  ADAPTIVE_SHARE,
   FINAL_OUTPUT,
   INITIAL_GROWTH,
   INVESTIGATION_SHARE,
@@ -19,6 +20,7 @@ import {
   hardCeiling,
   fairShare,
   investigationCeiling,
+  lateCandidates,
   roundStop,
   verificationReserve,
 } from '../src/schedule'
@@ -294,9 +296,10 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.findings.map((f) => f.path)).toEqual(['src/mod5.ts'])
     const d = result.diagnostics!
     expect(d.stages.verification.requests).toBeGreaterThanOrEqual(1)
-    expect(d.stages.investigation.requests).toBeLessThanOrEqual(
-      Math.floor(16 * INVESTIGATION_SHARE),
-    )
+    // Later parts may reclaim verification headroom, but never what the known
+    // candidate and the minimum expected late candidates need.
+    const held = verificationReserve({ ...defaultBudget, ...TIGHT }, 1 + 2, 0).requests
+    expect(d.stages.investigation.requests).toBeLessThanOrEqual(16 - held)
     expect(d.stops.every((s) => s.stage === 'investigation')).toBe(true)
   })
 
@@ -447,9 +450,16 @@ describe('size-aware defaults', () => {
     expect(sizePass(defaultBudget, 443_000, 319, adaptiveKeys)).toMatchObject({
       maxTokens: 2_000_000,
       maxToolCalls: 200,
-      maxRequests: 100,
+      maxRequests: 200,
       wallSeconds: 1500,
     })
+    expect(sizePass(defaultBudget, 442_832, 319, adaptiveKeys, 28_672)).toMatchObject({
+      maxTokens: 4_000_000,
+      maxRequests: 240,
+      maxToolCalls: 200,
+      wallSeconds: 1500,
+    })
+    expect(sizePass(defaultBudget, 3000, 6, adaptiveKeys, 4096)).toMatchObject(standardPass)
     const operator = { ...defaultBudget, maxRequests: 12, maxTokens: 90_000, wallSeconds: 50 }
     expect(sizePass(operator, 443_000, 319, adaptiveKeys)).toEqual(operator)
     expect(sizePass(defaultBudget, 250_000, 50, ['maxTokens'])).toEqual({
@@ -469,5 +479,40 @@ describe('size-aware defaults', () => {
     const reserve = verificationReserve(limits, 5, 50_000)
     expect(protectedPool.tokens + reserve.tokens).toBeLessThanOrEqual(hard.tokens)
     expect(protectedPool.deadline + reserve.ms).toBeLessThanOrEqual(hard.deadline)
+  })
+  it('releases requests and tool calls past the initial share when parts need more context', () => {
+    // Reported large run: 77 groups, stuck at the 65-request share after 34
+    // groups and 3 candidates while verification headroom sat unused.
+    const limits = {
+      ...defaultBudget,
+      maxRequests: 100,
+      maxToolCalls: 200,
+      maxTokens: 2_000_000,
+      wallSeconds: 1500,
+      maxVerifications: 6,
+    }
+    const initial = investigationCeiling(limits, 0, 50_000)
+    const hard = hardCeiling(limits, 0)
+    expect(initial.requests).toBe(65)
+    const late = lateCandidates(3, 34, 43)
+    expect(late).toBe(4)
+    const pool = adaptivePool(initial, hard, limits, 3, 50_000, late)
+    const reserve = verificationReserve(limits, 3 + late, 50_000)
+    expect(pool.requests).toBe(Math.floor(100 * ADAPTIVE_SHARE))
+    expect(pool.requests + reserve.requests).toBeLessThanOrEqual(hard.requests)
+    expect(pool.toolCalls).toBeGreaterThan(initial.toolCalls)
+    expect(pool.toolCalls + reserve.toolCalls).toBeLessThanOrEqual(hard.toolCalls)
+    expect(pool.tokens + reserve.tokens).toBeLessThanOrEqual(hard.tokens)
+    // A quiet start still holds the expected reserve; a high measured rate holds more.
+    expect(lateCandidates(0, 10, 60)).toBe(2)
+    const small = { ...limits, maxRequests: 20, maxToolCalls: 40 }
+    const smallHard = hardCeiling(small, 0)
+    const smallInitial = investigationCeiling(small, 0, 50_000)
+    const busy = adaptivePool(smallInitial, smallHard, small, 4, 50_000, lateCandidates(4, 2, 8))
+    expect(busy.requests + verificationReserve(small, 6, 50_000).requests).toBeLessThanOrEqual(20)
+    expect(busy.requests).toBeGreaterThanOrEqual(smallInitial.requests)
+    // Never lowers the original pool.
+    const none = adaptivePool(initial, hard, { ...limits, maxRequests: 4 }, 0, 50_000)
+    expect(none.requests).toBeGreaterThanOrEqual(initial.requests)
   })
 })

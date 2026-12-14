@@ -7,15 +7,11 @@ import type {
   ReviewResult,
 } from '@rook/core'
 
-/**
- * Demo-only fixtures. They live in their own module, are only imported by the /demo route,
- * and never touch the network. Production screens never import from here.
- */
-
-export type ScenarioId = 'regression' | 'clean' | 'provider-failure'
+/** Synthetic review data shared by component and browser tests. */
+export type ScenarioId = 'regression' | 'clean'
 
 export interface ScriptStep {
-  /** Virtual milliseconds after the run starts. */
+  /** Milliseconds after the run starts. */
   at: number
   phase: Phase
   message: string
@@ -26,9 +22,6 @@ export interface ScriptStep {
 }
 
 export interface Scenario {
-  id: ScenarioId
-  label: string
-  blurb: string
   pr: Omit<PullRequest, 'number'> & { number: number }
   repo: string
   diff: string
@@ -243,9 +236,6 @@ const INVESTIGATE: Array<ScriptStep> = [
 
 export const SCENARIOS: Record<ScenarioId, Scenario> = {
   regression: {
-    id: 'regression',
-    label: 'Regression',
-    blurb: 'A lookup starts returning null. An unchanged caller dereferences it.',
     repo: 'northwind/ledger',
     pr: {
       ...BASE_PR,
@@ -303,9 +293,6 @@ export const SCENARIOS: Record<ScenarioId, Scenario> = {
     outcome: { phase: 'completed', result: REGRESSION_RESULT },
   },
   clean: {
-    id: 'clean',
-    label: 'Guarded caller',
-    blurb: 'The same change, but every caller already checks for null. Rook should stay quiet.',
     repo: 'northwind/ledger',
     pr: {
       ...BASE_PR,
@@ -349,47 +336,6 @@ export const SCENARIOS: Record<ScenarioId, Scenario> = {
     ],
     outcome: { phase: 'completed', result: CLEAN_RESULT },
   },
-  'provider-failure': {
-    id: 'provider-failure',
-    label: 'Provider failure',
-    blurb:
-      'The model endpoint rate-limits and then times out. The run fails loudly; it is never called clean.',
-    repo: 'northwind/ledger',
-    pr: {
-      ...BASE_PR,
-      number: 485,
-      head: 'chore/invoice-rounding',
-      title: 'Round invoice totals to the currency minor unit',
-      url: 'https://github.com/northwind/ledger/pull/485',
-    },
-    diff: STORE_DIFF,
-    policy: ['AGENTS.md (root): Money values are integers in minor units.'],
-    steps: [
-      ...PREP,
-      ...INVESTIGATE.slice(0, 4),
-      {
-        at: 11_000,
-        phase: 'investigating',
-        message: 'Provider returned 429, retrying in 6s (attempt 1 of 3)',
-      },
-      {
-        at: 17_000,
-        phase: 'investigating',
-        message: 'Waiting for provider: rate limit has not cleared',
-      },
-      {
-        at: 21_000,
-        phase: 'investigating',
-        message: 'Provider returned 429, retrying in 12s (attempt 2 of 3)',
-      },
-      { at: 30_000, phase: 'failed', message: 'Provider did not respond within the run budget' },
-    ],
-    outcome: {
-      phase: 'failed',
-      error:
-        'The model provider did not respond within the run budget (60s). Nothing was published, and this is not a clean review.',
-    },
-  },
 }
 
 const MIN = 60_000
@@ -422,7 +368,7 @@ index 0a1b2c3..4d5e6f7 100644
  }
 `
 
-/** Historical runs shown when the demo opens, so the list is not empty and states are comparable. */
+/** Regression, clean and incomplete reviews for the inbox. */
 export function seedReviews(now: number): Array<{ review: Review; scenario: ScenarioId }> {
   const out: Array<{ review: Review; scenario: ScenarioId }> = []
 
@@ -448,10 +394,10 @@ export function seedReviews(now: number): Array<{ review: Review; scenario: Scen
 
   out.push(
     {
-      review: done('demo-seed-regression', 'regression', 22 * MIN, 28_000),
+      review: done('seed-regression', 'regression', 22 * MIN, 28_000),
       scenario: 'regression',
     },
-    { review: done('demo-seed-clean', 'clean', 3 * 60 * MIN, 24_000), scenario: 'clean' },
+    { review: done('seed-clean', 'clean', 3 * 60 * MIN, 24_000), scenario: 'clean' },
   )
 
   const start = now - 26 * 60 * MIN
@@ -502,7 +448,7 @@ export function seedReviews(now: number): Array<{ review: Review; scenario: Scen
   out.push({
     scenario: 'regression',
     review: {
-      id: 'demo-seed-incomplete',
+      id: 'seed-incomplete',
       repo: 'northwind/ledger',
       pr: {
         number: 471,
@@ -579,9 +525,9 @@ export function seedReviews(now: number): Array<{ review: Review; scenario: Scen
 
 /**
  * Mirrors the shape of the real publication plan (summary marker, status line, walkthrough table,
- * coverage and commit footer). Demo-only; the server renders the real one.
+ * coverage and commit footer). Test only; the server renders the real one.
  */
-export function buildDemoPublication(review: Review): Publication | undefined {
+export function testPublication(review: Review): Publication | undefined {
   const r = review.result
   if (!r) {
     return undefined

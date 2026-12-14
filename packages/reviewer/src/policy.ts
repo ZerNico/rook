@@ -1,6 +1,8 @@
 // Effective review policy, resolved from the trusted base revision only. Pure: callers supply file
 // contents read from Git. Sources are applied in order: built-ins, CodeRabbit adapter, `.rook.yaml`.
 // Repository sources may narrow access and reduce budgets, never widen them.
+import type { PullRequest } from '@rook/core'
+import { RE2JS } from 're2js'
 import { minimatch } from 'minimatch'
 import { parseDocument } from 'yaml'
 
@@ -29,9 +31,9 @@ export interface Budget {
 // smaller changes and can only reduce the trusted per-pass caps.
 export const defaultBudget: Budget = {
   wallSeconds: 1500,
-  maxRequests: 100,
+  maxRequests: 240,
   maxToolCalls: 200,
-  maxTokens: 2_000_000,
+  maxTokens: 4_000_000,
   maxVerifications: 6,
   maxFindings: 10,
   maxFiles: 400,
@@ -260,6 +262,128 @@ const parseYamlStrict = (text: string): { value?: YamlValue; error?: string } =>
   return isYamlValue(value) ? { value } : { error: 'unsupported YAML value type' }
 }
 
+const branchKey = 'reviews.auto_review.base_branches'
+
+/** Branch names and config are untrusted. Never pass these patterns to native RegExp. */
+export function branchMatcher(patterns: unknown) {
+  if (!Array.isArray(patterns) || patterns.length > 32) {
+    return undefined
+  }
+  const compiled: Array<RE2JS> = []
+  let size = 0
+  for (const pattern of patterns) {
+    if (
+      typeof pattern !== 'string' ||
+      !pattern.trim() ||
+      pattern.length > 256 ||
+      /[\r\n]/.test(pattern)
+    ) {
+      return undefined
+    }
+    try {
+      const re = RE2JS.compile(pattern)
+      size += re.programSize()
+      if (size > 4096) {
+        return undefined
+      }
+      compiled.push(re)
+    } catch {
+      return undefined
+    }
+  }
+  return (branch: string) => compiled.some((re) => re.test(branch))
+}
+
+const autoKey = 'reviews.auto_review'
+const labelKey = `${autoKey}.labels`
+const userKey = `${autoKey}.ignore_usernames`
+const titleKey = `${autoKey}.ignore_title_keywords`
+
+function filterTerms(config: Yaml, key: string): Array<string> | undefined {
+  const items = get(config, key)
+  if (items === undefined) {
+    return []
+  }
+  if (
+    !Array.isArray(items) ||
+    items.length > 100 ||
+    !items.every(
+      (item): item is string =>
+        typeof item === 'string' &&
+        item.length <= 256 &&
+        !!item.trim() &&
+        (key !== labelKey || item.trim() !== '!'),
+    )
+  ) {
+    return undefined
+  }
+  return items.map((item) => item.trim())
+}
+
+// Literal keywords, with word boundaries only on word-character edges.
+function hasKeyword(title: string, word: string) {
+  const text = title.toLowerCase()
+  const keyword = word.toLowerCase()
+  const left = /^\w/.test(keyword)
+  const right = /\w$/.test(keyword)
+  for (let i = text.indexOf(keyword); i >= 0; i = text.indexOf(keyword, i + 1)) {
+    if (
+      (!left || i === 0 || !/\w/.test(text.charAt(i - 1))) &&
+      (!right || !/\w/.test(text.charAt(i + keyword.length)))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/** Preflight before enqueueing. Only the pinned target supplies these rules.
+ * Nothing in YAML can turn on a repository, publishing, forks or drafts. */
+export function automaticRules(text?: string) {
+  const parsed = text === undefined ? {} : parseYamlStrict(text)
+  const config = parsed.value ?? {}
+  if (
+    parsed.error ||
+    !isRecord(config) ||
+    (config.version !== undefined && config.version !== 2 && config.version !== 3)
+  ) {
+    throw new Error('Invalid automatic review configuration')
+  }
+  const labels = filterTerms(config, labelKey)
+  const authors = config.version === 3 ? [] : filterTerms(config, userKey)
+  const keywords = config.version === 3 ? [] : filterTerms(config, titleKey)
+  if (!labels || !authors || !keywords) {
+    throw new Error('Invalid automatic review filters')
+  }
+  const included = labels.filter((l) => !l.startsWith('!'))
+  const excluded = labels.filter((l) => l.startsWith('!')).map((l) => l.slice(1))
+  const branches = branchMatcher(get(config, branchKey))
+  const enabled = get(config, `${autoKey}.enabled`)
+  const disabled = enabled !== undefined && enabled !== true && enabled !== 'true'
+  return (
+    pr: Pick<PullRequest, 'base' | 'defaultBranch' | 'author' | 'labels' | 'title'>,
+    override?: (base: string) => boolean,
+  ) => {
+    if (
+      disabled ||
+      !pr.defaultBranch ||
+      (pr.base !== pr.defaultBranch && !(override ?? branches)?.(pr.base))
+    ) {
+      return false
+    }
+    if (authors.includes(pr.author) || keywords.some((k) => hasKeyword(pr.title, k))) {
+      return false
+    }
+    if (labels.length && !pr.labels) {
+      return false
+    }
+    return (
+      !excluded.some((l) => pr.labels?.includes(l)) &&
+      (!included.length || included.some((l) => pr.labels?.includes(l)))
+    )
+  }
+}
+
 /** Operator path filters use the same positive/!negative grammar as CodeRabbit.
  * Invalid settings fail closed and never get echoed into diagnostics. */
 export const pathFiltersError = (filters: ReadonlyArray<string>): string | undefined => {
@@ -370,6 +494,30 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
   setting('profile', v3 ? 'reviews.behavior.profile' : 'reviews.profile', ['chill', 'assertive'])
   setting('autoReview', 'reviews.auto_review.enabled')
   setting('drafts', 'reviews.auto_review.drafts')
+  for (const key of v3 ? [labelKey] : [labelKey, userKey, titleKey]) {
+    handled.add(key)
+    if (get(config, key) !== undefined) {
+      const terms = filterTerms(config, key)
+      if (terms) {
+        b.settings.push({ key, value: JSON.stringify(terms), source })
+      } else {
+        b.warnings.push(`${source}: invalid ${key}; automatic reviews blocked`)
+      }
+    }
+  }
+  handled.add(branchKey)
+  const branches = get(config, branchKey)
+  if (branches !== undefined) {
+    if (branchMatcher(branches)) {
+      b.settings.push({
+        key: 'baseBranches',
+        value: JSON.stringify(branches),
+        source: `${source} ${branchKey}`,
+      })
+    } else {
+      b.warnings.push(`${source}: ignored invalid ${branchKey}; no additional branches selected`)
+    }
+  }
   // Publication preferences can restrict output. Only an operator can
   // authorize PR body edits; repository YAML is never write permission.
   if (v3) {

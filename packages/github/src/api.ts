@@ -6,6 +6,7 @@ import { reportProgress } from './progress'
 import { publish } from './publish'
 import { publication } from './render'
 import { connect, pulls, pullStatus, repositories } from './repos'
+import { reviewConfig } from './review-config'
 import { withSnapshot } from './snapshot'
 import type { AppConfig } from './validate'
 
@@ -21,6 +22,7 @@ export function createGitHub(overrides: Partial<Deps> = {}): GitHubApi {
   return {
     connect: (config, fresh) => connect(ctx, config, fresh),
     repositories: (config) => repositories(ctx, config),
+    reviewConfig: (config, repo, baseSha) => reviewConfig(ctx, config, repo, baseSha),
     pulls: (config, repo) => pulls(ctx, config, repo),
     pullStatus: (config, repo, number) => pullStatus(ctx, config, repo, number),
     withSnapshot: (config, repo, pr, signal, run) =>

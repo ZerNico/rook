@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { Review } from '@rook/core'
 import { ReviewWorkspace } from './review-workspace'
 import type { ReviewActions, SeriesViewState, WorkspaceTab } from './review-workspace'
-import { REGRESSION_RESULT, seedReviews, buildDemoPublication } from '../demo/fixtures'
+import { REGRESSION_RESULT, seedReviews, testPublication } from '../test/reviews'
 import { parseDiff } from '../lib/diff'
 import { installBrowserStubs } from '../test/dom'
 
@@ -40,7 +40,7 @@ function mount(review: Review, nav?: Parameters<typeof ReviewWorkspace>[0]['seri
     <ReviewWorkspace
       review={review}
       now={NOW}
-      publication={{ data: buildDemoPublication(review), isLoading: false }}
+      publication={{ data: testPublication(review), isLoading: false }}
       tab="findings"
       onTabChange={vi.fn()}
       onViewInDiff={vi.fn()}
@@ -59,7 +59,7 @@ afterEach(() => {
 
 describe('review series', () => {
   it('shows whole-series totals apart from this pass’s results', () => {
-    mount(seeded('demo-seed-incomplete', { series: series() }))
+    mount(seeded('seed-incomplete', { series: series() }))
     const panel = screen.getByRole('region', { name: 'Review series' })
     expect(within(panel).getByText('61 files remaining')).toBeTruthy()
     expect(panel.textContent).toContain('113 of 174 files reviewed')
@@ -67,13 +67,10 @@ describe('review series', () => {
   })
 
   it('links to the neighbouring passes the route provides', () => {
-    mount(
-      seeded('demo-seed-incomplete', { series: series({ nextId: 'pass-3', canContinue: false }) }),
-      {
-        previous: <a href="/reviews/pass-1">Previous pass</a>,
-        next: <a href="/reviews/pass-3">Next pass</a>,
-      },
-    )
+    mount(seeded('seed-incomplete', { series: series({ nextId: 'pass-3', canContinue: false }) }), {
+      previous: <a href="/reviews/pass-1">Previous pass</a>,
+      next: <a href="/reviews/pass-3">Next pass</a>,
+    })
     expect(screen.getByRole('link', { name: 'Next pass' }).getAttribute('href')).toBe(
       '/reviews/pass-3',
     )
@@ -81,7 +78,7 @@ describe('review series', () => {
   })
 
   it('asks before spending: cancelling the confirmation starts nothing', async () => {
-    const actions = mount(seeded('demo-seed-incomplete', { series: series() }))
+    const actions = mount(seeded('seed-incomplete', { series: series() }))
     fireEvent.click(screen.getByRole('button', { name: 'Continue review' }))
     expect(await screen.findByText('Continue this review?')).toBeTruthy()
     expect(screen.getByText(/Review the remaining changes at/)).toBeTruthy()
@@ -97,7 +94,7 @@ describe('review series', () => {
   })
 
   it('continues only after confirmation, and exactly once', async () => {
-    const actions = mount(seeded('demo-seed-incomplete', { series: series() }))
+    const actions = mount(seeded('seed-incomplete', { series: series() }))
     fireEvent.click(screen.getByRole('button', { name: 'Continue review' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Start another pass', hidden: true }))
     await waitFor(() => expect(screen.queryByText('Continue this review?')).toBeNull())
@@ -105,8 +102,23 @@ describe('review series', () => {
     expect(actions.retry).not.toHaveBeenCalled()
   })
 
+  it('requires an explicit new budget when resuming automatically', async () => {
+    const actions = mount(seeded('seed-incomplete', { series: series() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue review' }))
+    fireEvent.click(
+      await screen.findByRole('switch', { name: 'Continue automatically', hidden: true }),
+    )
+    const confirm = screen.getByRole('button', { name: 'Continue automatically', hidden: true })
+    expect(confirm.hasAttribute('disabled')).toBe(true)
+    fireEvent.change(screen.getByLabelText('Total token budget'), {
+      target: { value: '4,500,000' },
+    })
+    fireEvent.click(confirm)
+    expect(actions.continueReview).toHaveBeenCalledWith(4_500_000)
+  })
+
   it('keeps starting over distinct from continuing', async () => {
-    const actions = mount(seeded('demo-seed-incomplete', { series: series() }))
+    const actions = mount(seeded('seed-incomplete', { series: series() }))
     expect(screen.queryByRole('button', { name: 'Re-run' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Review options' }))
     fireEvent.click(await screen.findByText('Start over'))
@@ -119,14 +131,14 @@ describe('review series', () => {
   })
 
   it('offers no continuation when the server says the series cannot continue', () => {
-    mount(seeded('demo-seed-incomplete', { series: series({ canContinue: false }) }))
+    mount(seeded('seed-incomplete', { series: series({ canContinue: false }) }))
     expect(screen.queryByRole('button', { name: 'Continue review' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Review options' }))
     expect(screen.getByText('Start over')).toBeTruthy()
   })
 
   it('treats an older incomplete run without a series as a normal re-run', () => {
-    mount(seeded('demo-seed-incomplete'))
+    mount(seeded('seed-incomplete'))
     expect(screen.queryByRole('region', { name: 'Review series' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Continue review' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Review options' }))
@@ -135,7 +147,7 @@ describe('review series', () => {
 
   it('does not call a pass clean when earlier passes had findings', () => {
     mount(
-      seeded('demo-seed-clean', {
+      seeded('seed-clean', {
         series: series({ completedFiles: 174, canContinue: false, priorFindings: 2 }),
       }),
     )
@@ -148,7 +160,7 @@ describe('review series', () => {
 
   it('still calls a final pass clean when no pass found anything', () => {
     mount(
-      seeded('demo-seed-clean', {
+      seeded('seed-clean', {
         series: series({ completedFiles: 174, canContinue: false, priorFindings: 0 }),
       }),
     )
@@ -169,7 +181,7 @@ index 1a2b3c4..5d6e7f8 100644
 
 /** A completed final pass with nothing new, plus the whole review's files and findings. */
 function finalPass(over: Partial<Review> = {}): Review {
-  return seeded('demo-seed-clean', {
+  return seeded('seed-clean', {
     series: series({ completedFiles: 174, canContinue: false, priorFindings: 1 }),
     ...over,
   })
@@ -200,7 +212,7 @@ function mountSeries(
     <ReviewWorkspace
       review={review}
       now={NOW}
-      publication={{ data: buildDemoPublication(review), isLoading: false }}
+      publication={{ data: testPublication(review), isLoading: false }}
       tab={tab}
       onTabChange={onTabChange}
       onViewInDiff={onViewInDiff}
@@ -291,7 +303,7 @@ describe('completed series view', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'No issues found' })).toBeTruthy()
   })
   it('keeps earlier findings and the full diff visible when a continuation is incomplete', () => {
-    const r = seeded('demo-seed-incomplete', {
+    const r = seeded('seed-incomplete', {
       series: series({
         completedFiles: 305,
         totalFiles: 319,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   activityNotice,
   normalizeActivity,
+  phaseCounts,
   countLabel,
   countShort,
   progressCount,
@@ -17,6 +18,8 @@ const f = (severity: 'critical' | 'major' | 'minor', path: string, line: number)
   path,
   line,
 })
+
+const files = (completed: number) => ({ files: { completed, total: 319 } })
 
 describe('review helpers', () => {
   it('only reports a count when the latest activity has a real one', () => {
@@ -35,6 +38,58 @@ describe('review helpers', () => {
       activity: [act(1, 1, 'verifying', 'a', { completed: 5, total: 5 })],
     })
     expect(progressCount(done)).toBeUndefined()
+  })
+
+  it('keeps the newest real counters through tool and note rows that carry none', () => {
+    const review = makeReview({
+      phase: 'investigating',
+      activity: [
+        act(1, 1, 'investigating', 'Investigating part 12 of 77', {
+          ...files(75),
+          completed: 11,
+          total: 77,
+        }),
+        act(2, 2, 'investigating', 'Read', { tool: 'readFile', path: 'a.ts' }),
+        act(3, 3, 'investigating', 'Search', { tool: 'searchCode' }),
+        act(4, 4, 'investigating', 'Part 12: checked 4 of 5 file entries'),
+      ],
+    })
+    expect(progressCount(review)).toEqual({ completed: 75, total: 319, kind: 'files' })
+    expect(phaseCounts(review).units).toEqual({ completed: 11, total: 77, kind: 'groups' })
+    // A newer counter replaces it, even with tool rows in between.
+    const next = {
+      ...review,
+      activity: [
+        ...review.activity,
+        act(5, 5, 'investigating', 'Investigating part 13 of 77', {
+          ...files(80),
+          completed: 12,
+          total: 77,
+        }),
+        act(6, 6, 'investigating', 'Read', { tool: 'readFile', path: 'b.ts' }),
+      ],
+    }
+    expect(progressCount(next)).toEqual({ completed: 80, total: 319, kind: 'files' })
+    expect(phaseCounts(next).units?.completed).toBe(12)
+  })
+
+  it('skips a malformed newer counter for the last valid one and never borrows another phase', () => {
+    const review = makeReview({
+      phase: 'investigating',
+      activity: [
+        act(1, 1, 'investigating', 'ok', { files: { completed: 10, total: 319 } }),
+        act(2, 2, 'investigating', 'bad', { files: { completed: 400, total: 319 } }),
+      ],
+    })
+    expect(progressCount(review)?.completed).toBe(10)
+    const verifying = makeReview({
+      phase: 'verifying',
+      activity: [
+        act(1, 1, 'investigating', 'ok', { files: { completed: 319, total: 319 } }),
+        act(2, 2, 'verifying', 'Checking'),
+      ],
+    })
+    expect(progressCount(verifying)).toBeUndefined()
   })
 
   it('prefers checked files over an all-or-nothing group counter on new activity', () => {

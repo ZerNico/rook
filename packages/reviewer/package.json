@@ -11,6 +11,7 @@
     "@rook/core": "workspace:*",
     "effect": "catalog:",
     "minimatch": "10.2.6",
+    "re2js": "2.11.0",
     "yaml": "2.9.1"
   }
 }

@@ -94,6 +94,26 @@ describe('buildTimeline', () => {
     expect(notes.map((e) => e.kind === 'note' && e.count?.completed)).toEqual([0, 2])
   })
 
+  it('keeps the phase counters through later rows without one and tallies tools alone', () => {
+    const review = makeReview({
+      phase: 'investigating',
+      activity: [
+        act(1, 1, 'investigating', 'Investigating part 2 of 77', {
+          files: { completed: 75, total: 319 },
+          completed: 1,
+          total: 77,
+        }),
+        act(2, 2, 'investigating', 'Read', { tool: 'readFile', path: 'a.ts' }),
+        act(3, 3, 'investigating', 'Part 2: checked 3 of 4 file entries'),
+      ],
+    })
+    const inv = buildTimeline(review, NOW).groups.find((g) => g.key === 'investigating')!
+    expect(inv.counts.files).toEqual({ completed: 75, total: 319, kind: 'files' })
+    expect(inv.counts.units).toEqual({ completed: 1, total: 77, kind: 'groups' })
+    expect(inv.summary).toBe('1 read · 75 of 319 files')
+    expect(inv.tally).toBe('1 read')
+  })
+
   it('does not treat the last investigation group as a finished phase', () => {
     const review = makeReview({
       phase: 'investigating',

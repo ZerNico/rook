@@ -38,6 +38,9 @@ export const pr = (
   extra: Partial<PullRequest> = {},
 ): PullRequest => ({
   number,
+  // Most tests exercise a newly opened PR after the repository is enabled.
+  defaultBranch: 'main',
+  createdAt: '2099-01-01T00:00:00.000Z',
   title: `Change ${number}`,
   author: 'contributor',
   draft: false,
@@ -71,6 +74,7 @@ export const result = (complete = true): ReviewResult => ({
 })
 
 export interface FakeState {
+  reviewConfig?: (baseSha: string) => Promise<string | undefined>
   pulls: Array<PullRequest>
   commands: Array<{ id: string; number: number; createdAt: string }>
   published: Array<Review>
@@ -137,6 +141,7 @@ export const fakeEngines = (state: FakeState): Engines => ({
         return { slug: state.appSlug ?? 'rook-test-app' }
       },
       repositories: async () => [repo, { ...repo, id: '102', fullName: 'example/gadgets' }],
+      reviewConfig: async (_config, _repo, baseSha) => state.reviewConfig?.(baseSha),
       pulls: async () => state.pulls,
       pullStatus: async (_config, _repo, number) => {
         const p = state.pulls.find((item) => item.number === number)

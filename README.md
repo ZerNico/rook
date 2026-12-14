@@ -22,7 +22,7 @@ docker compose up -d
 docker compose exec rook cat /data/setup-token
 ```
 
-Open <http://127.0.0.1:3000> and create the administrator. The token grants setup access; keep it private. Try `/demo` with synthetic data before connecting a provider. The default installation binds to loopback and keeps state in one named volume. See [backup and recovery](docs/installation.md#backup-and-upgrade) before upgrading.
+Open <http://127.0.0.1:3000> and create the administrator. The token grants setup access; keep it private. While setup is pending, the startup log shows the command to retrieve the token, not its value. The default installation binds to loopback and keeps state in one named volume. See [backup and recovery](docs/installation.md#backup-and-upgrade) before upgrading.
 
 ## Start locally
 
@@ -51,7 +51,7 @@ Both modes run real jobs and use the same local state by default. To experiment 
 
 See the [workspace layout](docs/workspace.md) and [API contract](CONTRACT.md). `pnpm --silent openapi` prints an OpenAPI 3.1 document for the JSON routes offline.
 
-To try it without credentials, open [the interactive demo](http://127.0.0.1:3000/demo?run=regression). It uses in-memory examples, not any connected repository. The [CLI](apps/cli/README.md) can also inspect a local change without inference using `pnpm rook review --base main --head HEAD --context-only`.
+The [CLI](apps/cli/README.md) can inspect a local change without inference using `pnpm rook review --base main --head HEAD --context-only`.
 
 ## Before reviewing your first PR
 
@@ -61,8 +61,27 @@ _Both screenshots use synthetic data._
 
 1. Register a **private GitHub App** you control, disable webhooks and install on selected repositories. Start with Metadata read, Contents read and Pull requests read. Use the App ID and generated private key, not a personal token. Choose a neutral homepage URL, not a private dashboard URL.
 2. Add an OpenAI-compatible Chat Completions base URL (include `/v1` where required), model identifier and provider credential. Inside a container, `localhost` means the container itself. The endpoint must be reachable **from Rook**, not just your browser. Provider tests can incur inference charges.
-3. Select **New review**, choose an open pull request and model, then **Start review**. Check the revision, exclusions, summary, proposed comments and skipped coverage. Starting a private review sends selected code to the chosen model, not to GitHub.
-4. In **Repositories**, choose **Automatic · Private** for each repository you want to monitor. To publish complete reviews there, grant Pull requests write and confirm **Automatic · Publish to GitHub** for that repository. **Manual only** clears posting too. GitHub App permission changes may require installation approval. Keep forks and untrusted contributions manual. No workflow runner or build of the reviewed code is necessary.
+3. **Optional:** Select **New review**, choose an open pull request and model, then **Start review**. Check the revision, exclusions, summary, proposed comments and skipped coverage. Starting a private review sends selected code to the chosen model, not to GitHub.
+4. No manual review is required for automation. In **Repositories**, choose **Automatic · Private** for each repository you want to monitor. To publish complete reviews there, grant Pull requests write and confirm **Automatic · Publish to GitHub** for that repository. **Manual only** clears posting too. GitHub App permission changes may require installation approval. Keep forks and untrusted contributions manual. No workflow runner or build of the reviewed code is necessary.
+
+### Who can start a review?
+
+When you switch from **Manual only** to either automatic mode, Rook follows PRs **opened after that point**, including later pushes to those PRs. It does not process a backlog, even on restart. A push to a previously open PR does not opt it in. Switching between private and publishing modes keeps the cutoff. Repositories already enabled before this feature keep following existing PRs until you disable and re-enable them. Drafts and forks stay manual-only.
+
+**Target branches** defaults to the repository’s actual default branch plus `reviews.auto_review.base_branches` from the trusted target. Choose **Default branch only**, **All branches** or **Default branch and patterns** to override just the branch list. Patterns are unanchored, case-sensitive RE2 expressions, not file globs. Use `^release/.*$` to add release branches or `.*` for all. Up to 32 simple patterns of 256 characters each are supported. Missing creation or default-branch metadata cannot qualify a PR for a new automatic subscription.
+
+```yaml
+reviews:
+  auto_review:
+    base_branches: ["^release/.*$", "^develop$"]
+    labels: ["ready", "urgent", "!blocked"]
+    ignore_usernames: ["example-bot[bot]"] # V2 only
+    ignore_title_keywords: ["WIP", "[skip review]"] # V2 only
+```
+
+In V2 and V3, any positive label must match if specified and a matching `!` exclusion wins. Label and author matches are exact and case-sensitive. Title keywords are case-insensitive, with word boundaries on word-character edges. Unlike CodeRabbit, `enabled: false` always wins over a label. A label change can make a new PR eligible; it does not rerun an already reviewed head. The server reads only the root configuration at the pinned target commit before queueing work. If that read fails, Rook skips that target and retries on a later poll.
+
+On an automatic repository, write `@<app-slug> review` or `/rook review` on a line by itself in a PR conversation comment. Use the connected GitHub App slug, without `[bot]`. Rook checks that the commenter is a human owner, member or collaborator with **write, maintain or admin** permission. A command can request another review even on the same commit, including when repository YAML disables automatic review. Separate comments can incur separate charges. The repository’s private or publishing mode still applies. Commands cannot review drafts or forks.
 
 ### Show live progress on GitHub
 
@@ -138,13 +157,13 @@ These controls reduce exposure, but they do not isolate one review from the serv
 
 Under **Providers**, choose **Make default** to change the endpoint for automatic reviews. Under **Settings → Review limits**, **Restore default** removes an individual saved override and restores automatic sizing for adaptive limits.
 
-Set the **per-request context window** under **Providers → Edit → Model limits**. Testing a saved connection can discover limits if the endpoint advertises them. Otherwise Rook assumes 32,768 tokens unless you specify a value. The CLI accepts `--context-window`, `--max-input` and `--max-output`. The per-pass allowance is separate, under **Settings → Review limits**. The built-in allowance starts at 600,000 tokens, 60 requests, 80 tool calls and 10 minutes. Large changes can use up to 2,000,000 tokens, 100 requests, 200 tool calls and 25 minutes **per pass**. This applies to automatic reviews too. Set a lower token ceiling to limit exposure. Only values still using the defaults scale with the change; explicit operator limits and smaller repository or remaining chain limits win.
+Set the **per-request context window** under **Providers → Edit → Model limits**. Testing a saved connection can discover limits if the endpoint advertises them. Otherwise Rook assumes 32,768 tokens unless you specify a value. The CLI accepts `--context-window`, `--max-input` and `--max-output`. The per-pass allowance is separate, under **Settings → Review limits**. The built-in allowance starts at 600,000 tokens, 60 requests, 80 tool calls and 10 minutes. Large changes can use up to 4,000,000 tokens, 240 requests, 200 tool calls and 25 minutes **per pass**. This applies to automatic reviews too. Set a lower token ceiling to limit exposure. Only values still using the defaults scale with the change; explicit operator limits and smaller repository or remaining chain limits win.
 
 A small context window means smaller batches, not a smaller total token budget. The default reply allowance is one eighth of the window, capped at 4,096 tokens. The endpoint must support tool calling and structured output. Rook uses an OpenAI-compatible Chat Completions endpoint, not a ChatGPT subscription login.
 
 Rook groups changes into fresh conversations and splits oversized patches by hunk and line range, preserving original Git coordinates. If a provider rejects an oversized request, Rook can compact older tool results or retry smaller groups. Before starting another pass, Rook can recheck missing entries in smaller batches within the same budget. If some calls lack usage, shown token subtotals are minimums and automatic continuation stops. Remaining limits can still prevent a complete review. Check coverage and skipped files before relying on findings. Partial results are never automatically published.
 
-**Continue review** starts a private pass on the same revision, skipping completed files and resuming partial files at the first unreviewed changed line. Each manual pass has a fresh budget and can cost money. For a new **private** review, turn on **Continue automatically** and enter a total token allowance to let Rook queue additional passes (up to 32 total). It is off by default. Per-pass limits still apply. A provider can report usage late or not at all: this is a stop threshold, not a billing guarantee. Use a provider-side spending cap for a hard limit.
+**Continue review** starts a private pass on the same revision, skipping completed files and resuming partial files at the first unreviewed changed line. Each manual pass has a fresh budget and can cost money. For a new **private** review or when continuing an incomplete one, turn on **Continue automatically** and enter a total token allowance to let Rook queue additional passes (up to 32 total). It is off by default. On resume, the new allowance starts at the next pass and never includes earlier spending. Per-pass limits still apply. A provider can report usage late or not at all: this is a stop threshold, not a billing guarantee. Use a provider-side spending cap for a hard limit.
 
 Continuations open as **Whole review** while running, incomplete or finished. The combined diff shows captured changes, including pending work, and verified findings through the selected pass. File and line coverage are separate from what was captured. Choose **Review history → This pass** to inspect only the selected pass. Activity and usage are pass-specific. The GitHub preview of a completed series covers every pass. **Start over** discards progress for the new run. Older reviews without a checkpoint must start over once.
 

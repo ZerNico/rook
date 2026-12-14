@@ -5,8 +5,7 @@ import type { Review } from '@rook/core'
 import { ReviewWorkspace } from './review-workspace'
 import type { ReviewActions, WorkspaceTab } from './review-workspace'
 import { ReviewTimeline } from './timeline'
-import { SCENARIOS, seedReviews, buildDemoPublication } from '../demo/fixtures'
-import { createDemoEngine } from '../demo/engine'
+import { SCENARIOS, seedReviews, testPublication } from '../test/reviews'
 import { installBrowserStubs } from '../test/dom'
 import { act, at, makeReview } from '../test/factories'
 
@@ -33,7 +32,7 @@ function mount(
     <ReviewWorkspace
       review={review}
       now={NOW}
-      publication={{ data: buildDemoPublication(review), isLoading: false }}
+      publication={{ data: testPublication(review), isLoading: false }}
       tab={tab}
       onTabChange={onTabChange}
       onViewInDiff={onViewInDiff}
@@ -53,7 +52,7 @@ afterEach(() => {
 const openDiagnostics = () => fireEvent.click(screen.getByRole('tab', { name: 'Diagnostics' }))
 describe('ReviewWorkspace', () => {
   it('shows a verified finding with its location and a way into the diff', () => {
-    const { onViewInDiff } = mount(seeded('demo-seed-regression'))
+    const { onViewInDiff } = mount(seeded('seed-regression'))
     expect(screen.getByRole('heading', { level: 2, name: '1 finding' })).toBeTruthy()
     expect(screen.getByText('Unknown account ids now reach callers as null')).toBeTruthy()
     expect(screen.getAllByText('src/accounts/store.ts:24').length).toBeGreaterThan(0)
@@ -62,12 +61,12 @@ describe('ReviewWorkspace', () => {
   })
 
   it('treats zero findings on a complete run as a good result', () => {
-    mount(seeded('demo-seed-clean'))
+    mount(seeded('seed-clean'))
     expect(screen.getByRole('heading', { level: 2, name: 'No issues found' })).toBeTruthy()
   })
 
   it('never presents an incomplete run as clean', () => {
-    mount(seeded('demo-seed-incomplete'))
+    mount(seeded('seed-incomplete'))
     expect(screen.getByRole('heading', { level: 2, name: 'Incomplete review' })).toBeTruthy()
     expect(screen.queryByText('No issues found')).toBeNull()
     expect(screen.getByText(/5,120 of 9,480 changed lines reviewed/i)).toBeTruthy()
@@ -79,7 +78,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('shows reported coverage for a partial run, open and flagged', () => {
-    mount(seeded('demo-seed-incomplete'))
+    mount(seeded('seed-incomplete'))
     openDiagnostics()
     expect(screen.getByRole('heading', { name: /^coverage/i })).toBeTruthy()
     expect(screen.getByText('113 of 174')).toBeTruthy()
@@ -90,18 +89,18 @@ describe('ReviewWorkspace', () => {
   })
 
   it('keeps coverage quiet and uncertain for a complete run, and omits it when absent', () => {
-    const { unmount } = mount(seeded('demo-seed-clean'))
+    const { unmount } = mount(seeded('seed-clean'))
     openDiagnostics()
     expect(screen.getByRole('heading', { name: /^coverage/i })).toBeTruthy()
     expect(screen.getByText(/not that nothing was missed/i)).toBeTruthy()
     unmount()
-    const historical = seeded('demo-seed-clean')
+    const historical = seeded('seed-clean')
     mount({ ...historical, result: { ...historical.result!, coverage: undefined } })
     expect(screen.queryByRole('heading', { name: /^coverage/i })).toBeNull()
   })
 
   it('explains why an unfinished investigation can have a summary but no credited lines', () => {
-    const review = seeded('demo-seed-incomplete')
+    const review = seeded('seed-incomplete')
     const result = review.result!
     mount({
       ...review,
@@ -126,7 +125,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('says which stage and limit stopped an incomplete run, with the stage breakdown open', () => {
-    mount(seeded('demo-seed-incomplete'))
+    mount(seeded('seed-incomplete'))
     // The headline names the first reasons in words, not raw codes.
     const headline = screen.getByRole('heading', { level: 2, name: 'Incomplete review' })
     const sub = headline.nextElementSibling?.textContent ?? ''
@@ -153,7 +152,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('keeps stage usage in diagnostics for a completed run', () => {
-    mount(seeded('demo-seed-regression'))
+    mount(seeded('seed-regression'))
     openDiagnostics()
     expect(screen.getByRole('heading', { name: /^usage by stage/i })).toBeTruthy()
     expect(screen.queryByText('Why the run stopped')).toBeNull()
@@ -162,7 +161,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('notes limits reached by a run that still finished', () => {
-    const base = seeded('demo-seed-regression')
+    const base = seeded('seed-regression')
     mount({
       ...base,
       result: {
@@ -183,12 +182,12 @@ describe('ReviewWorkspace', () => {
   })
 
   it('omits stage usage for older reviews without diagnostics', () => {
-    const clean = seeded('demo-seed-clean')
+    const clean = seeded('seed-clean')
     expect(clean.result!.diagnostics).toBeUndefined()
     mount(clean)
     expect(screen.queryByRole('heading', { name: /^usage by stage/i })).toBeNull()
     cleanup()
-    const old = seeded('demo-seed-incomplete')
+    const old = seeded('seed-incomplete')
     mount({ ...old, result: { ...old.result!, diagnostics: undefined } })
     expect(screen.getByRole('heading', { level: 2, name: 'Incomplete review' })).toBeTruthy()
     expect(screen.getByText(/not a clean result/i)).toBeTruthy()
@@ -235,7 +234,7 @@ describe('ReviewWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
     expect(actions.cancel).toHaveBeenCalled()
     unmount()
-    mount(seeded('demo-seed-clean'))
+    mount(seeded('seed-clean'))
     fireEvent.click(screen.getByRole('button', { name: 'Review options' }))
     expect(screen.getByRole('button', { name: /re-run/i, hidden: true })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^cancel/i })).toBeNull()
@@ -243,7 +242,7 @@ describe('ReviewWorkspace', () => {
 
   it('opens the changed code while review findings are still pending', () => {
     const running = {
-      ...seeded('demo-seed-regression'),
+      ...seeded('seed-regression'),
       phase: 'investigating' as const,
       result: undefined,
     }
@@ -254,7 +253,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('renders the diff with the finding anchored under the added line', () => {
-    mount(seeded('demo-seed-regression'), 'diff')
+    mount(seeded('seed-regression'), 'diff')
     const diff = screen.getByRole('tabpanel')
     expect(within(diff).getAllByText(/store\.ts/).length).toBeGreaterThan(0)
     const line = diff.querySelector(
@@ -268,7 +267,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('previews the GitHub comment without implying anything was posted', () => {
-    mount(seeded('demo-seed-regression'), 'github')
+    mount(seeded('seed-regression'), 'github')
     const panel = screen.getByRole('tabpanel')
     expect(within(panel).getByText(/Nothing here has been written to GitHub/)).toBeTruthy()
     expect(within(panel).getAllByText(/never approves/).length).toBeGreaterThan(0)
@@ -276,7 +275,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('flags an inline comment whose anchor is not an added line in the diff', () => {
-    const base = seeded('demo-seed-regression')
+    const base = seeded('seed-regression')
     const pub = {
       body: 'Summary',
       comments: [{ path: 'src/accounts/store.ts', line: 9999, body: 'nope' }],
@@ -297,7 +296,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('shows loading and error states for the publication', () => {
-    const base = seeded('demo-seed-regression')
+    const base = seeded('seed-regression')
     const retry = vi.fn()
     render(
       <ReviewWorkspace
@@ -316,11 +315,11 @@ describe('ReviewWorkspace', () => {
   })
 
   it('shows the focus toggle only when the parent supplies it', () => {
-    const { unmount } = mount(seeded('demo-seed-regression'))
+    const { unmount } = mount(seeded('seed-regression'))
     expect(screen.queryByRole('button', { name: 'Focus mode' })).toBeNull()
     unmount()
     const onToggleFocus = vi.fn()
-    mount(seeded('demo-seed-regression'), 'findings', { onToggleFocus, focused: true })
+    mount(seeded('seed-regression'), 'findings', { onToggleFocus, focused: true })
     const toggle = screen.getByRole('button', { name: 'Exit focus mode' })
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(toggle)
@@ -328,7 +327,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('shows repository, PR, privacy, branch and diff size in the header', () => {
-    const review = seeded('demo-seed-regression')
+    const review = seeded('seed-regression')
     mount(review)
     const header = screen.getByRole('banner')
     expect(within(header).getByText(`#${review.pr.number}`)).toBeTruthy()
@@ -341,7 +340,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('deep-links to a finding and keeps evidence reachable', () => {
-    const base = seeded('demo-seed-regression')
+    const base = seeded('seed-regression')
     const f = base.result!.findings[0]
     const other = { ...f, title: 'Second finding', severity: 'critical' as const }
     mount({ ...base, result: { ...base.result!, findings: [f, other] } }, 'findings', {
@@ -362,7 +361,7 @@ describe('ReviewWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View activity' }))
     expect(onTabChange).toHaveBeenCalledWith('activity')
     unmount()
-    const clean = mount(seeded('demo-seed-clean'))
+    const clean = mount(seeded('seed-clean'))
     fireEvent.click(screen.getByRole('button', { name: 'See reviewed files' }))
     expect(clean.onTabChange).toHaveBeenCalledWith('diff')
   })
@@ -380,7 +379,7 @@ describe('ReviewWorkspace', () => {
   })
 
   it('asks the route to change tabs', () => {
-    const { onTabChange } = mount(seeded('demo-seed-regression'))
+    const { onTabChange } = mount(seeded('seed-regression'))
     fireEvent.click(screen.getByRole('tab', { name: /diff/i }))
     expect(onTabChange).toHaveBeenCalledWith('diff')
   })
@@ -388,14 +387,17 @@ describe('ReviewWorkspace', () => {
 
 describe('ReviewTimeline (live)', () => {
   it('expands the active phase, groups reads and links verified findings', () => {
-    let t = Date.parse('2026-12-13T10:00:00Z')
-    const engine = createDemoEngine(() => t)
-    const id = engine.start('regression')
-    t += 16_000
-    engine.tick()
-    const mid = engine.getReviews().find((r) => r.id === id)!
-    expect(mid.phase).toBe('investigating')
-    const { rerender } = render(<ReviewTimeline review={mid} now={engine.now()} />)
+    const done = seeded('seed-regression')
+    const mid: Review = {
+      ...done,
+      phase: 'investigating',
+      result: undefined,
+      activity: done.activity.slice(
+        0,
+        done.activity.findIndex((a) => a.phase === 'verifying'),
+      ),
+    }
+    const { rerender } = render(<ReviewTimeline review={mid} now={NOW} />)
     expect(screen.getByText('Investigation')).toBeTruthy()
     // Repeated reads are grouped, not listed one by one at the top level.
     expect(screen.getAllByText(/^Read \d+ files?$/).length).toBeGreaterThan(0)
@@ -403,17 +405,14 @@ describe('ReviewTimeline (live)', () => {
     // Verification has not started; nothing is claimed as confirmed yet.
     expect(screen.queryByText('Confirmed')).toBeNull()
 
-    t += 30_000
-    engine.tick()
-    const done = engine.getReviews().find((r) => r.id === id)!
-    rerender(<ReviewTimeline review={done} now={engine.now()} />)
+    rerender(<ReviewTimeline review={done} now={NOW} />)
     // One visible end row plus one screen-reader announcement.
     expect(screen.getAllByText('Review complete').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Nothing was written to GitHub.')).toBeTruthy()
   })
 
   it('shows confirmed and dropped candidates once verification has a result', () => {
-    const review = seeded('demo-seed-regression')
+    const review = seeded('seed-regression')
     const onSelect = vi.fn()
     render(<ReviewTimeline review={review} now={NOW} onSelectFinding={onSelect} />)
     // Completed phases are collapsed; open verification.

@@ -102,6 +102,7 @@ import {
   fairShare,
   hardCeiling,
   investigationCeiling,
+  lateCandidates,
   leftUnder,
   lower,
   roundStop,
@@ -729,6 +730,7 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
       inventoryTokens,
       Math.max(snap.files.length, options.resume?.totalFiles ?? 0),
       keys,
+      modelLimits(input.model).maxInputTokens,
     )
     const run = makeRun(budget, input.onProgress)
     if (budget.maxTokens > standardPass.maxTokens && keys.includes('maxTokens')) {
@@ -1119,7 +1121,14 @@ const inference = (
           done.every((d) => !d.stopped) &&
           investigationPool.requests - u.requests < 2
         const pool = done.length
-          ? adaptivePool(investigationPool, hard, budget, found, perCandidateTokens)
+          ? adaptivePool(
+              investigationPool,
+              hard,
+              budget,
+              found,
+              perCandidateTokens,
+              lateCandidates(found, done.length, queue.length + 1),
+            )
           : investigationPool
         const available = reclaim
           ? {

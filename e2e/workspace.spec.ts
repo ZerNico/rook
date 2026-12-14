@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { seedReviews, buildDemoPublication } from '../apps/web/src/demo/fixtures'
+import { seedReviews, testPublication } from '../apps/web/src/test/reviews'
 
 // Exercise the built SPA, actual server and SQLite together. Never inherit a developer's
 // installation, credentials, proxy identity or GitHub connection in this process.
@@ -37,7 +37,11 @@ test.beforeAll(async () => {
       ROOK_REVIEW_MAX_FILES: '84',
       ROOK_PORT: String(address.port),
     },
-    stdio: ['ignore', 'ignore', 'inherit'],
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  let startup = ''
+  child.stdout?.setEncoding('utf8').on('data', (text: string) => {
+    startup += text
   })
   await expect
     .poll(
@@ -54,6 +58,11 @@ test.beforeAll(async () => {
       { timeout: 15_000 },
     )
     .toBe(200)
+  const token = (await readFile(join(directory, 'setup-token'), 'utf8')).trim()
+  expect(startup.includes(token)).toBe(false)
+  expect(startup.includes(`cat -- '${join(directory, 'setup-token')}'`)).toBe(true)
+  child.stdout?.removeAllListeners('data')
+  child.stdout?.resume()
 })
 
 test.afterAll(async () => {
@@ -73,66 +82,7 @@ test.beforeEach(async ({ page }) => {
   )
 })
 
-test('demo works without credentials or network calls to the API', async ({ page }) => {
-  const apiCalls: Array<string> = []
-  const errors: Array<string> = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  page.on('request', (request) => {
-    const { pathname } = new URL(request.url())
-    if (pathname.startsWith('/api/')) {
-      apiCalls.push(pathname)
-    }
-  })
-  await page.goto(`${baseUrl}/demo`)
-  await expect(page.locator('body')).toContainText(/review/i)
-  await expect(page.locator('body')).toContainText(/demo/i)
-  await expect(page.getByRole('list', { name: 'Reviews' })).toBeVisible()
-  await page.getByRole('button', { name: /Regression/ }).click()
-  await page.getByRole('button', { name: 'Pause', exact: true }).click()
-  await page.getByRole('button', { name: '10×', exact: true }).click()
-  await page.getByRole('button', { name: 'Resume', exact: true }).click()
-  await page.getByRole('tab', { name: 'GitHub preview' }).click()
-  await expect(page.getByText('Summary comment', { exact: true })).toBeVisible({ timeout: 10_000 })
-  await page.getByRole('button', { name: 'Markdown', exact: true }).click()
-  await expect(page.locator('pre').first()).toBeVisible()
-  await page.getByRole('button', { name: 'Rendered', exact: true }).click()
-  await page.getByRole('tab', { name: /Findings/ }).click()
-  await page.getByRole('button', { name: 'View in diff' }).click()
-  await page.getByRole('button', { name: 'Next finding' }).click()
-  await expect(page.locator('[data-target]')).toHaveCount(1)
-  await page.getByRole('tab', { name: /Findings/ }).click()
-  await page.getByRole('tab', { name: /Diff/ }).click()
-  await expect(page.locator('[data-line]').first()).toBeInViewport()
-  await expect(page.locator('[data-target]')).toHaveCount(0)
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 900 })
-    await expect
-      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-      .toBeLessThanOrEqual(width)
-  }
-  expect(errors).toEqual([])
-  expect(apiCalls).toEqual([])
-})
-
-test('partial reviews explain the blocking stage without presenting unknown usage as zero', async ({
-  page,
-}) => {
-  await page.goto(`${baseUrl}/demo`)
-  await page.getByRole('button', { name: /Normalise ledger/ }).click()
-  await expect(page.getByRole('heading', { name: 'Incomplete review' })).toBeVisible()
-  await expect(
-    page.getByText(/Investigation: too few requests remained for the next step/).first(),
-  ).toBeVisible()
-  await page.getByRole('tab', { name: 'Diagnostics' }).click()
-  await expect(page.getByRole('heading', { name: 'Usage by stage' })).toBeVisible()
-  await expect(page.getByText(/unknown in .*unknown out/i).first()).toBeVisible()
-  await page.getByRole('tab', { name: 'Summary', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Usage by stage' })).toHaveCount(0)
-})
-
-test('review inbox, detail navigation and shortcuts work with a real browser top layer', async ({
-  page,
-}) => {
+async function stubInbox(page: Page) {
   const reviews = seedReviews(Date.now()).map((item) => item.review)
   await page.route('**/api/status', (route) =>
     route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
@@ -150,9 +100,119 @@ test('review inbox, detail navigation and shortcuts work with a real browser top
       return route.fulfill({ status: 404 })
     }
     return route.fulfill({
-      json: path.at(-1) === 'publication' ? buildDemoPublication(review) : review,
+      json: path.at(-1) === 'publication' ? testPublication(review) : review,
     })
   })
+}
+
+async function stubReviewSettings(page: Page) {
+  await page.route('**/api/settings', (route) =>
+    route.fulfill({
+      json: Object.fromEntries(
+        ['maxTokens', 'maxFiles', 'maxFindings', 'maxToolCalls', 'maxRequests', 'wallSeconds'].map(
+          (key) => [key, { value: key === 'maxTokens' ? 600_000 : 10, source: 'default' }],
+        ),
+      ),
+    }),
+  )
+}
+
+test('setup can be skipped, reopened and dismissed without starting a review', async ({ page }) => {
+  const writes: Array<string> = []
+  page.on('request', (r) => {
+    if (r.method() !== 'GET') {
+      writes.push(r.url())
+    }
+  })
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', mode: 'local', username: 'operator' } }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { cursor: 0, providers: [], repositories: [], reviews: [] } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto(`${baseUrl}/reviews`)
+  const guide = page.getByRole('dialog', { name: 'Set up Rook' })
+  await expect(guide).toBeVisible()
+  await expect(guide.getByRole('link', { name: 'Connect a GitHub App' })).toHaveAttribute(
+    'href',
+    '/repositories',
+  )
+  await expect(guide.getByRole('link', { name: 'Add a model provider' })).toHaveAttribute(
+    'href',
+    '/providers',
+  )
+  expect(await guide.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await guide.getByRole('button', { name: 'Skip for now' }).click()
+  await expect(guide).toBeHidden()
+  await page.reload()
+  const reopen = page.getByRole('button', { name: 'Set up Rook' })
+  await expect(reopen).toBeVisible()
+  await expect(guide).toBeHidden()
+  await reopen.click()
+  await expect(guide).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(guide).toBeHidden()
+  await expect(reopen).toBeFocused()
+  await stubReviewSettings(page)
+  await page.evaluate(() => localStorage.removeItem('rook:setup-dismissed'))
+  await page.goto(`${baseUrl}/new`)
+  await expect(page.getByRole('dialog', { name: 'New review' })).toBeVisible()
+  await expect(guide).toBeHidden()
+  expect(writes).toEqual([])
+})
+
+test('review tab strips have no independent vertical scroll range', async ({ page }) => {
+  await stubInbox(page)
+  await page.goto(`${baseUrl}/reviews/seed-incomplete`)
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const name of ['Review sections', 'Review details']) {
+      const tabs = page.getByRole('tablist', { name })
+      await expect(tabs).toBeVisible()
+      const range = await tabs.evaluate((list) => {
+        return [list, list.parentElement!].map((box) => {
+          box.scrollTop = 100
+          return {
+            offset: box.scrollTop,
+            scrollable: ['scroll', 'auto'].includes(getComputedStyle(box).overflowY),
+          }
+        })
+      })
+      for (const box of range) {
+        expect(box, `${name} at ${width}px`).toEqual({ offset: 0, scrollable: false })
+      }
+    }
+    await page.getByRole('tab', { name: 'Walkthrough' }).click()
+    await page.getByRole('tab', { name: 'Diagnostics' }).click()
+    await expect(page.getByRole('heading', { name: 'Usage by stage' })).toBeVisible()
+    await page.getByRole('tab', { name: 'Summary', exact: true }).click()
+  }
+})
+
+test('partial reviews explain the blocking stage without presenting unknown usage as zero', async ({
+  page,
+}) => {
+  await stubInbox(page)
+  await page.goto(`${baseUrl}/reviews/seed-incomplete`)
+  await expect(page.getByRole('heading', { name: 'Incomplete review' })).toBeVisible()
+  await expect(
+    page.getByText(/Investigation: too few requests remained for the next step/).first(),
+  ).toBeVisible()
+  await page.getByRole('tab', { name: 'Diagnostics' }).click()
+  await expect(page.getByRole('heading', { name: 'Usage by stage' })).toBeVisible()
+  await expect(page.getByText(/unknown in .*unknown out/i).first()).toBeVisible()
+  await page.getByRole('tab', { name: 'Summary', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Usage by stage' })).toHaveCount(0)
+})
+
+test('review inbox, detail navigation and shortcuts work with a real browser top layer', async ({
+  page,
+}) => {
+  await stubInbox(page)
   await page.goto(`${baseUrl}/reviews`)
   const inbox = page.getByRole('list', { name: 'Reviews' })
   await expect(inbox).toBeVisible()
@@ -293,6 +353,56 @@ async function mockInbox(
     return review ? route.fulfill({ json: review }) : route.fulfill({ status: 404 })
   })
 }
+
+test('a long investigation keeps the latest file count and current work visible on desktop and phone', async ({
+  page,
+}) => {
+  const now = Date.now()
+  const seed = seedReviews(now)[0].review
+  const activity = Array.from({ length: 75 }, (_, i) => ({
+    phase: 'investigating',
+    at: new Date(now - 100_000 + i * 1000).toISOString(),
+    id: i + 1,
+    message: `Investigated part ${i + 1} of 77`,
+    completed: i + 1,
+    total: 77,
+    files: { completed: i + 1, total: 319 },
+  }))
+  const search = {
+    phase: 'investigating',
+    at: new Date(now).toISOString(),
+    id: 76,
+    tool: 'searchCode',
+    message: 'Search for a related call',
+  }
+  const review = {
+    ...seed,
+    id: 'live-investigation',
+    phase: 'investigating',
+    result: undefined,
+    activity: [...activity, search],
+  }
+  const row = { ...review, activity: [{ ...search, files: { completed: 75, total: 319 } }] }
+  await mockInbox(page, [row], [review])
+  await page.goto(`${baseUrl}/reviews/live-investigation?tab=activity`)
+  const panel = page.locator('[data-live-panel]')
+  await expect(panel).toContainText('75 of 319 files')
+  await expect(panel).toContainText('Searched code')
+  await expect(page.getByRole('list', { name: 'Reviews' })).toContainText('75/319 files')
+  await expect(page.getByText('Investigated part 1 of 77', { exact: true })).toHaveCount(0)
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(panel).toBeInViewport()
+    await expect(panel).toContainText('75 of 319 files')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    )
+  }
+  await page.getByRole('button', { name: /Show .*earlier events/ }).click()
+  const earlier = page.getByRole('region', { name: 'Earlier activity' })
+  await expect(earlier).toContainText('Investigated part 1 of 77')
+  expect(await earlier.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(300)
+})
 
 test('the inbox keeps one row per pull request and the history picker reaches every run', async ({
   page,
@@ -754,15 +864,7 @@ test('new review requires a visible selection and fresh fork consent for the exa
   await page.route('**/api/events**', (route) =>
     route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
   )
-  await page.route('**/api/settings', (route) =>
-    route.fulfill({
-      json: Object.fromEntries(
-        ['maxTokens', 'maxFiles', 'maxFindings', 'maxToolCalls', 'maxRequests', 'wallSeconds'].map(
-          (key) => [key, { value: key === 'maxTokens' ? 600_000 : 10, source: 'default' }],
-        ),
-      ),
-    }),
-  )
+  await stubReviewSettings(page)
   await page.route('**/api/repositories/ledger/pulls', (route) =>
     route.fulfill({ json: [pr, ...reviews.slice(1).map((r) => r.pr)] }),
   )
@@ -958,6 +1060,12 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
     Object.assign(repo, { enabled, publish })
     return route.fulfill({ json: repo })
   })
+  await page.route('**/api/repositories/client/base-branches', (route) => {
+    expect(route.request().method()).toBe('PATCH')
+    expect(route.request().postDataJSON()).toEqual({ baseBranches: ['^release/.*$'] })
+    Object.assign(repos[0], { baseBranches: ['^release/.*$'] })
+    return route.fulfill({ json: repos[0] })
+  })
   await page.route('**/api/repositories/client/path-filters', (route) => {
     expect(route.request().method()).toBe('PATCH')
     expect(route.request().postDataJSON()).toEqual({ pathFilters: ['src/**', '!src/generated/**'] })
@@ -988,6 +1096,14 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
     page.getByRole('switch', { name: 'Progress comment for orbit/client' }),
   ).toBeChecked()
   await expect(page.getByRole('switch', { name: 'Status check for orbit/server' })).toBeChecked()
+  expect(changes).toEqual([])
+  await page.getByRole('button', { name: 'Edit target branches for orbit/client' }).click()
+  await page.getByRole('combobox', { name: 'Follow' }).click()
+  await page.getByRole('option', { name: 'Default branch and patterns' }).click()
+  await page.getByRole('textbox', { name: 'Branch patterns' }).fill('^release/.*$')
+  await page.getByRole('button', { name: 'Save branches' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('Default branch + 1 pattern', { exact: true })).toBeVisible()
   expect(changes).toEqual([])
   await page.getByRole('button', { name: 'Edit path filters for orbit/client' }).click()
   await page.getByRole('textbox', { name: 'Patterns' }).fill('src/**\n!src/generated/**')

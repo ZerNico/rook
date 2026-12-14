@@ -14,7 +14,7 @@ On first start Rook:
 
 1. creates the data directory (default `./.rook`, or `ROOK_DATA_DIR`) with mode `0700`;
 2. generates a root secret at `<data>/rook.secret` (mode `0600`) unless you supplied one;
-3. writes a one-time setup token to `<data>/setup-token` and logs its **path** (never its value).
+3. writes a one-time setup token to `<data>/setup-token` and logs the command to read it (never the token itself).
 
 Open the app, paste the token (`cat .rook/setup-token`) and choose an admin username and password (12+ characters). The token file is deleted when setup succeeds. There is no public sign-up and no email.
 
@@ -58,11 +58,11 @@ Operator review limits resolve per field: reviewer defaults < values saved in th
 | Field | Variable | Range | Default ceiling |
 | --- | --- | --- | --- |
 | `wallSeconds` | `ROOK_REVIEW_WALL_SECONDS` | 10–1800 | 1500 |
-| `maxRequests` | `ROOK_REVIEW_MAX_REQUESTS` | 1–100 | 100 |
+| `maxRequests` | `ROOK_REVIEW_MAX_REQUESTS` | 1–240 | 240 |
 | `maxToolCalls` | `ROOK_REVIEW_MAX_TOOL_CALLS` | 1–200 | 200 |
 | `maxFindings` | `ROOK_REVIEW_MAX_FINDINGS` | 1–20 | 10 |
 | `maxFiles` | `ROOK_REVIEW_MAX_FILES` | 1–500 | 400 |
-| `maxTokens` | `ROOK_REVIEW_MAX_TOKENS` | 1000–2000000 | 2000000 |
+| `maxTokens` | `ROOK_REVIEW_MAX_TOKENS` | 1000–4000000 | 4000000 |
 
 For built-in values only, Rook starts at 600 seconds, 60 requests, 80 tool calls and 600,000 tokens and scales up with the size of the allowed change. Settings show the ceilings, not a predicted charge. [Scheduling and benchmarks](../../docs/large-reviews.md#adaptive-scheduling). Explicit operator limits are not automatically raised.
 
@@ -135,12 +135,12 @@ All of them are created with mode `0600`. Migrations are reviewed SQL applied at
 
 - **API.** `CONTRACT.md` is the source of truth. Every response is JSON; errors are `{ "error": string }` with a non-2xx status. Mutations require `Content-Type: application/json` and a same-origin `Origin` (or `Sec-Fetch-Site: same-origin`), and the session cookie is `HttpOnly`/`SameSite=Strict`. Failed logins are throttled per peer address. Better Auth's own HTTP routes are not mounted.
 - **Private reviews.** `POST /api/reviews` re-reads the open PR, requires the selected head SHA to match, queues a private review and **never** publishes. Retry starts another private review of the pinned revision.
-- **Continuation.** Completed portions of an incomplete review can be resumed with a confirmed private pass. The server stores its progress, internal cursor and result together, and prevents duplicate active children with a unique index. A pass has fresh limits. Changing revisions, filters or the provider can require starting over. Only a new private review with `maxTotalTokens` authorizes additional passes. A budgeted job interrupted in flight is never replayed; queued work retains its remaining allowance.
+- **Continuation.** Completed portions of an incomplete review can be resumed with a confirmed private pass. The server stores its progress, internal cursor and result together, and prevents duplicate active children with a unique index. A pass has fresh limits. Changing revisions, filters or the provider can require starting over. Only an explicit `maxTotalTokens` on a new private run or a continuation authorizes additional passes. A fresh grant starts at zero and cannot inherit an earlier grant. A budgeted job interrupted in flight is never replayed; queued work retains its remaining allowance.
 - **Repository path filters.** Operator filters persist across repository syncs, use CodeRabbit path-filter syntax and only narrow access. They are separate from the automatic review and posting flags.
 - **Code hosts.** One active connection, backed by an explicit registry of trusted adapters. GitHub.com is the only production registration. The legacy `github_app` table and credential encryption context remain readable. See [code hosts](../../docs/code-hosts.md).
 - **Progress.** A separate Effect loop reads `host_progress` and the durable review and activity records. Automatic posted reviews may show status before final publication. Check runs require optional Checks: write. Permission refusal does not block review work. Both channels are independently configurable. No previously completed jobs are backfilled during upgrades.
 - **Worker.** Durable SQLite queue with an atomic claim (`UPDATE … RETURNING`), a 30-minute wall-time bound and cancellation. The single process owns all active jobs; no lease renewal timer is needed. In production, interrupted unbudgeted reviews are requeued (at most 3 attempts). Watch mode (`pnpm dev`) marks interrupted reviews failed instead of spending more on each reload. Queued work survives. An interrupted publication is marked for inspection and **not** retried.
-- **Polling.** Only for repositories with `enabled: true`, using the selected default provider (otherwise the earliest saved provider). Draft and fork PRs are skipped (manual only). Each automatic run is deduplicated by `installation:repository:PR:target-branch:head` across restarts. A newer head supersedes queued automatic work and aborts in-flight investigation and verification on the older head. It cannot retract writes already sent. Maintainer commands come from `@rook/github` `commands()` and are deduplicated by comment id. Failures back off per repository.
+- **Polling.** Only for repositories with `enabled: true`, using the selected default provider (otherwise the earliest saved provider). New activations follow PRs created after activation. Draft and fork PRs are skipped (manual only). [Target and label rules](../../README.md#who-can-start-a-review) run before jobs or progress deliveries are created. Each automatic run is deduplicated by `installation:repository:PR:target-branch:head` across restarts. A newer head supersedes queued automatic work and aborts in-flight investigation and verification on the older head. It cannot retract writes already sent. Maintainer commands come from `@rook/github` `commands()` and are deduplicated by comment id. Failures back off per repository.
 - **New pushes.** On a new head the worker looks for a completed automatic review of this PR, matching installation, target branch and SHA, provider id, model and posting mode. For public runs only a successfully published run qualifies. Git must confirm ancestry locally. The worker can reuse unchanged JS/TS files outside the affected dependency graph. A private, versioned cache of digests and links is stored with the result, never sent to browsers. See [large reviews](../../docs/large-reviews.md). Manual runs never seed this comparison.
 - **Automatic publication guard.** A worker publishes only if it was automatic or command-triggered, the repository has `enabled` and `publish` on **at completion time**, the result is complete, it wasn't cancelled or superseded, and `@rook/github` `publish()` revalidates the PR. A failed publish is recorded as ambiguous and never retried automatically.
 - **One-time publication.** The GitHub preview uses the saved review or a validated parent chain. A separate authenticated `POST /api/reviews/:id/publish` accepts only its confirmation digest. The server recomputes that plan, claims the record once in SQLite, and uses `publishOnce` without touching the repository flags. Live GitHub eligibility, patch alignment, duplicate suppression, restart and ambiguous-write safeguards still apply. The model never gets a publication tool.

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildPolicy,
+  automaticRules,
+  branchMatcher,
   defaultBudget,
   exclusionReason,
   explainPolicyLines,
@@ -55,6 +57,45 @@ const probe = [
 ]
 
 describe('CodeRabbit adapter', () => {
+  it('uses the actual default branch, CodeRabbit patterns and exact label gates', () => {
+    const pr = {
+      base: 'trunk',
+      defaultBranch: 'trunk',
+      author: 'alice',
+      title: 'fix',
+      labels: ['ready'],
+    }
+    expect(automaticRules()(pr)).toBe(true)
+    expect(automaticRules()({ ...pr, base: 'main' })).toBe(false)
+    expect(automaticRules()({ ...pr, defaultBranch: undefined })).toBe(false)
+    for (const version of [2, 3]) {
+      const config = `version: ${version}\nreviews:\n  auto_review:\n    base_branches: ["^release/.*$", staging]\n    labels: [ready, urgent, "!blocked"]`
+      const rules = automaticRules(config)
+      expect(buildPolicy(new Map([['.coderabbit.yaml', config]])).warnings).toEqual([])
+      expect(rules(pr)).toBe(true)
+      expect(rules({ ...pr, base: 'release/1' })).toBe(true)
+      expect(rules({ ...pr, base: 'pre-release/1' })).toBe(false)
+      expect(rules({ ...pr, base: 'pre-staging', labels: ['urgent'] })).toBe(true)
+      expect(rules({ ...pr, labels: ['Ready'] })).toBe(false)
+      expect(rules({ ...pr, labels: ['ready', 'blocked'] })).toBe(false)
+      expect(rules({ ...pr, labels: undefined })).toBe(false)
+      expect(rules({ ...pr, base: 'staging' }, branchMatcher([]))).toBe(false)
+      expect(rules({ ...pr, base: 'dev' }, branchMatcher(['.*']))).toBe(true)
+    }
+    expect(branchMatcher(['a', '['])).toBeUndefined()
+    expect(branchMatcher(['(?=unsafe)'])).toBeUndefined()
+    expect(automaticRules('reviews: {auto_review: {enabled: false, labels: [ready]}}')(pr)).toBe(
+      false,
+    )
+    const ignored = automaticRules(
+      'reviews: {auto_review: {ignore_usernames: [alice], ignore_title_keywords: [WIP, "[skip]"]}}',
+    )
+    expect(ignored(pr)).toBe(false)
+    expect(ignored({ ...pr, author: 'Alice', title: 'Wiped files' })).toBe(true)
+    expect(ignored({ ...pr, author: 'Bob', title: 'wip: ticket' })).toBe(false)
+    expect(ignored({ ...pr, author: 'Bob', title: 'title[skip]' })).toBe(false)
+  })
+
   it('treats equivalent V2 and V3 configurations the same way', () => {
     const p2 = buildPolicy(new Map([['.coderabbit.yaml', v2]]))
     const p3 = buildPolicy(

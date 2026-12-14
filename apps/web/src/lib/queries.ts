@@ -152,7 +152,18 @@ export function useStartReview() {
 export function useReviewAction(action: 'cancel' | 'retry' | 'continueReview') {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => rook((c) => c.rook[action]({ params: { id }, payload: {} })),
+    mutationFn: (input: string | { id: string; maxTotalTokens?: number }) => {
+      const id = typeof input === 'string' ? input : input.id
+      return rook((c) =>
+        action === 'continueReview' && typeof input !== 'string'
+          ? c.rook.continueReview({
+              params: { id },
+              payload:
+                input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens },
+            })
+          : c.rook[action]({ params: { id }, payload: {} }),
+      )
+    },
     onSuccess: (review) => {
       upsertReview(qc, review)
       void qc.invalidateQueries({ queryKey: keys.publication(review.id) })
@@ -258,6 +269,35 @@ export function useSavePathFilters() {
     mutationFn: ({ id, pathFilters }: { id: string; pathFilters: Array<string> }) =>
       rook((c) => c.rook.setPathFilters({ params: { id }, payload: { pathFilters } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.snapshot }),
+  })
+}
+
+/**
+ * Chooses which pull request target branches automatic reviews follow. `null` removes the override
+ * so `.coderabbit.yaml` (or the default branch) decides again. Never optimistic: the reply is the
+ * stored repository, which is what the screen shows.
+ */
+export function useSetBaseBranches() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { id: string; baseBranches: Array<string> | null }) =>
+      rook((c) =>
+        c.rook.setBaseBranches({
+          params: { id: input.id },
+          payload: { baseBranches: input.baseBranches },
+        }),
+      ),
+    onSuccess: (repository) => {
+      qc.setQueryData<Snapshot>(keys.snapshot, (old) =>
+        old
+          ? {
+              ...old,
+              repositories: old.repositories.map((r) => (r.id === repository.id ? repository : r)),
+            }
+          : old,
+      )
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.snapshot }),
   })
 }
 

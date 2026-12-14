@@ -117,6 +117,8 @@ const toRepository = (row: typeof repositoriesTable.$inferSelect): Repository =>
   ...(!row.progressChecks ? { progressChecks: false } : null),
   ...(!row.progressComment ? { progressComment: false } : null),
   enabled: row.enabled,
+  ...(row.enabled && row.automaticSince ? { automaticSince: row.automaticSince } : null),
+  ...(row.baseBranches ? { baseBranches: row.baseBranches } : null),
   publish: row.publish,
   ...(row.summaryDisabled ? { summaryDisabled: true } : null),
   ...(row.descriptionSummary ? { descriptionSummary: true } : null),
@@ -393,7 +395,7 @@ export const makeStore = Effect.gen(function* () {
   /**
    * Budget status belongs to the whole automatic chain: copy a row's latest value to the earlier
    * passes it was automatically continued from, so every pass shows the current spend and status.
-   * Stops at the root or at an explicit (unbudgeted) link.
+   * Stops at the root or a settled allowance, even if a new grant has the same amount.
    */
   const chainLink = (tx: Tx, reviewId: string) =>
     tx
@@ -407,7 +409,10 @@ export const makeStore = Effect.gen(function* () {
       for (let step = 0; step < MAX_CHAIN && current?.parentId && current.autoContinue; step++) {
         const parentId = current.parentId
         const parent = yield* chainLink(tx, parentId)
-        if (parent?.autoContinue?.maxTotalTokens !== value.maxTotalTokens) {
+        if (
+          parent?.autoContinue?.status !== 'active' ||
+          parent.autoContinue.maxTotalTokens !== value.maxTotalTokens
+        ) {
           return
         }
         yield* tx
@@ -421,8 +426,8 @@ export const makeStore = Effect.gen(function* () {
 
   /**
    * Insert the next pass of an incomplete review as a private manual preview of the same pinned
-   * PR, provider and model. Shared by explicit and automatic continuation; only the latter passes
-   * `autoContinue`. The caller owns the transaction; a unique index backs the live-child check.
+   * PR, provider and model. Shared by explicit and automatic continuation; explicit continuation never inherits an
+   * earlier allowance. The caller owns the transaction; a unique index backs the live-child check.
    */
   const insertChild = (tx: Tx, parentId: string, childId: string, autoContinue?: AutoContinue) =>
     Effect.gen(function* () {
@@ -813,9 +818,21 @@ export const makeStore = Effect.gen(function* () {
     setRepositoryFlags: (id: string, enabled: boolean, publish: boolean) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
+          const at = now()
+          // Start a new opt-in window only on manual -> automatic. Switching
+          // publication mode must not lose follow-up reviews or replay comments.
           const rows = yield* tx
             .update(repositoriesTable)
-            .set({ enabled, publish })
+            .set({
+              enabled,
+              publish,
+              automaticSince: enabled
+                ? sql`CASE WHEN ${repositoriesTable.enabled} THEN ${repositoriesTable.automaticSince} ELSE ${at} END`
+                : null,
+              commandsSince: enabled
+                ? sql`CASE WHEN ${repositoriesTable.enabled} THEN ${repositoriesTable.commandsSince} ELSE ${at} END`
+                : null,
+            })
             .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
             .returning()
           if (rows[0]) {
@@ -824,13 +841,16 @@ export const makeStore = Effect.gen(function* () {
           return rows[0] ? toRepository(rows[0]) : undefined
         }),
       ),
-    /** Replace a repository's path filters (already validated) and invalidate snapshots. */
-    setPathFilters: (id: string, pathFilters: Array<string>) =>
+    /** Null inherits repository YAML; an explicit empty branch list means default only. */
+    setFilters: (
+      id: string,
+      filters: { pathFilters: Array<string> | null } | { baseBranches: Array<string> | null },
+    ) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
           const rows = yield* tx
             .update(repositoriesTable)
-            .set({ pathFilters: pathFilters.length > 0 ? pathFilters : null })
+            .set(filters)
             .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
             .returning()
           if (rows[0]) {
@@ -839,11 +859,19 @@ export const makeStore = Effect.gen(function* () {
           return rows[0] ? toRepository(rows[0]) : undefined
         }),
       ),
-    markPolled: (id: string, at: string) =>
+    markPolled: (repo: Repository, at: string) =>
       db
         .update(repositoriesTable)
         .set({ lastPolledAt: at, commandsSince: at })
-        .where(eq(repositoriesTable.id, id)),
+        .where(
+          and(
+            eq(repositoriesTable.id, repo.id),
+            eq(repositoriesTable.enabled, true),
+            repo.automaticSince
+              ? eq(repositoriesTable.automaticSince, repo.automaticSince)
+              : isNull(repositoriesTable.automaticSince),
+          ),
+        ),
 
     // --- reviews ---
     /** Keyset pagination stays stable when another run arrives. Only send the
@@ -1035,9 +1063,32 @@ export const makeStore = Effect.gen(function* () {
     insertReview: (
       row: Omit<typeof reviewsTable.$inferInsert, 'createdAt' | 'updatedAt' | 'phase'>,
       host?: HostIdentity,
+      polled?: Repository,
     ) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
+          // A slow host lookup can race a mode change, reconnect or new
+          // activation. Only enqueue against the exact policy that was polled.
+          if (host && polled) {
+            const [connection] = yield* tx.select().from(hostTable).limit(1)
+            const [repo] = yield* tx
+              .select()
+              .from(repositoriesTable)
+              .where(eq(repositoriesTable.id, row.repositoryId))
+            if (
+              !connection ||
+              connectionKey(connection) !== connectionKey(host) ||
+              !repo?.active ||
+              !repo.enabled ||
+              repo.publish !== polled.publish ||
+              repo.fullName !== polled.fullName ||
+              repo.installationId !== (polled.installationId ?? 0) ||
+              repo.automaticSince !== (polled.automaticSince ?? null) ||
+              JSON.stringify(repo.baseBranches) !== JSON.stringify(polled.baseBranches ?? null)
+            ) {
+              return undefined
+            }
+          }
           const at = now()
           const inserted = yield* tx
             .insert(reviewsTable)
@@ -1138,8 +1189,17 @@ export const makeStore = Effect.gen(function* () {
      * them, so duplicate or concurrent requests (and replays after a restart) resolve to the one
      * live child: `created` tells whether this call made it.
      */
-    insertContinuation: (parentId: string, childId: string) =>
-      db.transaction((tx) => insertChild(tx, parentId, childId)),
+    insertContinuation: (parentId: string, childId: string, maxTotalTokens?: number) =>
+      db.transaction((tx) =>
+        insertChild(
+          tx,
+          parentId,
+          childId,
+          maxTotalTokens === undefined
+            ? undefined
+            : { maxTotalTokens, usedTokens: 0, status: 'active' },
+        ),
+      ),
     /**
      * Commit a budgeted pass's incomplete result and, in the same transaction, queue its automatic
      * continuation. A cancellation recorded meanwhile, or a parent that can no longer continue,
@@ -1364,7 +1424,7 @@ export const makeStore = Effect.gen(function* () {
               .select({ phase: reviewsTable.phase, autoContinue: reviewsTable.autoContinue })
               .from(reviewsTable)
               .where(eq(reviewsTable.id, target))
-            if (row?.phase !== 'incomplete' || !row.autoContinue) {
+            if (row?.phase !== 'incomplete' || row.autoContinue?.status !== 'active') {
               break
             }
             const childId = (yield* liveChildren(tx, [target])).get(target)

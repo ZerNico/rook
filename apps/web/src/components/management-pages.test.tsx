@@ -55,7 +55,15 @@ const ProgressBody = Schema.Struct({
   progressComment: Schema.Boolean,
 })
 
+const BaseBranchesBody = Schema.Struct({
+  baseBranches: Schema.NullOr(Schema.Array(Schema.String)),
+})
+
 interface World {
+  /** Bodies sent to the target-branches endpoint. */
+  branchPatches: Array<{ id: string; baseBranches: ReadonlyArray<string> | null }>
+  /** Makes the target-branches endpoint fail. */
+  failBranches?: boolean
   progressPatches: Array<{ id: string; body: unknown }>
   /** Makes the progress endpoint fail. */
   failProgress?: boolean
@@ -78,6 +86,7 @@ function mount(path: string, world: Partial<World> = {}) {
     patches: [],
     descriptionPatches: [],
     progressPatches: [],
+    branchPatches: [],
     defaulted: [],
     ...world,
   }
@@ -131,6 +140,26 @@ function mount(path: string, world: Partial<World> = {}) {
           ...rest,
           descriptionSummary: body.descriptionSummary,
           ...(body.summaryDisabled ? { summaryDisabled: true } : null),
+        }
+        state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
+        return jsonResponse(next)
+      }
+      const branches = /^\/api\/repositories\/([^/]+)\/base-branches$/.exec(url)
+      if (method === 'PATCH' && branches) {
+        if (state.failBranches) {
+          return jsonResponse({ error: 'That is not a valid branch pattern.' }, 400)
+        }
+        const id = decodeURIComponent(branches[1] ?? '')
+        const body = requestBody(init, BaseBranchesBody)
+        const current = state.repositories.find((r) => r.id === id)
+        if (!current || !body) {
+          return jsonResponse({ error: 'missing' }, 404)
+        }
+        state.branchPatches.push({ id, baseBranches: body.baseBranches })
+        const { baseBranches: _previous, ...rest } = current
+        const next = {
+          ...rest,
+          ...(body.baseBranches ? { baseBranches: [...body.baseBranches] } : null),
         }
         state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
         return jsonResponse(next)
@@ -360,6 +389,163 @@ describe('Repositories', () => {
     expect(box.value).toBe('src/**\n!**/*.snap')
     // Opening the editor never touches the posting flags.
     expect(world.patches).toEqual([])
+  })
+})
+
+const SINCE = '2026-12-01T09:00:00.000Z'
+
+describe('Repositories: review mode', () => {
+  it('says newly enabled Automatic skips pull requests that are already open', async () => {
+    mount('/repositories', { repositories: [widgets, { ...gadgets, automaticSince: SINCE }] })
+    expect((await settingsFor('acme/widgets')).textContent).toContain(
+      'Turning on Automatic skips pull requests already open.',
+    )
+    const current = (await settingsFor('acme/gadgets')).textContent ?? ''
+    expect(current).toContain('Follows pull requests opened since')
+    expect(current).toContain('Earlier ones are skipped.')
+    expect(current).not.toContain('already open')
+  })
+
+  it('marks an enabled repository without a start time as still following open pull requests', async () => {
+    mount('/repositories', { repositories: [gadgets] })
+    const panel = (await settingsFor('acme/gadgets')).textContent ?? ''
+    expect(panel).toContain('Also follows pull requests that were already open.')
+    expect(panel).not.toContain('Earlier ones are skipped.')
+  })
+})
+
+const branchesButton = (name: string) =>
+  screen.findByRole('button', { name: `Edit target branches for ${name}` })
+const branchesSelect = () => screen.findByRole('combobox', { name: 'Follow', hidden: true })
+const patternsBox = () =>
+  screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Branch patterns', hidden: true })
+const saveBranches = () =>
+  screen.getByRole<HTMLButtonElement>('button', { name: 'Save branches', hidden: true })
+
+describe('Repositories: target branches', () => {
+  it('shows each stored choice compactly, defaulting to the YAML and default branch', async () => {
+    mount('/repositories', {
+      repositories: [
+        widgets,
+        repo({ id: 'r6', fullName: 'acme/default-only', baseBranches: [] }),
+        repo({ id: 'r7', fullName: 'acme/everything', baseBranches: ['.*'] }),
+        repo({ id: 'r8', fullName: 'acme/custom', baseBranches: ['^release/.*', '^staging$'] }),
+        repo({ id: 'r9', fullName: 'acme/one', baseBranches: ['^dev$'] }),
+      ],
+    })
+    expect((await settingsFor('acme/widgets')).textContent).toContain(
+      'Default branch + .coderabbit.yaml',
+    )
+    expect((await settingsFor('acme/default-only')).textContent).toContain('Default branch only')
+    expect((await settingsFor('acme/everything')).textContent).toContain('All branches')
+    expect((await settingsFor('acme/custom')).textContent).toContain('Default branch + 2 patterns')
+    expect((await settingsFor('acme/one')).textContent).toContain('Default branch + 1 pattern')
+  })
+
+  it('opens from the repository without saving anything', async () => {
+    const world = mount('/repositories', {
+      repositories: [repo({ id: 'r8', fullName: 'acme/custom', baseBranches: ['^release/.*'] })],
+    })
+    fireEvent.click(await branchesButton('acme/custom'))
+    expect((await branchesSelect()).textContent).toContain('Default branch and patterns')
+    expect((await patternsBox()).value).toBe('^release/.*')
+    expect(saveBranches().disabled).toBe(true)
+    expect(world.branchPatches).toEqual([])
+    expect(world.patches).toEqual([])
+  })
+
+  it('explains that manual reviews and commands are not limited by it', async () => {
+    mount('/repositories', { repositories: [widgets] })
+    fireEvent.click(await branchesButton('acme/widgets'))
+    const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
+    expect(dialog).toContain('Only automatic reviews use this')
+    expect(dialog).toContain('Manual reviews and explicit commands can still target other branches')
+    expect(dialog).toContain('commands on drafts and forks stay blocked')
+  })
+
+  it('saves the default branch alone as an empty list', async () => {
+    const world = mount('/repositories', { repositories: [widgets] })
+    fireEvent.click(await branchesButton('acme/widgets'))
+    await choose(await branchesSelect(), /^Default branch only/)
+    fireEvent.click(saveBranches())
+    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
+    expect(world.branchPatches[0]).toEqual({ id: 'r1', baseBranches: [] })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { hidden: true, name: 'Target branches' })).toBeNull(),
+    )
+    expect((await settingsFor('acme/widgets')).textContent).toContain('Default branch only')
+  })
+
+  it('saves all branches as one match-everything pattern', async () => {
+    const world = mount('/repositories', { repositories: [widgets] })
+    fireEvent.click(await branchesButton('acme/widgets'))
+    await choose(await branchesSelect(), /^All branches/)
+    fireEvent.click(saveBranches())
+    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
+    expect(world.branchPatches[0]).toEqual({ id: 'r1', baseBranches: ['.*'] })
+    expect((await settingsFor('acme/widgets')).textContent).toContain('All branches')
+  })
+
+  it('saves custom patterns trimmed and without blanks or repeats', async () => {
+    const world = mount('/repositories', { repositories: [widgets] })
+    fireEvent.click(await branchesButton('acme/widgets'))
+    await choose(await branchesSelect(), /^Default branch and patterns/)
+    const box = await patternsBox()
+    // Custom needs at least one pattern: an empty list would mean the default branch alone.
+    expect(screen.getByText('Add at least one pattern.')).toBeTruthy()
+    expect(saveBranches().disabled).toBe(true)
+    fireEvent.change(box, { target: { value: '  ^release/.*  \n\n^staging$\n^release/.*\n' } })
+    expect(saveBranches().disabled).toBe(false)
+    fireEvent.click(saveBranches())
+    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
+    expect(world.branchPatches[0]).toEqual({ id: 'r1', baseBranches: ['^release/.*', '^staging$'] })
+    expect((await settingsFor('acme/widgets')).textContent).toContain('Default branch + 2 patterns')
+  })
+
+  it('blocks too many or too long patterns before asking the server', async () => {
+    const world = mount('/repositories', { repositories: [widgets] })
+    fireEvent.click(await branchesButton('acme/widgets'))
+    await choose(await branchesSelect(), /^Default branch and patterns/)
+    const box = await patternsBox()
+    fireEvent.change(box, {
+      target: { value: Array.from({ length: 33 }, (_, i) => `^b${i}$`).join('\n') },
+    })
+    expect(screen.getByText('Use at most 32 patterns.')).toBeTruthy()
+    expect(saveBranches().disabled).toBe(true)
+    fireEvent.change(box, { target: { value: 'x'.repeat(257) } })
+    expect(screen.getByText(/Keep each pattern under 257 characters/)).toBeTruthy()
+    expect(saveBranches().disabled).toBe(true)
+    fireEvent.change(box, { target: { value: 'x'.repeat(256) } })
+    expect(saveBranches().disabled).toBe(false)
+    expect(world.branchPatches).toEqual([])
+  })
+
+  it('returns to .coderabbit.yaml by clearing the override with null', async () => {
+    const world = mount('/repositories', {
+      repositories: [repo({ id: 'r7', fullName: 'acme/everything', baseBranches: ['.*'] })],
+    })
+    fireEvent.click(await branchesButton('acme/everything'))
+    await choose(await branchesSelect(), /^Follow \.coderabbit\.yaml/)
+    fireEvent.click(saveBranches())
+    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
+    expect(world.branchPatches[0]).toEqual({ id: 'r7', baseBranches: null })
+    expect((await settingsFor('acme/everything')).textContent).toContain(
+      'Default branch + .coderabbit.yaml',
+    )
+  })
+
+  it('keeps the dialog open and shows the error when saving fails', async () => {
+    const world = mount('/repositories', { repositories: [widgets], failBranches: true })
+    fireEvent.click(await branchesButton('acme/widgets'))
+    await choose(await branchesSelect(), /^All branches/)
+    fireEvent.click(saveBranches())
+    const message = await screen.findByText('That is not a valid branch pattern.')
+    expect(message.closest('[role="alert"]')).toBeTruthy()
+    expect(screen.getByRole('dialog', { hidden: true })).toBeTruthy()
+    expect(world.branchPatches).toEqual([])
+    expect((await settingsFor('acme/widgets')).textContent).toContain(
+      'Default branch + .coderabbit.yaml',
+    )
   })
 })
 

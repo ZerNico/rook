@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { Review, ReviewResult } from '@rook/core'
 import {
   ChevronRightIcon,
@@ -14,8 +14,14 @@ import { StepGlyph, SeverityTag } from './status'
 import { formatDuration, plural } from '../lib/format'
 import { buildTimeline } from '../lib/timeline'
 import type { PhaseGroup, StepState, TimelineEntry, TimelineEnd } from '../lib/timeline'
-import { activityNotice, NOTICE_LABEL, sortFindings } from '../lib/review'
+import { activityNotice, countLabel, NOTICE_LABEL, sortFindings } from '../lib/review'
+import type { ProgressCount } from '../lib/review'
 import { cn } from '../lib/utils'
+
+/** Rows kept in view while a phase runs. Everything older is one click away, in a bounded box. */
+const RECENT = 6
+/** Paths listed for one grouped tool step when it is inspected. */
+const DETAIL_PATHS = 12
 
 /** The shared glyphs, plus amber for a phase that moved on with its own counter unfinished. */
 function PhaseGlyph({ state }: { state: StepState }) {
@@ -61,8 +67,6 @@ export function ReviewTimeline({ review, now, onSelectFinding, className }: Revi
             group={group}
             open={chosen[group.key] ?? (group.state === 'active' || group.state === 'failed')}
             onOpenChange={set(group.key)}
-            chosen={chosen}
-            setChosen={setChosen}
             notice={group.state === 'active' && notice ? NOTICE_LABEL[notice] : undefined}
             result={group.key === 'verifying' ? review.result : undefined}
             onSelectFinding={onSelectFinding}
@@ -78,8 +82,6 @@ function PhaseRow({
   group,
   open,
   onOpenChange,
-  chosen,
-  setChosen,
   notice,
   result,
   onSelectFinding,
@@ -87,14 +89,16 @@ function PhaseRow({
   group: PhaseGroup
   open: boolean
   onOpenChange: (open: boolean) => void
-  chosen: Record<string, boolean>
-  setChosen: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
   notice?: string
   result?: ReviewResult
   onSelectFinding?: (path: string, line: number) => void
 }) {
   const hasBody = group.entries.length > 0 || (group.key === 'verifying' && !!result)
-  const lastEntry = group.entries.at(-1)
+  const counters = counterList(group)
+  // While running, the live panel carries the counters and the newest step; the header keeps the
+  // tool tally so nothing is stated twice.
+  const live = group.state === 'active' && (group.entries.length > 0 || counters.length > 0)
+  const summary = live ? group.tally : group.summary
 
   const header = (
     <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -107,14 +111,10 @@ function PhaseRow({
         {group.label}
       </span>
       {group.state === 'partial' && <span className="sr-only">Not all finished.</span>}
-      {notice && (
-        <span className="rounded-sm bg-warning/10 px-1.5 py-px text-[0.7rem] font-medium text-warning">
-          {notice}
-        </span>
-      )}
-      {group.summary && (
+      {notice && !live && <NoticeTag>{notice}</NoticeTag>}
+      {summary && (
         <span className="order-last basis-full text-xs leading-snug text-muted-foreground">
-          {group.summary}
+          {summary}
         </span>
       )}
       {group.durationMs !== undefined && (
@@ -134,13 +134,7 @@ function PhaseRow({
           className="mt-1 w-px flex-1 bg-border group-data-[state=done]/phase:bg-success/35 group-data-[state=partial]/phase:bg-warning/35"
         />
       </div>
-      <div
-        className={cn(
-          'min-w-0 flex-1 pb-3',
-          group.state === 'active' &&
-            'rounded-md bg-linear-to-b from-accent-soft to-transparent px-2.5',
-        )}
-      >
+      <div className="min-w-0 flex-1 pb-3">
         {hasBody ? (
           <Collapsible open={open} onOpenChange={onOpenChange}>
             <CollapsibleTrigger className="group flex w-full items-center gap-1 rounded-sm py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -150,18 +144,11 @@ function PhaseRow({
                 className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-90"
               />
             </CollapsibleTrigger>
+            {live && <NowPanel group={group} counters={counters} notice={notice} />}
             <CollapsibleContent>
-              <div className="space-y-1 pt-0.5 pb-1">
-                {group.entries.map((entry) => (
-                  <EntryView
-                    key={entry.key}
-                    entry={entry}
-                    phaseKey={group.key}
-                    isActiveTail={group.state === 'active' && entry === lastEntry}
-                    chosen={chosen}
-                    setChosen={setChosen}
-                  />
-                ))}
+              <div className="pt-0.5 pb-1">
+                {/* The newest step already sits in the live panel. */}
+                <ActivityLog entries={live ? group.entries.slice(0, -1) : group.entries} />
                 {group.key === 'verifying' && result && (
                   <Decisions result={result} onSelectFinding={onSelectFinding} />
                 )}
@@ -169,10 +156,138 @@ function PhaseRow({
             </CollapsibleContent>
           </Collapsible>
         ) : (
-          <div className="flex items-center gap-1 py-1.5">{header}</div>
+          <>
+            <div className="flex items-center gap-1 py-1.5">{header}</div>
+            {live && <NowPanel group={group} counters={counters} notice={notice} />}
+          </>
         )}
       </div>
     </li>
+  )
+}
+
+function NoticeTag({ children }: { children: string }) {
+  return (
+    <span className="rounded-sm bg-warning/10 px-1.5 py-px text-[0.7rem] font-medium text-warning">
+      {children}
+    </span>
+  )
+}
+
+/** Real counters only: files checked, and the phase's own groups or checks. */
+function counterList(group: PhaseGroup): Array<ProgressCount> {
+  return [group.counts.files, group.counts.units].filter((c): c is ProgressCount => Boolean(c))
+}
+
+/**
+ * What the run is doing right now, in a fixed-size block so new events never move the page:
+ * the real counters and the newest step on one line each. Nothing here is estimated.
+ */
+function NowPanel({
+  group,
+  counters,
+  notice,
+}: {
+  group: PhaseGroup
+  counters: Array<ProgressCount>
+  notice?: string
+}) {
+  const latest = group.entries.at(-1)
+  const lead = group.counts.files ?? group.counts.units
+  return (
+    <div
+      data-live-panel=""
+      className="my-1 min-w-0 rounded-md border border-border bg-muted/50 px-3 py-2"
+    >
+      {(counters.length > 0 || notice) && (
+        <p className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[0.84rem]">
+          {counters.map((c) => (
+            <span key={c.kind} className="tnum font-medium">
+              {countLabel(c)}
+            </span>
+          ))}
+          {notice && <NoticeTag>{notice}</NoticeTag>}
+        </p>
+      )}
+      {lead && (
+        // A real ratio of the counter above; it carries no text and no estimate of its own.
+        <div aria-hidden className="mt-1.5 h-1 overflow-hidden rounded-full bg-border">
+          <div
+            className="h-full rounded-full bg-primary motion-safe:transition-[width] motion-safe:duration-300"
+            style={{ width: `${(lead.completed / lead.total) * 100}%` }}
+          />
+        </div>
+      )}
+      {latest && (
+        <p className={cn('flex min-w-0 items-center gap-1.5 text-[0.84rem]', lead && 'mt-1.5')}>
+          <span className="shrink-0 text-xs text-muted-foreground">Now</span>
+          <EntryLine entry={latest} />
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Newest first. The most recent rows stay in view; older ones open in a box of fixed maximum
+ * height, so a long investigation neither grows the page nor needs a nested accordion.
+ */
+function ActivityLog({ entries }: { entries: Array<TimelineEntry> }) {
+  const [all, setAll] = useState(false)
+  const id = useId()
+  const newest = useMemo(() => [...entries].reverse(), [entries])
+  const recent = newest.slice(0, RECENT)
+  const older = newest.slice(RECENT)
+  if (!newest.length) {
+    return null
+  }
+  return (
+    <div className="min-w-0">
+      <ul className="m-0 list-none space-y-0.5 p-0">
+        {recent.map((entry) => (
+          <li key={entry.key} className="flex min-w-0 items-center gap-1.5 py-0.5 text-[0.84rem]">
+            <EntryLine entry={entry} />
+          </li>
+        ))}
+      </ul>
+      {older.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={all}
+            aria-controls={id}
+            onClick={() => setAll((v) => !v)}
+            className="mt-1 inline-flex min-h-8 items-center gap-1 rounded-sm px-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn('size-3.5 motion-safe:transition-transform', all && 'rotate-90')}
+            />
+            {all ? 'Hide earlier events' : `Show ${plural(older.length, 'earlier event')}`}
+          </button>
+          <div
+            id={id}
+            hidden={!all}
+            tabIndex={0}
+            role="region"
+            aria-label="Earlier activity"
+            className="mt-0.5 max-h-72 overflow-y-auto overscroll-contain rounded-sm border-l border-border pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <ul className="m-0 list-none space-y-0.5 p-0">
+              {all &&
+                older.map((entry) => (
+                  <li
+                    key={entry.key}
+                    className="flex min-w-0 items-baseline gap-1.5 py-0.5 text-[0.84rem]"
+                  >
+                    <EntryLine entry={entry} detailed />
+                  </li>
+                ))}
+            </ul>
+          </div>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -198,73 +313,48 @@ function toolTitle(tool: string, n: number): string {
   }
 }
 
-function EntryView({
-  entry,
-  phaseKey,
-  isActiveTail,
-  chosen,
-  setChosen,
-}: {
-  entry: TimelineEntry
-  phaseKey: string
-  isActiveTail: boolean
-  chosen: Record<string, boolean>
-  setChosen: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
-}) {
-  if (entry.kind === 'note' || entry.kind === 'verification') {
-    // The phase summary carries the counter; repeating it on every step would count twice.
+/**
+ * One step as a single truncated line, so rows keep one height. `detailed` wraps instead and
+ * lists every path of a grouped tool step (up to a cap).
+ */
+function EntryLine({ entry, detailed }: { entry: TimelineEntry; detailed?: boolean }) {
+  if (entry.kind !== 'tools') {
+    // The phase counter is stated once, in the live panel or the phase summary.
     return (
-      <p className="py-0.5 text-[0.84rem] leading-snug text-muted-foreground">{entry.message}</p>
+      <span
+        className={cn(
+          'min-w-0 flex-1 leading-snug text-muted-foreground',
+          detailed ? 'break-words' : 'truncate',
+        )}
+        title={entry.message}
+      >
+        {entry.message}
+      </span>
     )
   }
-
-  // ToolGroup
-  const key = `${phaseKey}:${entry.key}`
-  const open = chosen[key] ?? isActiveTail
   const Icon = TOOL_ICON[entry.tool] ?? WrenchIcon
-  const preview = entry.items
-    .map((i) => i.path ?? i.message)
-    .slice(0, 3)
-    .join(', ')
+  const texts = entry.items.map((i) => i.path ?? i.message)
+  const shown = detailed ? DETAIL_PATHS : 3
+  const preview = texts.slice(detailed ? 0 : -shown).slice(0, shown)
+  const hidden = texts.length - preview.length
   return (
-    <Collapsible open={open} onOpenChange={(o) => setChosen((c) => ({ ...c, [key]: o }))}>
-      <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-1.5 rounded-sm py-1 text-left text-[0.84rem] outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
-        <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="shrink-0 font-medium">{toolTitle(entry.tool, entry.items.length)}</span>
-        {!open && (
-          <span className="min-w-0 flex-1 truncate font-mono text-[0.74rem] text-muted-foreground">
-            {preview}
-            {entry.items.length > 3 ? ` +${entry.items.length - 3}` : ''}
-          </span>
+    <>
+      <Icon
+        aria-hidden
+        className={cn('size-3.5 shrink-0 text-muted-foreground', detailed && 'translate-y-0.5')}
+      />
+      <span className="shrink-0 font-medium">{toolTitle(entry.tool, entry.items.length)}</span>
+      <span
+        className={cn(
+          'min-w-0 flex-1 font-mono text-[0.74rem] text-muted-foreground',
+          detailed ? 'break-all' : 'truncate',
         )}
-        <ChevronRightIcon
-          aria-hidden
-          className="ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-90"
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <ul className="m-0 ml-[7px] list-none border-l border-border py-0.5 pl-3">
-          {entry.items.map((item) => (
-            <li key={item.id} className="flex items-baseline gap-2 py-0.5 text-xs">
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-[0.74rem]"
-                title={item.path ?? item.message}
-              >
-                {item.path ?? item.message}
-              </span>
-              {item.path && item.message && item.message !== item.path && (
-                <span className="hidden max-w-[40%] truncate text-muted-foreground sm:inline">
-                  {item.message}
-                </span>
-              )}
-              <span className="tnum shrink-0 text-muted-foreground/70">
-                +{formatDuration(item.offsetMs)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </CollapsibleContent>
-    </Collapsible>
+        title={texts.join('\n')}
+      >
+        {preview.join(', ')}
+        {hidden > 0 ? ` +${hidden}` : ''}
+      </span>
+    </>
   )
 }
 

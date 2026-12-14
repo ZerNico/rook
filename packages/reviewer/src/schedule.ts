@@ -19,7 +19,7 @@ export const adaptiveKeys: ReadonlyArray<AdaptiveKey> = [
   'maxToolCalls',
 ]
 
-/** Size from the filtered inventory, not the advertised window. Allow repeated
+/** Size from the filtered inventory and usable input cap. Allow repeated
  * context, tool results and verification. Round to stable 100k-token tiers.
  * `limits` already includes operator, remaining-chain and trusted repo caps. */
 export function sizePass(
@@ -27,10 +27,16 @@ export function sizePass(
   inventoryTokens: number,
   files: number,
   keys: ReadonlyArray<AdaptiveKey>,
+  maxInputTokens = Infinity,
 ): Budget {
+  // Small windows repeat instructions, tool context and structured output
+  // framing across many more conversations. Ramp the inventory allowance
+  // from 4.5x to 9x between four and twelve windows. Small jobs stay cheap.
+  const windows = inventoryTokens / Math.max(1, maxInputTokens)
+  const replay = 1 + Math.min(1, Math.max(0, (windows - 4) / 8))
   const demand = Math.max(
     standardPass.maxTokens,
-    Math.ceil(Math.max(inventoryTokens * 4.5, files * 4000) / 100_000) * 100_000,
+    Math.ceil(Math.max(inventoryTokens * 4.5 * replay, files * 4000) / 100_000) * 100_000,
   )
   const factor = demand / standardPass.maxTokens
   const budget = { ...limits }
@@ -127,24 +133,35 @@ export const investigationCeiling = (
   }
 }
 
-/** Once the first groups return, release unused room for more investigation.
- * Hold at least 15% for late findings, and always protect known candidates.
- * Keep the original request and tool ceilings unless the caller can reclaim
- * unused requests after clean groups. No new spend is authorized here. */
+/** Share of each hard limit investigation may reach once groups have returned. */
+export const ADAPTIVE_SHARE = 0.85
+
+/** Candidates still expected from groups not yet checked, from the rate measured so far.
+ * Never below EXPECTED_CANDIDATES, so a quiet start cannot release the whole reserve. */
+export const lateCandidates = (found: number, checked: number, remaining: number) =>
+  Math.max(EXPECTED_CANDIDATES, Math.ceil((found * Math.max(0, remaining)) / Math.max(1, checked)))
+
+/** Raise `current` toward ADAPTIVE_SHARE of `limit`, keeping `held` free. */
+const release = (current: number, limit: number, held: number) =>
+  Math.max(current, Math.min(Math.floor(limit * ADAPTIVE_SHARE), limit - held))
+
+/** Once the first groups return, release unused verification headroom for more
+ * investigation. Requests and tool calls are released like tokens and time: only
+ * down to what verifying the known and the measured late candidates needs, and
+ * never past ADAPTIVE_SHARE of a hard limit. No new spend is authorized here. */
 export const adaptivePool = (
   pool: Ceiling,
   hard: Ceiling,
   budget: Budget,
   found: number,
   perCandidate: number,
+  late: number = EXPECTED_CANDIDATES,
 ): Ceiling => {
-  const reserve = verificationReserve(budget, found + EXPECTED_CANDIDATES, perCandidate)
+  const reserve = verificationReserve(budget, found + late, perCandidate)
   return {
-    ...pool,
-    tokens: Math.max(
-      pool.tokens,
-      Math.min(Math.floor(hard.tokens * 0.85), hard.tokens - reserve.tokens),
-    ),
+    requests: release(pool.requests, hard.requests, reserve.requests),
+    toolCalls: release(pool.toolCalls, hard.toolCalls, reserve.toolCalls),
+    tokens: release(pool.tokens, hard.tokens, reserve.tokens),
     deadline: Math.max(
       pool.deadline,
       hard.deadline - Math.max(reserve.ms, budget.wallSeconds * 1000 * 0.2),

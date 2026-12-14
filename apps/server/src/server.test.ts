@@ -86,6 +86,9 @@ const ready = async (state = newState(), env: Record<string, string> = {}) => {
   return { dir, running, client, state, providerId: provider.json.id as string }
 }
 
+const branchChange = (number: number, base: string, labels = ['ready']) =>
+  pr(number, number, { defaultBranch: 'trunk', base, labels })
+
 const drain = async (running: Running) => {
   while (await Effect.runPromise(running.rook.runNext)) {
     // run until the queue is empty
@@ -560,6 +563,35 @@ describe('preview reviews', () => {
     expect(retried.json.id).not.toBe(created.json.id)
   })
 
+  it('keeps the file count in one-event snapshots through searches but not verification', async () => {
+    const { client, running, state, providerId } = await ready()
+    await client.post('/api/reviews', {
+      repositoryId: '101',
+      number: 5,
+      providerId,
+      headSha: sha(2),
+    })
+    const files = { completed: 75, total: 319 }
+    const observed: Array<unknown> = []
+    state.reviewImpl = async (input) => {
+      input.onProgress?.({ phase: 'investigating', message: 'Part 17', files })
+      for (const phase of ['investigating', 'verifying'] as const) {
+        input.onProgress?.({ phase, message: `Search: ${phase}`, tool: 'searchCode' })
+        await waitFor(async () => {
+          const activity = (await client.get('/api/snapshot')).json.reviews[0].activity
+          if (activity.length !== 1 || activity[0].message !== `Search: ${phase}`) {
+            return false
+          }
+          observed.push(activity[0].files)
+          return true
+        })
+      }
+      return result()
+    }
+    await drain(running)
+    expect(observed).toEqual([files, undefined])
+  })
+
   it('exposes the filtered patch on detail during investigation, not just after completion', async () => {
     const { client, running, state, providerId } = await ready()
     const created = await client.post('/api/reviews', {
@@ -658,6 +690,106 @@ describe('preview reviews', () => {
 })
 
 describe('automatic polling and publication', () => {
+  it('skips the backlog and old commands across sync, restart and reactivation', async () => {
+    const { dir, client, running, state } = await ready()
+    const path = '/api/repositories/101'
+    const old = '2020-12-01T10:00:00Z'
+    const enabled = await client.patch(path, { enabled: true, publish: false })
+    const since = enabled.json.automaticSince as string
+    expect(Date.parse(since)).toBeGreaterThan(Date.parse(old))
+    state.pulls = [
+      pr(5, 2, { createdAt: old }),
+      pr(6, 3, { createdAt: since }),
+      pr(7, 4, { createdAt: undefined }),
+    ]
+    state.commands = [{ id: 'old', number: 5, createdAt: old }]
+    await Effect.runPromise(running.rook.pollOnce)
+    expect((await client.get('/api/snapshot')).json.reviews).toHaveLength(0)
+    await client.post('/api/host/sync')
+    expect((await client.patch(path, { enabled: true, publish: true })).json.automaticSince).toBe(
+      since,
+    )
+    await running.stop()
+    const again = await launch(dir, state)
+    const browser = new Client(again.url)
+    browser.cookie = client.cookie
+    state.pulls = [pr(5, 9, { createdAt: old }), pr(8, 5)]
+    await Effect.runPromise(again.rook.pollOnce)
+    const rows = (await browser.get('/api/snapshot')).json.reviews
+    expect(rows).toHaveLength(1)
+    expect(rows[0].pr.number).toBe(8)
+    state.commands = [{ id: 'explicit', number: 5, createdAt: new Date().toISOString() }]
+    await Effect.runPromise(again.rook.pollOnce)
+    expect((await browser.get('/api/snapshot')).json.reviews).toHaveLength(2)
+    await browser.patch(path, { enabled: false, publish: false })
+    const next = await browser.patch(path, { enabled: true, publish: false })
+    expect(Date.parse(next.json.automaticSince)).toBeGreaterThan(Date.parse(since))
+    state.pulls = [pr(9, 8, { createdAt: since })]
+    await Effect.runPromise(again.rook.pollOnce)
+    expect((await browser.get('/api/snapshot')).json.reviews).toHaveLength(2)
+  })
+
+  it('applies pinned branch and label rules before creating a job, and respects operator overrides', async () => {
+    const { client, running, state } = await ready()
+    const path = '/api/repositories/101'
+    const endpoint = `${path}/base-branches`
+    const reads: Array<string> = []
+    state.reviewConfig = async (base) => {
+      reads.push(base)
+      return 'version: 3\nreviews:\n  auto_review:\n    base_branches: ["^release/"]\n    labels: [ready, "!blocked"]'
+    }
+    state.pulls = [
+      branchChange(5, 'trunk'),
+      branchChange(6, 'main'),
+      branchChange(7, 'release/1'),
+      branchChange(8, 'release/2', ['ready', 'blocked']),
+      branchChange(9, 'trunk', []),
+    ]
+    await client.patch(path, { enabled: true, publish: true })
+    const poll = () => Effect.runPromise(running.rook.pollOnce)
+    const numbers = async () =>
+      ((await client.get('/api/snapshot')).json.reviews as Array<{ pr: { number: number } }>)
+        .map((r) => r.pr.number)
+        .sort((a, b) => a - b)
+    await poll()
+    await poll()
+    expect(reads).toEqual([sha(1)])
+    expect(await numbers()).toEqual([5, 7])
+    expect((await client.patch(endpoint, { baseBranches: ['['] })).status).toBe(400)
+    expect((await client.patch(endpoint, { baseBranches: [], publish: true })).status).toBe(400)
+    expect((await client.patch(endpoint, { baseBranches: [] })).json.baseBranches).toEqual([])
+    state.pulls = [branchChange(10, 'release/1'), branchChange(9, 'trunk'), branchChange(6, 'main')]
+    await poll()
+    expect(await numbers()).toEqual([5, 7, 9])
+    expect((await client.patch(endpoint, { baseBranches: ['^main$'] })).status).toBe(200)
+    await poll()
+    expect(await numbers()).toEqual([5, 6, 7, 9])
+    expect((await client.patch(endpoint, { baseBranches: null })).json).not.toHaveProperty(
+      'baseBranches',
+    )
+    await poll()
+    expect(await numbers()).toEqual([5, 6, 7, 9, 10])
+  })
+
+  it('fails closed on unavailable policy and does not enqueue from a stale poll', async () => {
+    const { client, running, state } = await ready()
+    const path = '/api/repositories/101'
+    await client.patch(path, { enabled: true, publish: true })
+    state.reviewConfig = async () => {
+      throw new Error('not available')
+    }
+    await Effect.runPromise(running.rook.pollOnce)
+    expect((await client.get('/api/snapshot')).json.reviews).toHaveLength(0)
+    state.reviewConfig = async () => {
+      await client.patch(path, { enabled: false, publish: false })
+      await client.patch(path, { enabled: true, publish: true })
+      return undefined
+    }
+    await Effect.runPromise(running.rook.pollOnce)
+    expect((await client.get('/api/snapshot')).json.reviews).toHaveLength(0)
+    expect(state.reviews).toHaveLength(0)
+  })
+
   it('deduplicates by run key and stays preview-only while publishing is off', async () => {
     const { client, running, state } = await ready()
     await Effect.runPromise(running.rook.pollOnce)
@@ -933,7 +1065,7 @@ describe('operator settings', () => {
       maxToolCalls: 200,
       maxFindings: 3,
       maxFiles: 400,
-      maxTokens: 2_000_000,
+      maxTokens: 4_000_000,
     })
 
     await running.stop()
@@ -1764,7 +1896,7 @@ describe('operator workflow', () => {
     const { client } = await ready()
     await client.patch('/api/settings', { maxTokens: 123_000, wallSeconds: 60 })
     const reset = await client.patch('/api/settings', { maxTokens: null })
-    expect(reset.json.maxTokens).toEqual({ value: 2_000_000, source: 'default' })
+    expect(reset.json.maxTokens).toEqual({ value: 4_000_000, source: 'default' })
     expect(reset.json.wallSeconds).toEqual({ value: 60, source: 'database' })
   })
   it('uses the selected automation provider after restart and falls back on deletion', async () => {
