@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/ZerNico/rook/compare/v0.2.0...v0.3.0) (2026-12-14)
+
+
+### Features
+
+* scope automatic reviews, improve large PR coverage and simplify setup ([8f88aa0](https://github.com/ZerNico/rook/commit/8f88aa0af5eedc8866cbaa627e527d04df0489c6))
+
 ## [0.2.0](https://github.com/ZerNico/rook/compare/v0.1.0...v0.2.0) (2026-12-14)
 
 
