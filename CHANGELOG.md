@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1](https://github.com/ZerNico/rook/compare/v0.4.0...v0.4.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* publish a finished continuation of an automatic review that may post ([5e20083](https://github.com/ZerNico/rook/commit/5e20083a3d116cfc844013bd1cb2cb9c9b83cc59))
+* size default review budgets by conversation cost ([53406ca](https://github.com/ZerNico/rook/commit/53406ca3108967b59c04e3ab2668aa054d2b7f69))
+
 ## [0.4.0](https://github.com/ZerNico/rook/compare/v0.3.0...v0.4.0) (2026-12-14)
 
 
