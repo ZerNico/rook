@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2](https://github.com/ZerNico/rook/compare/v0.4.1...v0.4.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* stop sending If-Match when updating the PR description ([ee1340e](https://github.com/ZerNico/rook/commit/ee1340e9f3d00b11dab783987fdbde20698325c8))
+
 ## [0.4.1](https://github.com/ZerNico/rook/compare/v0.4.0...v0.4.1) (2026-12-14)
 
 
