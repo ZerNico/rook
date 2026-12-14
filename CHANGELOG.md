@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/ZerNico/rook/compare/v0.1.0...v0.2.0) (2026-12-14)
+
+
+### Features
+
+* show live GitHub review progress and support pluggable code hosts ([518f014](https://github.com/ZerNico/rook/commit/518f0140e64df65718c250e937798e2284d7ff26))
+
 ## 0.1.0 (2026-12-13)
 
 
