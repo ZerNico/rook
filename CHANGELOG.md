@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/ZerNico/rook/compare/v0.3.0...v0.4.0) (2026-12-14)
+
+
+### Features
+
+* stop reviews of merged pull requests, raise large-review limits and polish copy ([6a5ef9d](https://github.com/ZerNico/rook/commit/6a5ef9da5c9157d5ebeb9e59bdad5a09296be7d9))
+
 ## [0.3.0](https://github.com/ZerNico/rook/compare/v0.2.0...v0.3.0) (2026-12-14)
 
 
