@@ -1487,6 +1487,10 @@ const inference = (
         progressFiles.credit({ part, ...outcome.success })
         if (outcome.success.stopped) {
           noteStop(run, outcome.success.stopped)
+          // Say what ended the conversation, not only that entries are still open.
+          if (outcome.success.cause) {
+            noteStop(run, outcome.success.cause)
+          }
         } else {
           completedInvestigations++
         }
@@ -1554,12 +1558,13 @@ const inference = (
       }
       const assessed = outcome._tag === 'Success' ? outcome.success.checked : undefined
       const stopped = outcome._tag === 'Success' ? outcome.success.stopped : codeOf(outcome.failure)
+      const cause = outcome._tag === 'Success' ? outcome.success.cause : undefined
       const pending = part.files.length - (assessed?.size ?? 0)
       run.progress({
         phase: 'investigating',
         message:
           assessed && stopped !== 'invalid-output'
-            ? `Checked ${assessed.size} of ${plural(part.files.length, 'file')} in group ${index}. ${pending} ${pending === 1 ? 'needs' : 'need'} another look.`
+            ? `Checked ${assessed.size} of ${plural(part.files.length, 'file')} in group ${index}. ${pending} still ${pending === 1 ? 'needs' : 'need'} more context${cause ? ` because ${STOP_TEXT[cause]}` : ''}.`
             : stopped
               ? `Group ${index} stopped early because ${STOP_TEXT[stopped]}`
               : `Finished group ${index} of ${planned}`,
@@ -2174,9 +2179,13 @@ const recoverGaps = (
       if (answer.stopped) {
         noteStop(run, answer.stopped)
       }
+      if (answer.cause) {
+        noteStop(run, answer.cause)
+      }
+      const open = answer.stopped ? files.length - (answer.checked?.size ?? 0) : 0
       run.progress({
         phase: 'investigating',
-        message: `Second look finished ${recovered} of ${plural(files.length, 'file')}`,
+        message: `Second look finished ${recovered} of ${plural(files.length, 'file')}${open && answer.cause ? `. ${open} still ${open === 1 ? 'needs' : 'need'} more context because ${STOP_TEXT[answer.cause]}` : ''}`,
         files: progressFiles.count(),
         completed: done.filter((d) => !d.stopped).length,
         total: planned,

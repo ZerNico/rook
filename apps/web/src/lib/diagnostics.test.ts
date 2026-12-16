@@ -55,6 +55,31 @@ describe('diagnosticsModel', () => {
     expect(m.stages[1].tokens).toBe('7 in / unknown out')
   })
 
+  it('says which cap ended an investigation that left files open', () => {
+    const m = diagnosticsModel({
+      diagnostics: {
+        ...full,
+        stops: [
+          { stage: 'investigation', code: 'needs-context' },
+          { stage: 'investigation', code: 'tokens' },
+          { stage: 'investigation', code: 'no-progress' },
+          { stage: 'investigation', code: 'context-unavailable' },
+          { stage: 'investigation', code: 'rounds' },
+        ],
+      },
+    })!
+    expect(m.stops).toEqual([
+      'Investigation: some files still needed more context, so they do not count as reviewed.',
+      'Investigation: the next step exceeded the available token budget.',
+      'Investigation: the last tool round found no new code to read.',
+      'Investigation: the code an entry needs could not be read.',
+      'Investigation: the planned tool rounds were used up.',
+    ])
+    for (const sentence of m.stops) {
+      expect(sentence).not.toMatch(/[;\u2013\u2014]/)
+    }
+  })
+
   it('names the stage and the limit in plain language, once each', () => {
     const m = diagnosticsModel({
       diagnostics: {

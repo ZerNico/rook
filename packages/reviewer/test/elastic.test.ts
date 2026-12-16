@@ -3,6 +3,7 @@
 // and verification still need. Synthetic repository and scripted provider only.
 import { afterEach, describe, expect, it } from 'vitest'
 import { hasCompleteCoverage } from '@rook/core'
+import type { Progress } from '@rook/core'
 import type { ChatRequest, ScriptReply } from '../../../evals/scripted-provider'
 import { reviewWith, runEffect } from '../src/index'
 import {
@@ -185,5 +186,59 @@ describe('rounds past the plan', () => {
     expect(result.findings).toHaveLength(1)
     expect(result.diagnostics?.stops.filter((s) => s.stage === 'verification')).toEqual([])
     expect(result.complete).toBe(false)
+  }, 60_000)
+
+  it('records that a round with nothing new ended the conversation, in plain words', async () => {
+    const stuck = 'src/stuck/loop.ts'
+    const checker = sequential({})
+    const script = (req: ChatRequest): ScriptReply => {
+      const entries = entriesOf(req)
+      const mine = entries.find(([, path]) => path === stuck)
+      if (isVerifier(req) || !mine) {
+        return checker(req)
+      }
+      if (!req.response_format) {
+        // Always the same read, so only the first one is new.
+        return toolRounds(req) < 3
+          ? { toolCalls: [{ name: 'readFile', arguments: { path: stuck, endLine: 5 } }] }
+          : { content: 'done' }
+      }
+      return {
+        content: JSON.stringify({
+          summary: 'Checked.',
+          walkthrough: [],
+          candidates: [],
+          ...assessment(
+            entries.length,
+            entries.flatMap(([id]) => (id === mine[0] ? [] : [id])),
+          ),
+        }),
+      }
+    }
+    const { input } = await setup(script, [stuck])
+    const progress: Array<Progress> = []
+    const result = await runEffect(reviewWith({ ...input, onProgress: (p) => progress.push(p) }))
+    expect(result.complete).toBe(false)
+    expect(result.skipped).toEqual([
+      {
+        path: stuck,
+        reason: expect.stringMatching(
+          /reviewed: more context was needed and the last tool round found no new code to read$/,
+        ),
+      },
+    ])
+    expect(result.diagnostics?.stops).toEqual(
+      expect.arrayContaining([
+        { stage: 'investigation', code: 'needs-context' },
+        { stage: 'investigation', code: 'no-progress' },
+      ]),
+    )
+    expect(
+      progress.some((p) =>
+        p.message.endsWith(
+          '1 still needs more context because the last tool round found no new code to read.',
+        ),
+      ),
+    ).toBe(true)
   }, 60_000)
 })

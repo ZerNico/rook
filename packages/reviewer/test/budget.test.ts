@@ -287,7 +287,7 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.skipped.length).toBe(12)
     for (const s of result.skipped) {
       expect(s.reason).toMatch(
-        /^partly reviewed: (?:stopped early because the (request|token) budget ran out|more context was needed after the planned tool rounds)$/,
+        /^partly reviewed: (?:stopped early because the (request|token) budget ran out|more context was needed and .+)$/,
       )
     }
     // The candidate is still worth checking, but no part finished, so synthesizing

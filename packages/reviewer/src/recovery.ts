@@ -10,6 +10,8 @@ export interface CheckedGroup<P extends ReviewGroup> {
   part: P
   checked?: ReadonlySet<number>
   stopped: ReviewStopCode | undefined
+  /** What ended the conversation while entries were still open. */
+  cause?: ReviewStopCode
   final: Investigation
 }
 
@@ -113,11 +115,16 @@ export function mergeRecovery<P extends ReviewGroup>(
   if (!old && !recovered && !final.candidates.length) {
     return 0
   }
+  const cause = complete
+    ? undefined
+    : (answer.cause ??
+      (answer.stopped && answer.stopped !== 'needs-context' ? answer.stopped : old?.cause))
   const result: CheckedGroup<P> = {
     part: target.part,
     checked: target.checked,
     final,
     stopped: complete ? undefined : 'needs-context',
+    ...(cause ? { cause } : null),
   }
   if (old) {
     done[done.indexOf(old)] = result

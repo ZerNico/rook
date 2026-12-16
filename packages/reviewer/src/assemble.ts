@@ -25,6 +25,7 @@ export const STOP_TEXT: Record<ReviewStopCode, string> = {
   'needs-context': 'more context was needed',
   rounds: 'the planned tool rounds were used up',
   'no-progress': 'the last tool round found no new code to read',
+  'context-unavailable': 'the code it needs could not be read',
 }
 
 /** Capitalize and end with a period, so reason fragments can be listed as sentences. */
@@ -126,6 +127,8 @@ export interface DonePart {
   /** 1-based file entries explicitly completed in a partial one-batch assessment. */
   checked?: ReadonlySet<number>
   stopped: ReviewStopCode | undefined
+  /** What ended the conversation while entries were still open. */
+  cause?: ReviewStopCode
 }
 
 export interface FailedPart {
@@ -147,7 +150,7 @@ export const coverageOf = (
   const failedPaths = new Map<string, string>()
   let groupsCompleted = 0
   let reviewedLines = 0
-  for (const { part, stopped, checked } of done) {
+  for (const { part, stopped, checked, cause } of done) {
     let clipped = 0
     let reviewed = 0
     for (const [index, file] of part.files.entries()) {
@@ -155,7 +158,7 @@ export const coverageOf = (
         failedPaths.set(
           file.path,
           checked && stopped !== 'invalid-output'
-            ? 'more context was needed after the planned tool rounds'
+            ? `more context was needed and ${STOP_TEXT[cause ?? 'rounds']}`
             : `stopped early because ${STOP_TEXT[stopped]}`,
         )
         continue
