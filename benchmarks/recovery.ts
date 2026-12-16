@@ -1,5 +1,6 @@
 // Offline regression for a large pass with two unusable responses and many
 // incomplete assessments. The stub charges serialized input on every turn.
+import { statuses } from '../evals/assessment'
 import assert from 'node:assert/strict'
 import { makeRepo } from '../evals/repo'
 import { startScriptedProvider, textOf } from '../evals/scripted-provider'
@@ -42,7 +43,7 @@ const provider = await startScriptedProvider((req) => {
       summary: 'Checked',
       candidates: [],
       walkthrough: [],
-      reviewedFiles: ids,
+      ...statuses(entries.length, ids),
     }),
   })
   if (!entries.length) {

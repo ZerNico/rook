@@ -82,6 +82,7 @@ describe('partial output is labeled', () => {
     expect(result.skipped).toContainEqual({
       path: 'src/banner.ts',
       reason: expect.stringContaining('source line limit'),
+      lines: expect.any(Number),
     })
     expect(result.coverage?.reviewedLines).toBeLessThan(result.coverage?.changedLines ?? 0)
     // Parallel reads may finish in any order. Check every response, not its index.

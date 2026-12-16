@@ -129,6 +129,8 @@ export interface DonePart {
   stopped: ReviewStopCode | undefined
   /** What ended the conversation while entries were still open. */
   cause?: ReviewStopCode
+  /** 1-based entries whose dependencies could not be read. */
+  blocked?: ReadonlySet<number>
 }
 
 export interface FailedPart {
@@ -140,6 +142,7 @@ export interface FailedPart {
  * Coverage by path: a file is complete only when every part holding any of its lines finished
  * without clipping. Stopped and clipped reasons from later parts replace earlier ones; a failed
  * part's reason only fills paths without one. `files` is the unsplit snapshot, the denominator.
+ * A file is "partly reviewed" only when some of its changed lines earned credit.
  */
 export const coverageOf = (
   files: ReadonlyArray<FileDiff>,
@@ -148,21 +151,25 @@ export const coverageOf = (
 ) => {
   const donePaths = new Set(done.flatMap((d) => d.part.files.map((f) => f.path)))
   const failedPaths = new Map<string, string>()
+  const credited = new Map<string, number>()
   let groupsCompleted = 0
   let reviewedLines = 0
-  for (const { part, stopped, checked, cause } of done) {
+  for (const { part, stopped, checked, cause, blocked } of done) {
     let clipped = 0
     let reviewed = 0
     for (const [index, file] of part.files.entries()) {
       if (stopped && !checked?.has(index + 1)) {
         failedPaths.set(
           file.path,
-          checked && stopped !== 'invalid-output'
-            ? `more context was needed and ${STOP_TEXT[cause ?? 'rounds']}`
-            : `stopped early because ${STOP_TEXT[stopped]}`,
+          !checked || stopped === 'invalid-output'
+            ? `stopped early because ${STOP_TEXT[stopped]}`
+            : blocked?.has(index + 1)
+              ? STOP_TEXT['context-unavailable']
+              : `more context was needed and ${STOP_TEXT[cause ?? 'rounds']}`,
         )
         continue
       }
+      let lines = 0
       for (const hunk of file.hunks) {
         for (const line of hunk.lines) {
           if (line.kind === 'context') {
@@ -172,10 +179,12 @@ export const coverageOf = (
             clipped++
             failedPaths.set(file.path, 'a changed line was longer than the source line limit')
           } else {
-            reviewed++
+            lines++
           }
         }
       }
+      reviewed += lines
+      credited.set(file.path, (credited.get(file.path) ?? 0) + lines)
     }
     reviewedLines += reviewed
     if (!stopped && !clipped) {
@@ -189,16 +198,24 @@ export const coverageOf = (
       }
     }
   }
+  const changed = new Map<string, number>()
+  for (const file of files) {
+    changed.set(file.path, (changed.get(file.path) ?? 0) + changedLinesOf([file]))
+  }
   return {
     groupsCompleted,
     reviewedLines,
     filesCompleted: [...donePaths].filter((p) => !failedPaths.has(p)).length,
     changedLines: changedLinesOf(files),
     /** Paths with missing coverage, in the order their reason was first recorded. */
-    uncovered: [...failedPaths].map(([path, reason]) => ({
-      path,
-      reason: `${donePaths.has(path) ? 'partly reviewed' : 'not reviewed'}: ${reason}`,
-    })),
+    uncovered: [...failedPaths].map(([path, reason]) => {
+      const lines = Math.max(0, (changed.get(path) ?? 0) - (credited.get(path) ?? 0))
+      return {
+        path,
+        reason: `${credited.get(path) ? 'partly reviewed' : 'not reviewed'}: ${reason}`,
+        ...(changed.has(path) ? { lines } : null),
+      }
+    }),
   }
 }
 

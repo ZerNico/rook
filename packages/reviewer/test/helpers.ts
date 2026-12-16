@@ -1,5 +1,8 @@
 import type { ChatRequest, Json, Script, ScriptReply } from '../../../evals/scripted-provider'
 import { textOf } from '../../../evals/scripted-provider'
+import { isAssessment, statuses } from '../../../evals/assessment'
+
+export { isAssessment, statuses } from '../../../evals/assessment'
 
 export { makeRepo, bareClone, git } from '../../../evals/repo'
 export { startScriptedProvider, textOf } from '../../../evals/scripted-provider'
@@ -57,7 +60,7 @@ export const planned = (plan: Plan): Script => {
       candidates: [],
     }
     if (
-      JSON.stringify(req.response_format).includes('reviewedFiles') &&
+      isAssessment(req.response_format) &&
       typeof final === 'object' &&
       final &&
       !Array.isArray(final)
@@ -66,8 +69,8 @@ export const planned = (plan: Plan): Script => {
         .filter((m) => m.role === 'user')
         .map(textOf)
         .join('\n')
-      const reviewedFiles = [...prompt.matchAll(/^### File (\d+): /gm)].map(([, id]) => Number(id))
-      return { content: JSON.stringify({ reviewedFiles, ...final }), ...usage }
+      const ids = [...prompt.matchAll(/^### File (\d+): /gm)].map(([, id]) => Number(id))
+      return { content: JSON.stringify({ ...statuses(ids.length, ids), ...final }), ...usage }
     }
     return { content: JSON.stringify(final), ...usage }
   }
@@ -87,8 +90,7 @@ export const candidate = (over: Record<string, Json> = {}) => ({
 })
 
 /** Whether a structured request asks for a per-entry assessment of numbered files. */
-export const wantsAssessment = (req: ChatRequest) =>
-  JSON.stringify(req.response_format ?? {}).includes('reviewedFiles')
+export const wantsAssessment = (req: ChatRequest) => isAssessment(req.response_format)
 
 /** Numbered file entries in a conversation's first user message, as [id, path]. */
 export const entriesOf = (req: ChatRequest): Array<[number, string]> => {
@@ -105,8 +107,5 @@ export const toolRounds = (req: ChatRequest) =>
   req.messages.filter((m) => m.role === 'assistant' && m.tool_calls?.length).length
 
 /** Assessment fields for entries 1..total: `checked` entries are done, the rest still open. */
-export const assessment = (total: number, checked: ReadonlyArray<number>) => ({
-  reviewedFiles: Array.from({ length: total }, (_, i) => i + 1).filter((id) =>
-    checked.includes(id),
-  ),
-})
+export const assessment = (total: number, checked: ReadonlyArray<number>) =>
+  statuses(total, checked)

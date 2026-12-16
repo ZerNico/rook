@@ -4,7 +4,7 @@ import type { Progress } from '@rook/core'
 import type { Script } from '../../../evals/scripted-provider'
 import { reviewWith, runEffect } from '../src/index'
 import type { ReviewCheckpoint, ReviewOptions } from '../src/index'
-import { makeRepo, planned, startScriptedProvider, textOf, candidate } from './helpers'
+import { makeRepo, planned, startScriptedProvider, statuses, textOf, candidate } from './helpers'
 
 const dispose: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -13,8 +13,19 @@ afterEach(async () => {
   }
 })
 
-const assessed = (reviewedFiles: Array<number>) => ({
-  content: JSON.stringify({ summary: 'Reviewed', candidates: [], walkthrough: [], reviewedFiles }),
+/** Checked entries as given, even repeated, and every other entry up to `total` still open. */
+const assessed = (checked: Array<number>, total = checked.length) => ({
+  content: JSON.stringify({
+    summary: 'Reviewed',
+    candidates: [],
+    walkthrough: [],
+    files: [
+      ...checked.map((id) => ({ id, status: 'checked' })),
+      ...Array.from({ length: total }, (_, i) => i + 1)
+        .filter((id) => !checked.includes(id))
+        .map((id) => ({ id, status: 'open', need: { kind: 'question', target: 'more' } })),
+    ],
+  }),
 })
 const badTool = {
   toolCalls: [{ name: 'searchCode', arguments: '{"literal":"BROKEN_SECRET" no closing brace' }],
@@ -107,14 +118,14 @@ describe('focused recovery within a pass', () => {
         return first(req, i)
       }
       if (!p.includes('## Focused follow-up')) {
-        return assessed([1, 3])
+        return assessed([1, 3], ids(p).length)
       }
       followUps.push(p)
       return {
         content: JSON.stringify({
           summary: 'Second look',
           walkthrough: [],
-          reviewedFiles: [1],
+          ...statuses(ids(p).length, [1]),
           candidates: [candidate({ path: 'c.ts', line: 1, evidence: ['c.ts:1 new value'] })],
         }),
       }
@@ -137,7 +148,10 @@ describe('focused recovery within a pass', () => {
     const { cursors, run, provider } = await fixture((req, i) =>
       !resumed
         ? first(req, i)
-        : assessed(prompt(req).includes('## Focused follow-up') ? [1, 1] : [1]),
+        : assessed(
+            prompt(req).includes('## Focused follow-up') ? [1, 1] : [1],
+            ids(prompt(req)).length,
+          ),
     )
     await run({ budget: { maxFiles: 1 } })
     resumed = true

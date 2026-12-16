@@ -3,7 +3,7 @@
 import type { ReviewStopCode } from '@rook/core'
 import { renderFile } from './diff'
 import type { FileDiff } from './diff'
-import type { Investigation } from './prompts'
+import type { EntryNeed, Investigation } from './prompts'
 import type { ReviewGroup } from './planner'
 
 export interface CheckedGroup<P extends ReviewGroup> {
@@ -12,6 +12,10 @@ export interface CheckedGroup<P extends ReviewGroup> {
   stopped: ReviewStopCode | undefined
   /** What ended the conversation while entries were still open. */
   cause?: ReviewStopCode
+  /** Open entries and what each still needs, by original entry number. */
+  needs?: ReadonlyMap<number, EntryNeed | undefined>
+  /** Entries whose dependencies could not be read, by original entry number. */
+  blocked?: ReadonlySet<number>
   final: Investigation
 }
 
@@ -95,14 +99,24 @@ export function mergeRecovery<P extends ReviewGroup>(
   failed: Array<LostGroup<P>>,
 ) {
   const { target, ids } = batch
+  const old = target.result
+  const needs = new Map(old?.needs)
+  const blocked = new Set(old?.blocked)
   let recovered = 0
   for (const [i, id] of ids.entries()) {
     if (!answer.stopped || answer.checked?.has(i + 1)) {
       target.checked.add(id)
+      needs.delete(id)
+      blocked.delete(id)
       recovered++
+    } else if (answer.blocked?.has(i + 1)) {
+      needs.delete(id)
+      blocked.add(id)
+    } else if (answer.needs?.has(i + 1)) {
+      blocked.delete(id)
+      needs.set(id, answer.needs.get(i + 1))
     }
   }
-  const old = target.result
   const complete = target.checked.size === target.part.files.length
   const final = old
     ? {
@@ -125,6 +139,7 @@ export function mergeRecovery<P extends ReviewGroup>(
     final,
     stopped: complete ? undefined : 'needs-context',
     ...(cause ? { cause } : null),
+    ...(complete ? null : { needs, blocked }),
   }
   if (old) {
     done[done.indexOf(old)] = result

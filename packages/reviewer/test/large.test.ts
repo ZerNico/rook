@@ -6,7 +6,7 @@ import type { Progress } from '@rook/core'
 import { makeContextBudget, tokensToBytes } from '../src/context'
 import { reviewWith, runEffect } from '../src/index'
 import type { ChatRequest, ScriptReply } from '../../../evals/scripted-provider'
-import { makeRepo, startScriptedProvider, textOf } from './helpers'
+import { isAssessment, makeRepo, startScriptedProvider, statuses, textOf } from './helpers'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -87,8 +87,11 @@ const script =
         summary:
           kind === 'synthesis' ? 'Whole change summary.' : `Part with ${paths.length} files.`,
         walkthrough: paths.map((path) => ({ path, description: 'changed' })),
-        ...(JSON.stringify(req.response_format).includes('reviewedFiles')
-          ? { reviewedFiles: paths.map((_, i) => i + 1) }
+        ...(isAssessment(req.response_format)
+          ? statuses(
+              paths.length,
+              paths.map((_, i) => i + 1),
+            )
           : null),
         candidates: marker
           ? [
@@ -364,7 +367,11 @@ describe('large reviews', () => {
     expect(result.complete).toBe(false)
     expect(result.skipped).toEqual(
       expect.arrayContaining([
-        { path: 'src/mod1.ts', reason: expect.stringMatching(/^not reviewed: /) },
+        {
+          path: 'src/mod1.ts',
+          reason: expect.stringMatching(/^not reviewed: /),
+          lines: expect.any(Number),
+        },
       ]),
     )
     expect(result.summary).toMatch(
@@ -435,9 +442,10 @@ describe('large reviews', () => {
         if (typeof reply !== 'object' || !('content' in reply)) {
           return reply
         }
-        const assessed = inventoryOf(userText(req)).marker ? '[1]' : '[]'
+        const { paths, marker } = inventoryOf(userText(req))
+        const { files } = statuses(paths.length, marker ? [1] : [])
         // A repeated key wins in JSON.parse, overriding the default full assessment.
-        return { content: reply.content.replace(/\}$/, `,"reviewedFiles":${assessed}}`) }
+        return { content: reply.content.replace(/\}$/, `,"files":${JSON.stringify(files)}}`) }
       }),
       {
         base: { 'README.md': 'x\n' },
@@ -580,7 +588,7 @@ describe('large windows under a fixed 600k token budget', () => {
                 : mode === 'none'
                   ? []
                   : [1, 1, paths.length + 1]
-          if (JSON.stringify(req.response_format).includes('reviewedFiles')) {
+          if (isAssessment(req.response_format)) {
             expect(req.messages.some((m) => m.role === 'tool')).toBe(true)
             assessments++
             if (mode === 'all' || mode === 'some') {
@@ -594,7 +602,10 @@ describe('large windows under a fixed 600k token budget', () => {
               summary: 'A summary is not coverage.',
               walkthrough: [],
               candidates: [],
-              reviewedFiles,
+              files:
+                mode === 'invalid'
+                  ? reviewedFiles.map((id) => ({ id, status: 'checked' }))
+                  : statuses(paths.length, reviewedFiles).files,
             }),
             usage,
           }

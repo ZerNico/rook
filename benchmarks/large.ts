@@ -1,6 +1,7 @@
 // Local-only. Check which individual lines actually reach a successful model request,
 // independently of the reviewer's own coverage ledger. Provider cap is in bytes,
 // not an approximation of the tokenizer used by a particular deployment.
+import { isAssessment, statuses } from '../evals/assessment'
 import { makeRepo } from '../evals/repo'
 import { startScriptedProvider, textOf } from '../evals/scripted-provider'
 import { defaultBudget, reviewWith, runEffect } from '../packages/reviewer/src/index'
@@ -191,7 +192,7 @@ async function probe(s: Scenario) {
       }
       return { content: 'Done', usage }
     }
-    const assessing = JSON.stringify(request.response_format).includes('reviewedFiles')
+    const assessing = isAssessment(request.response_format)
     if (assessing && request.messages.some((m) => m.role === 'tool')) {
       assessments++
     }
@@ -201,7 +202,12 @@ async function probe(s: Scenario) {
         summary: 'Synthetic only',
         walkthrough: [],
         candidates: [],
-        ...(assessing ? { reviewedFiles: files.map(([, id]) => Number(id)) } : null),
+        ...(assessing
+          ? statuses(
+              files.length,
+              files.map(([, id]) => Number(id)),
+            )
+          : null),
       }),
     }
   })

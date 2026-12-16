@@ -65,6 +65,7 @@ describe('coverageOf', () => {
       {
         path: 'c.ts',
         reason: 'partly reviewed: a changed line was longer than the source line limit',
+        lines: 1,
       },
     ])
   })
@@ -72,11 +73,43 @@ describe('coverageOf', () => {
   it('reviews nothing of a stopped part and names the stop', () => {
     const r = coverageOf([a], [{ part: part(a), stopped: 'tools' }], [])
     expect(r).toMatchObject({ groupsCompleted: 0, reviewedLines: 0, filesCompleted: 0 })
+    // No line earned credit, so the file is not called partly reviewed.
     expect(r.uncovered).toEqual([
       {
         path: 'a.ts',
-        reason: 'partly reviewed: stopped early because the tool call limit was reached',
+        reason: 'not reviewed: stopped early because the tool call limit was reached',
+        lines: 3,
       },
+    ])
+  })
+
+  it('names what ended a conversation with open entries, per entry', () => {
+    const d = file('d.ts', [add(1), add(2)])
+    const r = coverageOf(
+      [a, c, d],
+      [
+        {
+          part: part(a, c, d),
+          stopped: 'needs-context',
+          cause: 'tokens',
+          checked: new Set([2]),
+          blocked: new Set([3]),
+        },
+      ],
+      [],
+    )
+    expect(r.uncovered).toEqual([
+      {
+        path: 'a.ts',
+        reason: 'not reviewed: more context was needed and the token budget ran out',
+        lines: 3,
+      },
+      {
+        path: 'c.ts',
+        reason: 'partly reviewed: a changed line was longer than the source line limit',
+        lines: 1,
+      },
+      { path: 'd.ts', reason: 'not reviewed: the code it needs could not be read', lines: 2 },
     ])
   })
 
@@ -98,7 +131,9 @@ describe('coverageOf', () => {
       [{ part: part(second), reason: 'context limit' }],
     )
     expect(partial).toMatchObject({ reviewedLines: 2, changedLines: 3, filesCompleted: 0 })
-    expect(partial.uncovered).toEqual([{ path: 'a.ts', reason: 'partly reviewed: context limit' }])
+    expect(partial.uncovered).toEqual([
+      { path: 'a.ts', reason: 'partly reviewed: context limit', lines: 1 },
+    ])
   })
 
   it('lets later stopped or clipped reasons replace earlier ones but not failures', () => {
@@ -114,8 +149,16 @@ describe('coverageOf', () => {
       ],
     )
     expect(r.uncovered).toEqual([
-      { path: 'c.ts', reason: 'partly reviewed: stopped early because the time limit was reached' },
-      { path: 'a.ts', reason: 'partly reviewed: stopped early because the time limit was reached' },
+      {
+        path: 'c.ts',
+        reason: 'partly reviewed: stopped early because the time limit was reached',
+        lines: 1,
+      },
+      {
+        path: 'a.ts',
+        reason: 'not reviewed: stopped early because the time limit was reached',
+        lines: 3,
+      },
       { path: 'd.ts', reason: 'not reviewed: second failure' },
     ])
   })
@@ -127,7 +170,7 @@ describe('coverageOf', () => {
       reviewedLines: 0,
       filesCompleted: 0,
       changedLines: 3,
-      uncovered: [{ path: 'a.ts', reason: 'not reviewed: provider error' }],
+      uncovered: [{ path: 'a.ts', reason: 'not reviewed: provider error', lines: 3 }],
     })
   })
 })

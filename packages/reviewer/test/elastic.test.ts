@@ -125,6 +125,26 @@ const setup = async (script: (req: ChatRequest) => ScriptReply, slow: ReadonlyAr
   }
 }
 
+/** Marks every entry checked without reading anything, and rejects every candidate. */
+const lazy = (req: ChatRequest): ScriptReply =>
+  isVerifier(req)
+    ? { content: JSON.stringify({ verdict: 'rejected', reason: 'no', evidence: [] }) }
+    : !req.response_format
+      ? { content: 'done' }
+      : {
+          content: JSON.stringify({
+            summary: 'All fine.',
+            walkthrough: [],
+            candidates: [],
+            ...(wantsAssessment(req)
+              ? assessment(
+                  entriesOf(req).length,
+                  entriesOf(req).map(([id]) => id),
+                )
+              : null),
+          }),
+        }
+
 describe('rounds past the plan', () => {
   it.each([3, 5])(
     'completes a file that needs %i sequential reads within the default limits',
@@ -222,9 +242,9 @@ describe('rounds past the plan', () => {
     expect(result.skipped).toEqual([
       {
         path: stuck,
-        reason: expect.stringMatching(
-          /reviewed: more context was needed and the last tool round found no new code to read$/,
-        ),
+        reason:
+          'not reviewed: more context was needed and the last tool round found no new code to read',
+        lines: 40,
       },
     ])
     expect(result.diagnostics?.stops).toEqual(
@@ -240,5 +260,56 @@ describe('rounds past the plan', () => {
         ),
       ),
     ).toBe(true)
+  }, 60_000)
+
+  it('credits a model that marks every entry checked without reading anything', async () => {
+    // Rook cannot tell a lazy "checked" from a careful one when the diff alone may suffice. It
+    // trusts an explicit, complete disposition, so this earns full coverage. Pinned so a change
+    // to that trade-off is deliberate.
+    const { provider, input } = await setup(lazy, [])
+    const result = await runEffect(reviewWith(input))
+    expect(result.usage.toolCalls).toBe(0)
+    expect(provider.requests.some(wantsAssessment)).toBe(true)
+    expect(result.complete).toBe(true)
+    expect(result.coverage?.reviewedLines).toBe(result.coverage?.changedLines)
+  }, 60_000)
+
+  it('does not extend a group whose open entries are all blocked, and says why', async () => {
+    const walled = 'src/walled/off.ts'
+    const checker = sequential({})
+    const script = (req: ChatRequest): ScriptReply => {
+      const entries = entriesOf(req)
+      const mine = entries.find(([, path]) => path === walled)
+      if (isVerifier(req) || !mine || !req.response_format) {
+        return checker(req)
+      }
+      return {
+        content: JSON.stringify({
+          summary: 'Checked.',
+          walkthrough: [],
+          candidates: [],
+          files: entries.map(([id]) =>
+            id === mine[0]
+              ? { id, status: 'blocked', need: null, reason: 'It depends on a generated file.' }
+              : { id, status: 'checked', need: null, reason: null },
+          ),
+        }),
+      }
+    }
+    const { provider, input } = await setup(script, [walled])
+    const result = await runEffect(reviewWith(input))
+    expect(result.skipped).toEqual([
+      { path: walled, reason: 'not reviewed: the code it needs could not be read', lines: 40 },
+    ])
+    expect(result.diagnostics?.stops).toContainEqual({
+      stage: 'investigation',
+      code: 'context-unavailable',
+    })
+    // Model-written reasons never reach the result.
+    expect(JSON.stringify(result)).not.toContain('generated file')
+    const mine = provider.requests.filter((r) => entriesOf(r).some(([, p]) => p === walled))
+    expect(mine.every((r) => !r.messages.some((m) => textOf(m).includes('more tool round')))).toBe(
+      true,
+    )
   }, 60_000)
 })

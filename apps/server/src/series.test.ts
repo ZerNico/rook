@@ -243,7 +243,7 @@ describe('multi-pass reviews', () => {
               summary: 'Checked',
               walkthrough: [],
               candidates: [],
-              reviewedFiles: [1],
+              files: [{ id: 1, status: 'checked' }],
             })
           : 'done',
       }))

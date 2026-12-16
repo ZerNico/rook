@@ -4,7 +4,15 @@ import { pathFiltersError, reviewWith, runEffect } from '../src/index'
 import type { ReviewCheckpoint, ReviewOptions } from '../src/index'
 import { exclusionReason, buildPolicy } from '../src/policy'
 import { makeReader, prepare } from '../src/snapshot'
-import { candidate, makeRepo, planned, startScriptedProvider, textOf } from './helpers'
+import {
+  candidate,
+  isAssessment,
+  makeRepo,
+  planned,
+  startScriptedProvider,
+  statuses,
+  textOf,
+} from './helpers'
 
 const dispose: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -143,9 +151,13 @@ describe('review continuations', () => {
               summary: 'already checked',
               candidates: [],
               walkthrough: [],
-              reviewedFiles: req.messages.map(textOf).join('\n').includes('## Focused follow-up')
-                ? []
-                : [1],
+              ...statuses(
+                req.messages
+                  .map(textOf)
+                  .join('\n')
+                  .match(/^### File \d+: /gm)?.length ?? 0,
+                req.messages.map(textOf).join('\n').includes('## Focused follow-up') ? [] : [1],
+              ),
             }),
           }
         },
@@ -176,7 +188,9 @@ describe('review continuations', () => {
       expect(provider.requests.at(-1)?.messages.map(textOf).join('\n')).toContain(
         '## Focused follow-up',
       )
-      expect(provider.requests[start].messages.map(textOf).join('\n')).toContain('reviewedFiles')
+      expect(provider.requests[start].messages.map(textOf).join('\n')).toContain(
+        'Include files: each numbered File once',
+      )
     },
   )
 
@@ -191,8 +205,14 @@ describe('review continuations', () => {
           summary: 'done',
           walkthrough: [],
           candidates: [],
-          ...(req.messages.map(textOf).join('').includes('reviewedFiles')
-            ? { reviewedFiles: [] }
+          ...(req.messages.map(textOf).join('').includes('Include files: each numbered File once')
+            ? statuses(
+                req.messages
+                  .map(textOf)
+                  .join('\n')
+                  .match(/^### File \d+: /gm)?.length ?? 0,
+                [],
+              )
             : null),
         }),
       }),
@@ -228,7 +248,7 @@ describe('review continuations', () => {
           }
         }
         if (phase !== 'initial') {
-          expect(JSON.stringify(req.response_format)).toContain('reviewedFiles')
+          expect(isAssessment(req.response_format)).toBe(true)
           batches.push(rounds)
         }
         return {
@@ -236,7 +256,7 @@ describe('review continuations', () => {
             summary: 'Assessment',
             walkthrough: [],
             candidates: [],
-            reviewedFiles: phase === 'assessed' ? [1] : [],
+            ...statuses(1, phase === 'assessed' ? [1] : []),
           }),
         }
       },

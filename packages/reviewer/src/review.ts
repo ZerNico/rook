@@ -62,7 +62,8 @@ import type { ReviewGroup } from './planner'
 import type { ModelConfig } from './model'
 import { DEFAULT_SUMMARY_PLACEHOLDER, defaultBudget, exclusionReason } from './policy'
 import type { Budget } from './policy'
-import type { Candidate } from './prompts'
+import type { Candidate, EntryNeed } from './prompts'
+import { dispositionsOf } from './disposition'
 import {
   ASSESS_PART,
   PartAssessment,
@@ -617,6 +618,10 @@ interface Investigated {
   checked?: Set<number>
   /** What ended the conversation while entries were still open. */
   cause?: ReviewStopCode
+  /** Open entries and what each still needs. */
+  needs?: Map<number, EntryNeed | undefined>
+  /** Entries whose dependencies could not be read. */
+  blocked?: Set<number>
 }
 
 /**
@@ -666,6 +671,8 @@ const investigation = (
     }
     let answer = yield* investigate(e, chat, talk, { limit: rounds })
     const checked = new Set<number>()
+    let needs = new Map<number, EntryNeed | undefined>()
+    let blocked = new Set<number>()
     let merged: Investigation | undefined
     for (;;) {
       // A structured fallback or a direct answer without tools must meet the
@@ -683,17 +690,17 @@ const investigation = (
           talk.recovery,
         ))
       merged = mergeAnswers(merged, final)
-      const ids = new Set(final.reviewedFiles)
-      // Validate IDs against our inventory, never against model-generated paths.
-      if (
-        ids.size !== final.reviewedFiles.length ||
-        final.reviewedFiles.some((id) => id < 1 || id > assessmentFiles)
-      ) {
+      // Validate IDs against our inventory, never against model-generated paths. Every entry
+      // needs exactly one disposition; anything else is not a usable assessment.
+      const d = dispositionsOf(final.files, assessmentFiles)
+      if (!d) {
         return { final: merged, stopped: 'invalid-output', checked } satisfies Investigated
       }
-      for (const id of ids) {
+      for (const id of d.checked) {
         checked.add(id)
       }
+      needs = new Map([...d.needs].filter(([id]) => !checked.has(id)))
+      blocked = new Set([...d.blocked].filter((id) => !checked.has(id)))
       if (checked.size === assessmentFiles) {
         return { final: merged, stopped: undefined } satisfies Investigated
       }
@@ -702,7 +709,13 @@ const investigation = (
         stopped: 'needs-context',
         checked,
         cause,
+        needs,
+        blocked,
       })
+      // More rounds cannot help an entry whose dependencies cannot be read.
+      if (needs.size === 0) {
+        return open('context-unavailable')
+      }
       // Continue only a conversation whose last round found new code. A stopped one,
       // or one that answered without reading, would not get further with more rounds.
       if (answer.stopped) {

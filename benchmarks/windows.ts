@@ -1,5 +1,6 @@
 // Offline context-window probe. Count the entire serialized request (including
 // tool/response schemas) plus its requested output. Not a real model tokenizer.
+import { isAssessment, statuses } from '../evals/assessment'
 import { makeRepo } from '../evals/repo'
 import { startScriptedProvider, textOf } from '../evals/scripted-provider'
 import { reviewWith, runEffect } from '../packages/reviewer/src/index'
@@ -59,14 +60,19 @@ async function run(window: number, actual = window, maxInputTokens?: number) {
         ],
       }
     }
-    const checking = JSON.stringify(req.response_format ?? {}).includes('reviewedFiles')
+    const checking = isAssessment(req.response_format)
     return {
       usage,
       content: JSON.stringify({
         summary: 'Checked',
         walkthrough: [],
         candidates: [],
-        ...(checking ? { reviewedFiles: entries.map((x) => Number(x[1])) } : null),
+        ...(checking
+          ? statuses(
+              entries.length,
+              entries.map((x) => Number(x[1])),
+            )
+          : null),
       }),
     }
   })

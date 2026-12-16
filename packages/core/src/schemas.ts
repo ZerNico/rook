@@ -118,7 +118,8 @@ export const ReviewResult = S.Struct({
   walkthrough: list(S.Struct({ path: S.String, description: S.String })),
   findings: list(Finding),
   rejected: list(S.Struct({ title: S.String, reason: S.String })),
-  skipped: list(S.Struct({ path: S.String, reason: S.String })),
+  /** `lines` counts changed lines of that path that earned no coverage. Absent on older results. */
+  skipped: list(S.Struct({ path: S.String, reason: S.String, lines: optionalCount })),
   complete: S.Boolean,
   usage: S.Struct(usage),
 })

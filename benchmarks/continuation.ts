@@ -1,5 +1,6 @@
 // Offline: exercise the same durable cursor that the server stores, with a new
 // synthetic Git repository, no credentials and an in-process scripted provider.
+import { statuses } from '../evals/assessment'
 import assert from 'node:assert/strict'
 import { hasCompleteCoverage } from '../packages/core/src/index'
 import { reviewWith, runEffect } from '../packages/reviewer/src/index'
@@ -53,7 +54,10 @@ async function replay(name: string, count: number, lines: number) {
         summary: 'Synthetic assessment',
         walkthrough: [],
         candidates: [],
-        reviewedFiles: entries.map(([, id]) => Number(id)),
+        ...statuses(
+          entries.length,
+          entries.map(([, id]) => Number(id)),
+        ),
       }),
       usage,
     }
