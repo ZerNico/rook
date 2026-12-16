@@ -1,0 +1,189 @@
+// Rounds past a group's plan: a group may keep reading while its last round found new code and
+// the shared pool can pay for another round and the answer, after the minimum every later group
+// and verification still need. Synthetic repository and scripted provider only.
+import { afterEach, describe, expect, it } from 'vitest'
+import { hasCompleteCoverage } from '@rook/core'
+import type { ChatRequest, ScriptReply } from '../../../evals/scripted-provider'
+import { reviewWith, runEffect } from '../src/index'
+import {
+  assessment,
+  entriesOf,
+  makeRepo,
+  startScriptedProvider,
+  textOf,
+  toolRounds,
+  wantsAssessment,
+} from './helpers'
+
+const cleanup: Array<() => void | Promise<void>> = []
+afterEach(async () => {
+  for (const fn of cleanup.splice(0).reverse()) {
+    await fn()
+  }
+})
+
+const MARKER = 'BUG_MARKER'
+const isVerifier = (req: ChatRequest) =>
+  textOf(req.messages[0] ?? { role: 'system' }).includes('independent verifier')
+
+/** Enough changed lines that the planner sizes groups for an explicit per-entry assessment. */
+const fixture = (slow: ReadonlyArray<string>, files = 160) => ({
+  base: { 'README.md': 'x\n' },
+  changes: [
+    Object.fromEntries([
+      ...Array.from({ length: files }, (_, i) => [
+        `src/area${i % 8}/service_${String(i).padStart(3, '0')}.ts`,
+        Array.from(
+          { length: 97 },
+          (_, j) =>
+            `export const s${j} = { key: 'id_${i}_${j}', on: ${i === 3 && j === 40 ? MARKER : 0} }`,
+        ).join('\n') + '\n',
+      ]),
+      ...slow.map((path) => [
+        path,
+        Array.from({ length: 40 }, (_, j) => `export const slow${j} = ${j}`).join('\n') + '\n',
+      ]),
+    ]),
+  ],
+})
+
+/**
+ * Investigators read once and check every entry, except that an entry in `needs` is only
+ * checked after that many sequential reads of its own file, each depending on the last one.
+ */
+const sequential =
+  (needs: Record<string, number>) =>
+  (req: ChatRequest): ScriptReply => {
+    if (isVerifier(req)) {
+      return req.response_format
+        ? { content: JSON.stringify({ verdict: 'confirmed', reason: 'seen', evidence: [] }) }
+        : { content: 'checked' }
+    }
+    const entries = entriesOf(req)
+    const rounds = toolRounds(req)
+    const slow = entries.filter(([, path]) => (needs[path] ?? 0) > 0)
+    const owed = slow.filter(([, path]) => rounds < (needs[path] ?? 0))
+    if (!req.response_format) {
+      if (owed.length > 0) {
+        return {
+          toolCalls: owed.map(([, path]) => ({
+            name: 'readFile',
+            arguments: { path, startLine: rounds * 5 + 1, endLine: rounds * 5 + 5 },
+          })),
+        }
+      }
+      return rounds === 0 && entries[0]
+        ? { toolCalls: [{ name: 'readFile', arguments: { path: entries[0][1], endLine: 3 } }] }
+        : { content: 'done' }
+    }
+    const text = textOf(req.messages.find((m) => m.role === 'user') ?? { role: 'user' })
+    const marker = /^\s*(\d+) \+ .*BUG_MARKER/m.exec(text)
+    const markerPath = entries.find(([, path]) => text.includes(path) && path.endsWith('003.ts'))
+    return {
+      content: JSON.stringify({
+        summary: 'Checked.',
+        walkthrough: [],
+        ...(wantsAssessment(req)
+          ? assessment(
+              entries.length,
+              entries.flatMap(([id, path]) => (owed.some(([, p]) => p === path) ? [] : [id])),
+            )
+          : null),
+        candidates:
+          marker && markerPath
+            ? [
+                {
+                  path: markerPath[1],
+                  line: Number(marker[1]),
+                  title: 'Marker breaks callers',
+                  severity: 'major',
+                  trigger: 'Any call.',
+                  consequence: 'Wrong result.',
+                  explanation: 'The marker line is wrong.',
+                  evidence: [`${markerPath[1]}:${marker[1]} adds the marker`],
+                  suggestion: null,
+                },
+              ]
+            : [],
+      }),
+    }
+  }
+
+const setup = async (script: (req: ChatRequest) => ScriptReply, slow: ReadonlyArray<string>) => {
+  const provider = await startScriptedProvider(script)
+  const repo = makeRepo(fixture(slow))
+  cleanup.push(() => provider.close(), repo.cleanup)
+  return {
+    provider,
+    input: {
+      cwd: repo.dir,
+      base: 'main',
+      head: 'feature',
+      model: { baseUrl: provider.baseUrl, model: 'scripted', contextWindowTokens: 1_000_000 },
+    },
+  }
+}
+
+describe('rounds past the plan', () => {
+  it.each([3, 5])(
+    'completes a file that needs %i sequential reads within the default limits',
+    async (reads) => {
+      const slow = 'src/slow/deep.ts'
+      const { provider, input } = await setup(sequential({ [slow]: reads }), [slow])
+      const result = await runEffect(reviewWith(input))
+      expect(result.complete).toBe(true)
+      expect(hasCompleteCoverage(result)).toBe(true)
+      // The slow file's own conversation read it that many times, in order.
+      const slowReads = provider.requests
+        .flatMap((r) => r.messages)
+        .flatMap((m) => m.tool_calls ?? [])
+        .filter((c) => c.function.arguments.includes(slow))
+      expect(new Set(slowReads.map((c) => c.function.arguments)).size).toBe(reads)
+      // Its group was planned with an explicit assessment and was granted rounds past the plan.
+      const assessments = provider.requests.filter(
+        (r) => wantsAssessment(r) && entriesOf(r).some(([, path]) => path === slow),
+      )
+      expect(assessments.length).toBeGreaterThan(1)
+      expect(
+        assessments.some((r) => r.messages.some((m) => textOf(m).includes('more tool round'))),
+      ).toBe(true)
+      // It did not need a second conversation.
+      expect(
+        provider.requests.some((r) =>
+          textOf(r.messages.find((m) => m.role === 'user') ?? { role: 'user' }).includes(
+            '## Focused follow-up',
+          ),
+        ),
+      ).toBe(false)
+      expect(result.findings).toHaveLength(1)
+    },
+    60_000,
+  )
+
+  it('keeps every later group and verification funded when the first and last groups are expensive', async () => {
+    const first = 'src/aaa/first.ts'
+    const last = 'src/zzz/last.ts'
+    // Each wants far more reads than any group could afford.
+    const { provider, input } = await setup(sequential({ [first]: 40, [last]: 40 }), [first, last])
+    const budget = { maxRequests: 80, maxToolCalls: 120, maxTokens: 2_000_000 }
+    const result = await runEffect(reviewWith(input, { budget }))
+    expect(provider.requests.length).toBeLessThanOrEqual(budget.maxRequests)
+    expect(result.usage.toolCalls).toBeLessThanOrEqual(budget.maxToolCalls)
+    // Every other entry got its turn and was checked. Only the two greedy files stay open.
+    const coverage = result.coverage!
+    expect(coverage.filesCompleted).toBe(coverage.filesPlanned - 2)
+    expect(result.skipped.map((s) => s.path).sort()).toEqual([first, last])
+    // Both were granted rounds past their plan before the shared pool said no.
+    for (const path of [first, last]) {
+      const reads = provider.requests
+        .flatMap((r) => r.messages)
+        .flatMap((m) => m.tool_calls ?? [])
+        .filter((c) => c.function.arguments.includes(path))
+      expect(new Set(reads.map((c) => c.function.arguments)).size).toBeGreaterThan(2)
+    }
+    // The candidate was verified with its reserve intact.
+    expect(result.findings).toHaveLength(1)
+    expect(result.diagnostics?.stops.filter((s) => s.stage === 'verification')).toEqual([])
+    expect(result.complete).toBe(false)
+  }, 60_000)
+})

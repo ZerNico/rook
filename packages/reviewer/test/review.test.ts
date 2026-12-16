@@ -240,8 +240,10 @@ describe('review', () => {
     const result = await runEffect(
       reviewWith(input, { budget: { maxToolCalls: 10 }, maxInvestigationTurns: 20 }),
     )
-    // Investigation may spend 65% of the tool calls; the rest is kept for verification.
-    expect(result.usage.toolCalls).toBe(6)
+    // Investigation plans with 65% of the tool calls. While every round finds new code it may
+    // continue into released headroom, but never into the reserve of two expected candidates
+    // (3 of 10 tool calls).
+    expect(result.usage.toolCalls).toBe(7)
     expect(result.complete).toBe(false)
     expect(result.summary).toMatch(
       /This review is incomplete\. The review stopped early because the tool call limit was reached/,

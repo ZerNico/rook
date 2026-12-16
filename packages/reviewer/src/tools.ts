@@ -76,13 +76,25 @@ export interface ToolScope {
   refused: number
   /** Calls whose full result is still in the conversation; cleared when history is compacted. */
   seen: Set<string>
+  /** Calls that returned new, readable evidence. */
+  fresh: number
+  /** Calls that repeated an earlier one whose result is still above. */
+  repeats: number
+  /** Calls whose target could not be read: excluded, missing or failed. */
+  unavailable: number
 }
 
 export const makeToolScope = (ceiling: number): ToolScope => ({
   ceiling,
   refused: 0,
   seen: new Set(),
+  fresh: 0,
+  repeats: 0,
+  unavailable: 0,
 })
+
+/** Reader answers that carry no evidence: the target is excluded, missing or unreadable. */
+const UNAVAILABLE = /^(Not available:|Not found:|Tool failed:|Invalid )/
 
 /** Handlers bound to one snapshot and run budget. Tool output is capped by the reader. */
 export const reviewToolsLayer = (
@@ -103,6 +115,7 @@ export const reviewToolsLayer = (
       // again for nothing; point back to it instead of charging the tool budget.
       const key = `${tool}\0${JSON.stringify(args)}`
       if (scope.seen.has(key)) {
+        scope.repeats++
         return 'Same call as earlier in this conversation; its full result is above. Use it instead of repeating the call.'
       }
       if (run.toolCalls >= Math.min(scope.ceiling, run.budget.maxToolCalls)) {
@@ -117,13 +130,19 @@ export const reviewToolsLayer = (
         tool,
         ...(params.path ? { path: reader.normalize(params.path) } : null),
       })
-      return yield* body().pipe(
+      const out = yield* body().pipe(
         Effect.catch((error) =>
           Effect.succeed(
             `Tool failed: ${error instanceof Error ? error.message : 'unexpected error'}`,
           ),
         ),
       )
+      if (UNAVAILABLE.test(out)) {
+        scope.unavailable++
+      } else {
+        scope.fresh++
+      }
+      return out
     })
 
   return ReviewTools.toLayer({

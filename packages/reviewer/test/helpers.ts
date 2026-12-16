@@ -85,3 +85,28 @@ export const candidate = (over: Record<string, Json> = {}) => ({
   suggestion: null,
   ...over,
 })
+
+/** Whether a structured request asks for a per-entry assessment of numbered files. */
+export const wantsAssessment = (req: ChatRequest) =>
+  JSON.stringify(req.response_format ?? {}).includes('reviewedFiles')
+
+/** Numbered file entries in a conversation's first user message, as [id, path]. */
+export const entriesOf = (req: ChatRequest): Array<[number, string]> => {
+  const first = req.messages.find((m) => m.role === 'user')
+  return first
+    ? [...textOf(first).matchAll(/^### File (\d+): (?:\S+ -> )?(\S+) \(/gm)].map(
+        ([, id, path]): [number, string] => [Number(id), path ?? ''],
+      )
+    : []
+}
+
+/** Tool rounds the model has run so far in this conversation. */
+export const toolRounds = (req: ChatRequest) =>
+  req.messages.filter((m) => m.role === 'assistant' && m.tool_calls?.length).length
+
+/** Assessment fields for entries 1..total: `checked` entries are done, the rest still open. */
+export const assessment = (total: number, checked: ReadonlyArray<number>) => ({
+  reviewedFiles: Array.from({ length: total }, (_, i) => i + 1).filter((id) =>
+    checked.includes(id),
+  ),
+})

@@ -46,6 +46,8 @@ export const ReviewStopCode = S.Literals([
   'invalid-output',
   'budget-reserve',
   'needs-context',
+  'rounds',
+  'no-progress',
 ])
 // Exact totals stay null when a request lacks usage. Subtotals are lower bounds
 // for display only, never authorization to queue another paid pass.

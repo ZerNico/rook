@@ -305,6 +305,10 @@ export const budgetSection = (rounds: number, toolCalls: number) =>
     ? '## Budget (trusted, from Rook)\nNo tool rounds are available. Answer directly with the final JSON.'
     : `## Budget (trusted, from Rook)\nAt most ${rounds} tool round(s) and ${toolCalls} tool call(s) in total for this conversation, possibly fewer if the review budget runs low. ${rounds <= 3 ? 'That is few: put every independent read and search you need into the first round, read only bounded line ranges, and answer with the final JSON as soon as you can.' : 'Group independent reads and searches into the same round.'}`
 
+/** Trusted note that grants rounds past the plan for entries that are still open. */
+export const extensionNote = (rounds: number) =>
+  `Rook: you may use ${rounds === 1 ? 'one more tool round' : `up to ${rounds} more tool rounds`} for the entries you have not fully checked. Read only what they still need, all together. Then reply with the final JSON for every entry.`
+
 /** Short trusted note sent with a round when few remain. */
 export const roundsNote = (rounds: number) =>
   rounds <= 1

@@ -23,6 +23,8 @@ export const STOP_TEXT: Record<ReviewStopCode, string> = {
   'invalid-output': 'the model returned output Rook could not use',
   'budget-reserve': 'Rook kept the remaining budget for verification',
   'needs-context': 'more context was needed',
+  rounds: 'the planned tool rounds were used up',
+  'no-progress': 'the last tool round found no new code to read',
 }
 
 /** Capitalize and end with a period, so reason fragments can be listed as sentences. */

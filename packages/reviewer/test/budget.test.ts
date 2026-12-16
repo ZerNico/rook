@@ -278,11 +278,12 @@ describe('budget scheduling (scripted provider)', () => {
     const coverage = result.coverage!
     expect(coverage.groupsPlanned).toBeGreaterThan(1)
     expect(result.complete).toBe(false)
-    // Every part answered once; all were cut short by the stalling model and say so.
+    // Every part answered at least once. A part that kept finding new code may answer again
+    // after rounds past its plan. All were cut short by the stalling model and say so.
     const partFinals = provider.requests.filter(
       (r) => !isVerifier(r) && r.response_format && !userText(r).includes('## Cross-part check'),
     )
-    expect(partFinals).toHaveLength(coverage.groupsPlanned)
+    expect(partFinals.length).toBeGreaterThanOrEqual(coverage.groupsPlanned)
     expect(result.skipped.length).toBe(12)
     for (const s of result.skipped) {
       expect(s.reason).toMatch(

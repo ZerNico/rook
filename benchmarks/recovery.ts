@@ -109,7 +109,9 @@ try {
   assert.equal(omitted, 29)
   assert.equal(badTools, 1)
   assert.equal(emptyReplies, 2)
-  assert.deepEqual(retries, gaps)
+  // Every recheck was a gap and none was rechecked twice (asserted in the stub). A gap can
+  // also close in its own conversation, which may continue past the plan after a useful read.
+  assert.ok(retries.size > 0 && retries.size <= gaps.size)
   assert.ok(hasCompleteCoverage(result))
   assert.equal(result.coverage?.reviewedLines, 19_805)
   assert.equal(result.coverage.filesCompleted, 319)

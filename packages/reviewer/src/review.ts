@@ -84,6 +84,7 @@ import {
   Verdict,
   budgetSection,
   changeOutline,
+  extensionNote,
   groupPrompt,
   investigatorPrompt,
   roundsNote,
@@ -276,6 +277,13 @@ const costsOf = (e: Engine, historyTokens: number, finalTokens: number): RoundCo
   return { round, final, requestMs: e.requestMs }
 }
 
+/**
+ * A ceiling for rounds past a conversation's plan, measured against the shared pool after the
+ * smallest useful run of every later group and the verification reserve are set aside. Called
+ * with the number of candidates this conversation has reported so far.
+ */
+type Grant = (candidates: number) => Ceiling
+
 /** One conversation's limits: a ceiling under the hard budget, turns and its own tool scope. */
 interface Talk {
   ceiling: Ceiling
@@ -285,6 +293,8 @@ interface Talk {
   /** Estimated input tokens the answer request adds (schema and prompt). */
   finalTokens: number
   recovery?: boolean
+  /** Without it the planned share is the limit. */
+  grant?: Grant
 }
 
 const makeTalk = (
@@ -292,7 +302,21 @@ const makeTalk = (
   maxTurns: number,
   phase: Talk['phase'],
   finalTokens: number,
-): Talk => ({ ceiling, maxTurns, scope: makeToolScope(ceiling.toolCalls), phase, finalTokens })
+  grant?: Grant,
+): Talk => ({
+  ceiling,
+  maxTurns,
+  scope: makeToolScope(ceiling.toolCalls),
+  phase,
+  finalTokens,
+  ...(grant ? { grant } : null),
+})
+
+/** Move a conversation onto a wider ceiling from the shared pool. */
+const widen = (talk: Talk, ceiling: Ceiling) => {
+  talk.ceiling = ceiling
+  talk.scope.ceiling = ceiling.toolCalls
+}
 
 /** Tool rounds this conversation can plan for, as told to the model up front. */
 const plannedRounds = (e: Engine, talk: Talk, promptTokens: number) =>
@@ -304,50 +328,112 @@ const plannedRounds = (e: Engine, talk: Talk, promptTokens: number) =>
     talk.maxTurns,
   )
 
+/** Where a run of tool rounds ended. */
+interface Rounds {
+  stopped: ReviewStopCode | undefined
+  /** The model's reply when it answered on its own. */
+  text: string | undefined
+  /** The planned rounds are used; the conversation should now assess what it read. */
+  assess?: true
+  /** Tool rounds this conversation has run in total. */
+  turns: number
+  /** Calls with new, readable results in the last tool round. */
+  lastFresh: number
+}
+
+interface RoundOptions {
+  /** Assess after this many tool rounds in total, instead of running to the turn limit. */
+  limit?: number
+  /** Tool rounds the conversation already ran. */
+  from?: number
+  /** Trusted note sent with the first request. */
+  note?: string
+  /** These rounds go past the plan: stop as soon as one finds nothing new. */
+  extended?: boolean
+  /** Candidates reported so far, so a wider ceiling keeps their verification reserve. */
+  candidates?: number
+}
+
+const BUDGET_STOPS: ReadonlySet<ReviewStopCode> = new Set(['requests', 'tools', 'tokens', 'time'])
+
 /**
- * Run tool-assisted turns until the model answers without tools or one more round would leave no
- * room for the answer. Before each request the history must fit the window (compacting older
- * tool output first). A provider context-length error compacts all tool output and retries once;
- * otherwise it is a ContextOverflow. Returns the model's text when it answered on its own.
+ * Run tool-assisted turns until the model answers without tools, the planned limit is reached or
+ * one more round would leave no room for the answer. A conversation whose last round found new
+ * code can continue past its own share while the shared pool still funds a round and the answer.
+ * Before each request the history must fit the window (compacting older tool output first). A
+ * provider context-length error compacts all tool output and retries once; otherwise it is a
+ * ContextOverflow. Returns the model's text when it answered on its own.
  */
-const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, assessAfter = 0) =>
+const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: RoundOptions = {}) =>
   Effect.gen(function* () {
     const { run, ctx } = e
     const layer = reviewToolsLayer(e.reader, run, talk.phase, talk.scope)
+    const from = options.from ?? 0
+    const limit = options.limit ?? talk.maxTurns
+    let extended = options.extended === true
     let retried = false
     let noted = Number.POSITIVE_INFINITY
-    for (let turn = 0; ; turn++) {
+    let lastFresh = 0
+    let note = options.note
+    const end = (turn: number, stopped: ReviewStopCode | undefined, text?: string): Rounds => ({
+      stopped,
+      text,
+      turns: turn,
+      lastFresh,
+    })
+    for (let turn = from; ; turn++) {
+      if (options.limit !== undefined && turn >= limit) {
+        return { ...end(turn, undefined), assess: true as const }
+      }
       const history = yield* Ref.get(chat.history)
       const costs = costsOf(e, estimatePrompt(history), talk.finalTokens)
-      const stop =
-        hardStop(run) ?? roundStop(talk.ceiling, usageNow(run), costs, turn, talk.maxTurns)
+      const hard = hardStop(run)
+      if (hard) {
+        return end(turn, hard)
+      }
+      let stop = roundStop(talk.ceiling, usageNow(run), costs, turn, talk.maxTurns)
+      if (stop && BUDGET_STOPS.has(stop) && talk.grant && turn > from && lastFresh > 0) {
+        // The share is spent but the last round found new code: continue on what the shared
+        // pool can spare after every later group and verification keep their minimum.
+        const wider = talk.grant(options.candidates ?? 0)
+        if (roundStop(wider, usageNow(run), costs, turn, talk.maxTurns) === undefined) {
+          widen(talk, wider)
+          extended = true
+          stop = undefined
+        }
+      }
       if (stop) {
-        return { stopped: stop, text: undefined }
+        return end(turn, stop)
       }
       if (!(yield* ensureFit(ctx, chat, TOOL_TOKENS))) {
-        if (turn === 0) {
+        if (turn === from && from === 0) {
           return yield* Effect.fail(
             new ContextOverflow('The prompt does not fit the context window'),
           )
         }
-        return { stopped: 'context' as const, text: undefined }
+        return end(turn, 'context')
       }
       const fitted = yield* Ref.get(chat.history)
       if (fitted !== history) {
         // Older results were compacted; a repeated call must be answered again.
         talk.scope.seen.clear()
       }
-      const left = roundsLeft(talk.ceiling, usageNow(run), costs, e.growth, talk.maxTurns - turn)
-      const note = turn > 0 && left <= 2 && left < noted ? roundsNote(left) : undefined
-      if (note) {
+      // Count down to the same limit the model was told about.
+      const left = roundsLeft(talk.ceiling, usageNow(run), costs, e.growth, limit - turn)
+      const notes: Array<string> = note ? [note] : []
+      if (turn > from && left <= 2 && left < noted) {
+        notes.push(roundsNote(left))
         noted = left
       }
       const before = estimatePrompt(fitted)
       const refused = talk.scope.refused
+      const fresh = talk.scope.fresh
       const result = yield* attemptRequest(
         e,
         before + TOOL_TOKENS,
-        chat.generateText({ prompt: note ?? [], toolkit: ReviewTools }).pipe(Effect.provide(layer)),
+        chat
+          .generateText({ prompt: notes.length ? notes.join('\n\n') : [], toolkit: ReviewTools })
+          .pipe(Effect.provide(layer)),
       )
       if (result._tag === 'Failure') {
         if (!isContextOverflow(result.failure)) {
@@ -366,22 +452,23 @@ const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, assessAfter = 0) =>
           ),
         )
       }
+      note = undefined
       if (result.success.finishReason === 'length') {
-        return { stopped: 'output' as const, text: undefined }
+        return end(turn, 'output')
       }
       if (result.success.toolCalls.length === 0) {
-        return { stopped: undefined, text: result.success.text }
+        return end(turn, undefined, result.success.text)
       }
+      lastFresh = talk.scope.fresh - fresh
       const grown = estimatePrompt(yield* Ref.get(chat.history)) - before
       e.growth = Math.max(INITIAL_GROWTH / 4, (e.growth + grown) / 2)
       if (talk.scope.refused > refused) {
         // The model asked for more than its tool budget; it has been told to answer.
-        return { stopped: 'tools' as const, text: undefined }
+        return end(turn + 1, 'tools')
       }
-      // A deliberately budgeted batch ends with an assessment of the returned
-      // evidence. Do not enter another tool round just to hit its local ceiling.
-      if (assessAfter && turn + 1 >= assessAfter) {
-        return { stopped: undefined, text: undefined, assess: true as const }
+      if (extended && lastFresh === 0) {
+        // Past the plan, a round of repeats or unreadable targets will not get further.
+        return end(turn + 1, 'no-progress')
       }
     }
   })
@@ -511,9 +598,32 @@ const structured = <A>(
     )
   })
 
+/** Two answers of one conversation: later text wins, earlier candidates are kept. */
+const mergeAnswers = (earlier: Investigation | undefined, later: Investigation): Investigation =>
+  earlier
+    ? {
+        summary: later.summary.trim() || earlier.summary,
+        notes: later.notes?.length ? later.notes : (earlier.notes ?? []),
+        walkthrough: later.walkthrough.length ? later.walkthrough : earlier.walkthrough,
+        candidates: [...earlier.candidates, ...later.candidates],
+      }
+    : later
+
+/** The answer of one investigation conversation. */
+interface Investigated {
+  final: Investigation
+  stopped: ReviewStopCode | undefined
+  /** 1-based entries explicitly checked, when an assessment was planned. */
+  checked?: Set<number>
+  /** What ended the conversation while entries were still open. */
+  cause?: ReviewStopCode
+}
+
 /**
  * One investigation in a fresh conversation: bounded tool turns, then the result. A reply that
- * is already a valid result is used as is, saving the separate answer request.
+ * is already a valid result is used as is, saving the separate answer request. With a planned
+ * assessment, entries left open after the planned rounds get more rounds in the same
+ * conversation while its last round still found new code and the shared pool can pay.
  */
 const investigation = (
   e: Engine,
@@ -537,10 +647,29 @@ const investigation = (
         content: `${prompt}\n\n${budgetSection(rounds, Math.max(0, talk.ceiling.toolCalls - e.run.toolCalls))}`,
       },
     ])
-    const answer = yield* investigate(e, chat, talk, assessmentFiles > 0 ? rounds : 0)
-    // A structured fallback or a direct answer without tools must meet the
-    // exact same explicit coverage contract as one after a batch of reads.
-    if (assessmentFiles && !answer.stopped) {
+    if (!assessmentFiles) {
+      const { stopped, text } = yield* investigate(e, chat, talk)
+      const direct = directAnswer(decodeInvestigation, text)
+      const final =
+        direct ??
+        (yield* structured(
+          e,
+          chat,
+          INVESTIGATION_TOKENS,
+          stopped ? FINAL_INVESTIGATION_STOPPED : FINAL_INVESTIGATION,
+          'review',
+          repair,
+          (t) => chat.generateObject({ prompt: t, schema: Investigation, objectName: 'review' }),
+          talk.recovery,
+        ))
+      return { final, stopped } satisfies Investigated
+    }
+    let answer = yield* investigate(e, chat, talk, { limit: rounds })
+    const checked = new Set<number>()
+    let merged: Investigation | undefined
+    for (;;) {
+      // A structured fallback or a direct answer without tools must meet the
+      // exact same explicit coverage contract as one after a batch of reads.
       const final =
         directAnswer(decodeAssessment, answer.text) ??
         (yield* structured(
@@ -553,34 +682,61 @@ const investigation = (
           (t) => chat.generateObject({ prompt: t, schema: PartAssessment, objectName: 'review' }),
           talk.recovery,
         ))
-      const checked = new Set(final.reviewedFiles)
+      merged = mergeAnswers(merged, final)
+      const ids = new Set(final.reviewedFiles)
       // Validate IDs against our inventory, never against model-generated paths.
       if (
-        checked.size !== final.reviewedFiles.length ||
+        ids.size !== final.reviewedFiles.length ||
         final.reviewedFiles.some((id) => id < 1 || id > assessmentFiles)
       ) {
-        return { final, stopped: 'invalid-output' as const, checked: new Set<number>() }
+        return { final: merged, stopped: 'invalid-output', checked } satisfies Investigated
       }
-      if (checked.size !== assessmentFiles) {
-        return { final, stopped: 'needs-context' as const, checked }
+      for (const id of ids) {
+        checked.add(id)
       }
-      return { final, stopped: undefined }
+      if (checked.size === assessmentFiles) {
+        return { final: merged, stopped: undefined } satisfies Investigated
+      }
+      const open = (cause: ReviewStopCode): Investigated => ({
+        final: merged ?? final,
+        stopped: 'needs-context',
+        checked,
+        cause,
+      })
+      // Continue only a conversation whose last round found new code. A stopped one,
+      // or one that answered without reading, would not get further with more rounds.
+      if (answer.stopped) {
+        return open(answer.stopped)
+      }
+      if (answer.turns === 0 || answer.lastFresh === 0) {
+        return open('no-progress')
+      }
+      if (!talk.grant) {
+        return open('rounds')
+      }
+      const history = yield* Ref.get(chat.history)
+      const costs = costsOf(e, estimatePrompt(history), talk.finalTokens)
+      const wider = talk.grant(merged.candidates.length)
+      const stop = roundStop(wider, usageNow(e.run), costs, answer.turns, talk.maxTurns)
+      if (stop) {
+        return open(stop)
+      }
+      widen(talk, wider)
+      const more = Math.max(
+        1,
+        Math.min(
+          Math.max(2, batchLimit),
+          roundsLeft(wider, usageNow(e.run), costs, e.growth, talk.maxTurns - answer.turns),
+        ),
+      )
+      answer = yield* investigate(e, chat, talk, {
+        from: answer.turns,
+        limit: answer.turns + more,
+        note: extensionNote(more),
+        extended: true,
+        candidates: merged.candidates.length,
+      })
     }
-    const { stopped, text } = answer
-    const direct = directAnswer(decodeInvestigation, text)
-    const final =
-      direct ??
-      (yield* structured(
-        e,
-        chat,
-        INVESTIGATION_TOKENS,
-        stopped ? FINAL_INVESTIGATION_STOPPED : FINAL_INVESTIGATION,
-        'review',
-        repair,
-        (t) => chat.generateObject({ prompt: t, schema: Investigation, objectName: 'review' }),
-        talk.recovery,
-      ))
-    return { final, stopped }
   })
 
 /**
@@ -1082,6 +1238,38 @@ const inference = (
       failed.push(f)
       noteStop(run, f.code)
     }
+    const promptOf = (part: Part) =>
+      part.whole ? wholeTokens : overhead + Math.ceil(part.bytes / BYTES_PER_TOKEN)
+    /**
+     * What a group may use past its own share: the shared pool after the smallest useful run
+     * (one round and an answer) of each group still queued and the verification reserve for
+     * every known and expected candidate.
+     */
+    const grant =
+      (part: Part): Grant =>
+      (candidates) => {
+        const known = done.reduce((n, d) => n + d.final.candidates.length, 0) + candidates
+        const pool = adaptivePool(
+          investigationPool,
+          hard,
+          budget,
+          known,
+          perCandidateTokens,
+          lateCandidates(known, done.length + 1, queue.length),
+        )
+        const later = queue.filter((p) => p !== part)
+        const tokens = later.reduce((n, p) => {
+          const c = costsOf(e, promptOf(p), finalTokens)
+          return n + c.round + c.final
+        }, 0)
+        return {
+          requests: pool.requests - 2 * later.length,
+          toolCalls: pool.toolCalls - later.length,
+          tokens: pool.tokens - tokens,
+          deadline:
+            Math.min(pool.deadline, investigationHardDeadline) - 2 * e.requestMs * later.length,
+        }
+      }
 
     while (queue.length > 0) {
       const part = queue.shift()
@@ -1121,9 +1309,7 @@ const inference = (
         continue
       }
       const u = usageNow(run)
-      const promptTokens = part.whole
-        ? wholeTokens
-        : overhead + Math.ceil(part.bytes / BYTES_PER_TOKEN)
+      const promptTokens = promptOf(part)
       const found = done.reduce((n, d) => n + d.final.candidates.length, 0)
       let ceiling = investigationPool
       // End large batches and continuations with a deliberate
@@ -1286,6 +1472,7 @@ const inference = (
         maxTurns,
         'investigating',
         assessmentFiles ? assessmentTokens : finalTokens,
+        grant(part),
       )
       // A repair of a malformed answer may not spend what earlier parts' candidates need.
       const repair = reserveUnder(hard, verificationReserve(budget, found, perCandidateTokens))
@@ -1941,7 +2128,24 @@ const recoverGaps = (
         message: `Taking a second look at ${plural(files.length, 'file')} because ${reason}`,
         files: progressFiles.count(),
       })
-      const talk = makeTalk(share, Math.min(4, maxTurns), 'investigating', assessmentTokens)
+      // Same rule as the first look: past the four planned rounds only while a round
+      // still finds new code, and never into what later batches or verification need.
+      const rest = batches.length - index - 1
+      const grant: Grant = (found) => {
+        const held = verificationReserve(run.budget, candidates + found + 1, perCandidateTokens)
+        const c = lower(reserveUnder(hard, held), {
+          ...hard,
+          requests: requestLimit,
+          deadline: opts.deadline,
+        })
+        return {
+          requests: c.requests - 2 * rest,
+          toolCalls: c.toolCalls - rest,
+          tokens: c.tokens - rest * (cost.round + cost.final),
+          deadline: c.deadline - 2 * e.requestMs * rest,
+        }
+      }
+      const talk = makeTalk(share, maxTurns, 'investigating', assessmentTokens, grant)
       talk.recovery = true
       const outcome = yield* Effect.result(
         // The reads have already happened. A structured answer may borrow

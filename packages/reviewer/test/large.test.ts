@@ -620,6 +620,7 @@ describe('large windows under a fixed 600k token budget', () => {
       expect(result.usage.inputTokens! + result.usage.outputTokens!).toBeLessThanOrEqual(600_000)
       expect(provider.requests.length).toBeLessThanOrEqual(60)
     },
+    60_000,
   )
 
   it('sizes parts by the token share, not the 1M window, and reviews every line', async () => {

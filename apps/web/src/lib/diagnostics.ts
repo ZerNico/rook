@@ -29,6 +29,8 @@ const STOP_REASON: Record<string, string> = {
   'invalid-output': 'the model returned output Rook could not use',
   'needs-context': 'some entries need more context before they can be counted as reviewed',
   'budget-reserve': 'Rook stopped early to keep budget for the remaining stages',
+  rounds: 'the planned tool rounds were used up',
+  'no-progress': 'the last tool round found no new code to read',
 }
 const UNKNOWN_REASON = 'a limit this version does not describe was reached'
 
