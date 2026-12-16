@@ -28,8 +28,16 @@ export interface InlineComment {
   fingerprint: string
 }
 
+/** Always accepted in a PR description, in addition to the trusted CodeRabbit placeholder. */
+export const ROOK_PLACEHOLDER = '@rook summary'
+const DEFAULT_PLACEHOLDER = '@coderabbitai summary'
+
 export interface Rendered {
   description?: string
+  /** Write the description section only where the author left a placeholder. */
+  descriptionAtPlaceholder?: boolean
+  /** Placeholder lines the section may replace, from trusted policy plus `@rook summary`. */
+  placeholders?: Array<string>
   body: string
   comments: Array<InlineComment>
 }
@@ -317,15 +325,33 @@ export function render(
 
   // Target-branch YAML may disable the summary or keep it in the walkthrough.
   // It can never authorize an edit to the author's description by itself.
-  const summary = result.summaryPlacement === 'off' ? '' : inlineText(result.summary, 1200)
+  const text = inlineText(result.summary, 1200)
+  const summary = result.summaryPlacement === 'off' ? '' : text
+  // Older results without a recorded placeholder keep the defaults, but never revive an off summary.
+  const placeholders = [
+    ...new Set([
+      ROOK_PLACEHOLDER,
+      ...(result.summaryPlaceholder !== undefined
+        ? result.summaryPlaceholder
+          ? [result.summaryPlaceholder]
+          : []
+        : result.summaryPlacement === 'off'
+          ? []
+          : [DEFAULT_PLACEHOLDER]),
+    ]),
+  ]
+  // CodeRabbit semantics: a placeholder still asks for the summary when it is off, unless the
+  // summary belongs in the walkthrough. Only the operator's consent allows any description edit.
+  const atPlaceholder =
+    result.summaryPlacement === 'off' && Boolean(result.summaryPlaceholder) && Boolean(text)
   const description =
     descriptionSummary &&
     result.summaryPlacement !== 'walkthrough' &&
     complete &&
-    summary &&
+    (summary || atPlaceholder) &&
     !review.pr.draft &&
     !review.pr.fork
-      ? `## Summary by Rook\n\n${summary}`
+      ? `## Summary by Rook\n\n${text}`
       : undefined
   const state = { status, summary: description ? '' : summary, extra }
   const layouts: Array<Layout> = [
@@ -344,7 +370,17 @@ export function render(
     body = `${truncate(body, MAX_BODY_CHARS - 40)}\n\n_(truncated)_`
   }
 
-  return { body, comments: complete ? comments : [], ...(description ? { description } : null) }
+  return {
+    body,
+    comments: complete ? comments : [],
+    ...(description
+      ? {
+          description,
+          placeholders,
+          ...(atPlaceholder ? { descriptionAtPlaceholder: true } : null),
+        }
+      : null),
+  }
 }
 
 export function anchorsFromIndex(index: DiffIndex): AnchorLookup {
@@ -358,6 +394,7 @@ export function publication(review: Review, descriptionSummary = false): Publica
   return {
     body: rendered.body,
     ...(rendered.description ? { description: rendered.description } : null),
+    ...(rendered.descriptionAtPlaceholder ? { descriptionAtPlaceholder: true } : null),
     comments: rendered.comments.map(({ path, line, body }) => ({ path, line, body })),
   }
 }

@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { updateDescription } from '../src/description'
+import { placeDescription, placeholderLine, updateDescription } from '../src/description'
 import { HttpError } from '../src/errors'
 import { setup, pullPayload, review, result, CONFIG, REPO } from './fake'
 
@@ -129,5 +129,100 @@ describe('description publication', () => {
     await api.publish(CONFIG, repo, review(), sign)
     expect(fake.count(patch)).toBe(1)
     expect(fake.issueComments).toHaveLength(1)
+  })
+})
+
+describe('summary placeholder', () => {
+  const both = ['@rook summary', '@coderabbitai summary']
+  it('replaces one placeholder line and leaves the author text around it untouched', () => {
+    const body = 'Intro\n\n@coderabbitai summary\n\nTesting notes\n@coderabbitai summary'
+    const placed = updateDescription(body, generated, 900, 5, sign, both)
+    const [before, after] = placed.split(
+      /<!-- rook:description:v1 [0-9a-f]{64} -->\n[\s\S]*?<!-- \/rook:description:v1 -->/,
+    )
+    expect(before).toBe('Intro\n\n')
+    expect(after).toBe('\n\nTesting notes\n@coderabbitai summary')
+    expect(placed).toContain(generated)
+    // A later publish updates the signed section in place, and the same summary changes nothing.
+    expect(updateDescription(placed, generated, 900, 5, sign, both)).toBe(placed)
+    const next = updateDescription(placed, 'Updated summary.', 900, 5, sign, both)
+    expect(next.startsWith('Intro\n\n<!-- rook:description:v1')).toBe(true)
+    expect(next.endsWith('\n\nTesting notes\n@coderabbitai summary')).toBe(true)
+    // The signature is still checked against the stored section.
+    expect(() =>
+      updateDescription(placed.replace('Lookup', 'Edited'), 'x', 900, 5, sign, both),
+    ).toThrow(/markers/)
+  })
+  it('accepts @rook summary and the configured keyword, case-insensitively on their own line', () => {
+    expect(placeholderLine('a\n  @Rook Summary  \nb', both)).toBe(1)
+    expect(placeholderLine('a\n@coderabbitai summary', both)).toBe(1)
+    expect(placeholderLine('see @rook summary here', both)).toBe(-1)
+    expect(placeholderLine('custom marker', ['custom marker'])).toBe(0)
+    expect(placeholderLine('@coderabbitai summary', ['@rook summary'])).toBe(-1)
+  })
+  it('ignores placeholders in fenced and indented code', () => {
+    const fenced = '```\n@rook summary\n```\n~~~md\n@rook summary\n~~~\n    @rook summary'
+    expect(placeholderLine(fenced, both)).toBe(-1)
+    const placed = updateDescription(fenced, generated, 900, 5, sign, both)
+    expect(placed.startsWith(fenced)).toBe(true)
+    expect(placeholderLine(`${fenced}\n@rook summary`, both)).toBe(7)
+  })
+  it('only writes at a placeholder when the summary is otherwise off', () => {
+    expect(
+      placeDescription('No marker', generated, 900, 5, sign, {
+        placeholders: both,
+        onlyAtPlaceholder: true,
+      }),
+    ).toBeUndefined()
+    const placed = placeDescription('@rook summary', generated, 900, 5, sign, {
+      placeholders: both,
+      onlyAtPlaceholder: true,
+    })
+    expect(placed).toContain(generated)
+    expect(
+      placeDescription(placed ?? '', 'Next.', 900, 5, sign, {
+        placeholders: both,
+        onlyAtPlaceholder: true,
+      }),
+    ).toContain('Next.')
+  })
+})
+
+describe('placeholder publication', () => {
+  it('puts the summary at the placeholder and keeps it there on republish', async () => {
+    const { api, fake } = setup()
+    fake.pulls = [pullPayload({ body: 'Intro\n\n@coderabbitai summary\n\nOutro' })]
+    await api.publish(CONFIG, repo, review(), sign)
+    const body = String(fake.pulls[0].body)
+    expect(body.startsWith('Intro\n\n<!-- rook:description:v1')).toBe(true)
+    expect(body.endsWith('\n\nOutro')).toBe(true)
+    await api.publish(CONFIG, repo, review({ result: result({ summary: 'Later.' }) }), sign)
+    expect(String(fake.pulls[0].body).startsWith('Intro\n\n<!-- rook:description:v1')).toBe(true)
+    expect(String(fake.pulls[0].body)).toContain('Later.')
+  })
+  it('still writes at a placeholder with the summary off, but not in walkthrough mode', async () => {
+    const off = review({
+      result: result({ summaryPlacement: 'off', summaryPlaceholder: '@coderabbitai summary' }),
+    })
+    const plan = setup().api.publication(off, true)
+    expect(plan.descriptionAtPlaceholder).toBe(true)
+    expect(plan.body).not.toContain('Changes the lookup helper.')
+    const { api, fake } = setup()
+    fake.pulls = [pullPayload({ body: 'Notes' })]
+    await api.publish(CONFIG, repo, off, sign)
+    expect(fake.count(patch)).toBe(0)
+    fake.pulls = [pullPayload({ body: '@rook summary' })]
+    await api.publish(CONFIG, repo, off, sign)
+    expect(String(fake.pulls[0].body)).toContain('Changes the lookup helper.')
+    const walkthrough = review({
+      result: result({ summaryPlacement: 'off', summaryPlaceholder: '' }),
+    })
+    expect(setup().api.publication(walkthrough, true).description).toBeUndefined()
+    // Operator consent is still required, and Disabled wins over the placeholder.
+    expect(setup().api.publication(off, false).description).toBeUndefined()
+    const disabled = setup()
+    disabled.fake.pulls = [pullPayload({ body: '@rook summary' })]
+    await disabled.api.publish(CONFIG, { ...repo, summaryDisabled: true }, off, sign)
+    expect(disabled.fake.count(patch)).toBe(0)
   })
 })

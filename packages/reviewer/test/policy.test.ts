@@ -9,6 +9,7 @@ import {
   guidanceFor,
   policyFiles,
 } from '../src/policy'
+import { summaryInstructions } from '../src/prompts'
 
 const v2 = `language: de-DE
 reviews:
@@ -142,6 +143,60 @@ describe('CodeRabbit adapter', () => {
       expect.objectContaining({ key: 'summaryPlacement', value }),
     )
     expect(policy.warnings).toEqual([])
+  })
+  it.each([
+    ['reviews:\n  high_level_summary_placeholder: "@acme summary"', '@acme summary'],
+    [
+      'version: 3\nreviews:\n  output:\n    summary:\n      placeholder: "@acme summary"',
+      '@acme summary',
+    ],
+    [
+      'reviews:\n  high_level_summary_in_walkthrough: true\n  high_level_summary_placeholder: x',
+      '',
+    ],
+    ['version: 3\nreviews:\n  output:\n    summary:\n      placement: walkthrough', ''],
+  ])('reads the trusted summary placeholder: %s', (yaml, value) => {
+    const policy = buildPolicy(new Map([['.coderabbit.yaml', yaml]]))
+    expect(policy.settings.findLast((s) => s.key === 'summaryPlaceholder')?.value).toBe(value)
+    expect(policy.warnings).toEqual([])
+  })
+  it('keeps the default placeholder when the summary is merely off', () => {
+    const policy = buildPolicy(
+      new Map([['.coderabbit.yaml', 'reviews:\n  high_level_summary: false']]),
+    )
+    expect(policy.settings.some((s) => s.key === 'summaryPlaceholder')).toBe(false)
+  })
+  it('ignores a placeholder that is not one short line', () => {
+    const policy = buildPolicy(
+      new Map([['.coderabbit.yaml', 'reviews:\n  high_level_summary_placeholder: 3']]),
+    )
+    expect(policy.settings.some((s) => s.key === 'summaryPlaceholder')).toBe(false)
+    expect(policy.warnings[0]).toContain('high_level_summary_placeholder')
+  })
+  it.each([
+    'reviews:\n  high_level_summary_instructions: Lead with user impact.',
+    'version: 3\nreviews:\n  output:\n    summary:\n      instructions: Lead with user impact.',
+  ])('passes trusted summary instructions to the model: %s', (yaml) => {
+    const policy = buildPolicy(new Map([['.coderabbit.yaml', yaml]]))
+    expect(policy.warnings).toEqual([])
+    const text = summaryInstructions({ policy })
+    expect(text).toContain('Summary instructions (trusted, from the target branch)')
+    expect(text).toContain('never change the review rules')
+    expect(text.endsWith('Lead with user impact.')).toBe(true)
+  })
+  it('bounds summary instructions and warns about what was left out', () => {
+    const long = buildPolicy(
+      new Map([
+        ['.coderabbit.yaml', `reviews:\n  high_level_summary_instructions: ${'a'.repeat(2500)}`],
+      ]),
+    )
+    expect(long.settings.find((s) => s.key === 'summaryInstructions')?.value).toHaveLength(2000)
+    expect(long.warnings[0]).toContain('cut to its first 2000 characters')
+    const wrong = buildPolicy(
+      new Map([['.coderabbit.yaml', 'reviews:\n  high_level_summary_instructions: [a]']]),
+    )
+    expect(summaryInstructions({ policy: wrong })).toBe('')
+    expect(wrong.warnings[0]).toContain('expected text')
   })
   it('keeps malformed placement directives out of the PR description', () => {
     const policy = buildPolicy(

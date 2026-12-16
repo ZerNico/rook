@@ -59,7 +59,7 @@ import type { CheckedGroup, LostGroup } from './recovery'
 import { planGroups, spreadGroups } from './planner'
 import type { ReviewGroup } from './planner'
 import type { ModelConfig } from './model'
-import { defaultBudget, exclusionReason } from './policy'
+import { DEFAULT_SUMMARY_PLACEHOLDER, defaultBudget, exclusionReason } from './policy'
 import type { Budget } from './policy'
 import type { Candidate } from './prompts'
 import {
@@ -1763,10 +1763,14 @@ const inference = (
       .join(' ')
       .slice(0, 400)
     const placement = snap.policy.settings.findLast((s) => s.key === 'summaryPlacement')?.value
+    const placeholder =
+      snap.policy.settings.findLast((s) => s.key === 'summaryPlaceholder')?.value ??
+      DEFAULT_SUMMARY_PLACEHOLDER
     const result: ReviewResult = {
       ...(placement === 'description' || placement === 'off' || placement === 'walkthrough'
         ? { summaryPlacement: placement }
         : null),
+      ...(placeholder ? { summaryPlaceholder: placeholder } : null),
       changeMap: plan.map,
       ...(followUp ? { followUp } : null),
       summary: reused.size

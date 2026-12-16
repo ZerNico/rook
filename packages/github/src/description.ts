@@ -15,14 +15,37 @@ export function updateDescription(
   repositoryId: number,
   number: number,
   sign: SignDescription,
+  placeholders: ReadonlyArray<string> = [],
 ): string {
+  return placeDescription(body, summary, repositoryId, number, sign, { placeholders }) ?? body
+}
+
+/**
+ * Like `updateDescription`, but with `onlyAtPlaceholder` a description without the signed section
+ * or a placeholder is left alone (undefined).
+ */
+export function placeDescription(
+  body: string,
+  summary: string,
+  repositoryId: number,
+  number: number,
+  sign: SignDescription,
+  options: { placeholders?: ReadonlyArray<string>; onlyAtPlaceholder?: boolean } = {},
+): string | undefined {
   const mac = (text: string) =>
     sign(JSON.stringify([repositoryId, number, text.replaceAll('\r\n', '\n')]))
   const newline = body.includes('\r\n') ? '\r\n' : '\n'
   const section = [`<!-- rook:description:v1 ${mac(summary)} -->`, summary, END].join(newline)
   const markers = body.match(marker)
   let next: string
-  if (!markers) {
+  const at = markers ? -1 : placeholderLine(body, options.placeholders ?? [])
+  if (!markers && at >= 0) {
+    // Replace the author's placeholder line once. Later runs find the signed section instead.
+    const lines = body.split(/\r?\n/)
+    next = [...lines.slice(0, at), section, ...lines.slice(at + 1)].join(newline)
+  } else if (!markers && options.onlyAtPlaceholder) {
+    return undefined
+  } else if (!markers) {
     const gap =
       !body || body.endsWith(newline + newline)
         ? ''
@@ -49,4 +72,39 @@ export function updateDescription(
     )
   }
   return next
+}
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})/
+
+/**
+ * The first line that holds only a placeholder, outside fenced or indented code and inline code.
+ * Matching ignores case and surrounding spaces, nothing else.
+ */
+export function placeholderLine(body: string, placeholders: ReadonlyArray<string>): number {
+  const wanted = new Set(placeholders.flatMap((p) => (p.trim() ? [p.trim().toLowerCase()] : [])))
+  if (!wanted.size) {
+    return -1
+  }
+  let fence: string | undefined
+  const lines = body.split(/\r?\n/)
+  for (const [index, line] of lines.entries()) {
+    const open = FENCE.exec(line)
+    if (fence) {
+      if (open && open[1][0] === fence[0] && open[1].length >= fence.length) {
+        fence = undefined
+      }
+      continue
+    }
+    if (open) {
+      fence = open[1]
+      continue
+    }
+    if (/^(?: {4}|\t)/.test(line)) {
+      continue
+    }
+    if (wanted.has(line.trim().toLowerCase())) {
+      return index
+    }
+  }
+  return -1
 }

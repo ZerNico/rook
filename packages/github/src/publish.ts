@@ -1,7 +1,7 @@
 import { hasCompleteCoverage } from '@rook/core'
 import type { Publication, PullRequest, Repository, Review, ReviewResult } from '@rook/core'
 import type { Context } from './context'
-import { updateDescription } from './description'
+import { placeDescription } from './description'
 import type { SignDescription } from './description'
 import { parsePatch } from './diff'
 import { AmbiguousError, HttpError, IneligibleError, StaleError, WriteError } from './errors'
@@ -232,7 +232,9 @@ export async function publish(
       anchor = (path, line) => index.get(path)?.get(line)
     }
     const rendered = render(
-      repo.summaryDisabled ? { ...review, result: { ...result, summaryPlacement: 'off' } } : review,
+      repo.summaryDisabled
+        ? { ...review, result: { ...result, summaryPlacement: 'off', summaryPlaceholder: '' } }
+        : review,
       anchor,
       undefined,
       repo.descriptionSummary,
@@ -242,6 +244,7 @@ export async function publish(
       const { plan } = approval
       if (
         rendered.description !== plan.description ||
+        Boolean(rendered.descriptionAtPlaceholder) !== Boolean(plan.descriptionAtPlaceholder) ||
         rendered.body !== plan.body ||
         rendered.comments.length !== plan.comments.length ||
         rendered.comments.some((comment, index) => {
@@ -306,13 +309,20 @@ export async function publish(
       if (initial.body !== null && typeof initial.body !== 'string') {
         throw new IneligibleError('Could not read the current PR description safely')
       }
-      const body = updateDescription(
-        initial.body ?? '',
-        rendered.description,
-        checked.repositoryId,
-        number,
-        signDescription,
-      )
+      const body =
+        placeDescription(
+          initial.body ?? '',
+          rendered.description,
+          checked.repositoryId,
+          number,
+          signDescription,
+          {
+            placeholders: rendered.placeholders ?? [],
+            onlyAtPlaceholder: rendered.descriptionAtPlaceholder === true,
+          },
+        ) ??
+        initial.body ??
+        ''
       // Never edit from the stale description that was in the review snapshot.
       // Compare fresh reads under the PR lock and pass any strong validator.
       const current = await checkLive()

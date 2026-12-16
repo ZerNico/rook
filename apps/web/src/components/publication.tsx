@@ -51,7 +51,9 @@ export function PublicationPreview({
               : 'Rook doesn’t post findings from a review that didn’t finish. Its progress update may still show on GitHub.'
             : preview
               ? description
-                ? 'Private preview. Only Rook’s own section of the PR description will change.'
+                ? publication.descriptionAtPlaceholder
+                  ? 'Private preview. Rook adds its summary only where the PR description has a summary placeholder.'
+                  : 'Private preview. Only Rook’s own section of the PR description will change.'
                 : 'Nothing here has been written to GitHub yet. Rook never approves or requests changes.'
               : 'This is what Rook posts to GitHub. GitHub may leave out duplicate or outdated inline comments. Activity shows whether posting worked.'}
         </p>

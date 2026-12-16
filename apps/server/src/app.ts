@@ -493,7 +493,11 @@ export const makeRook = (deps: RookDeps) => {
       const summaryDisabled =
         row.publication === 'none' ? repo?.summaryDisabled : row.summaryDisabled
       if (summaryDisabled && target.result) {
-        target = { ...target, result: { ...target.result, summaryPlacement: 'off' } }
+        // The operator's Disabled also turns off the placeholder.
+        target = {
+          ...target,
+          result: { ...target.result, summaryPlacement: 'off', summaryPlaceholder: '' },
+        }
       }
       const app = yield* q(store.hostConnection)
       const driver = app && driverFor(app)

@@ -100,6 +100,8 @@ export const FollowUp = S.Struct({
 })
 export const ReviewResult = S.Struct({
   summaryPlacement: S.optionalKey(S.Literals(['description', 'walkthrough', 'off'])),
+  /** Description text the summary may replace, from trusted policy. Absent on older results. */
+  summaryPlaceholder: optionalString,
   changeMap: S.optionalKey(ChangeMap),
   followUp: S.optionalKey(FollowUp),
   diagnostics: S.optionalKey(ReviewDiagnostics),
@@ -261,6 +263,8 @@ export const Snapshot = S.Struct({
 })
 export const Publication = S.Struct({
   description: optionalString,
+  /** The description section is written only where the author left a summary placeholder. */
+  descriptionAtPlaceholder: S.optionalKey(S.Boolean),
   /** Present only on an eligible, saved plan; never accepts a client-authored review. */
   confirmation: optionalString,
   passes: optionalCount,

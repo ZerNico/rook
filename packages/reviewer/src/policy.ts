@@ -448,6 +448,11 @@ const applyFilters = (b: Builder, filters: unknown, key: string, source: string)
   }
 }
 
+/** CodeRabbit's default description placeholder. `@rook summary` is always accepted too. */
+export const DEFAULT_SUMMARY_PLACEHOLDER = '@coderabbitai summary'
+const MAX_PLACEHOLDER = 100
+export const MAX_SUMMARY_INSTRUCTIONS = 2000
+
 const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<string, string>) => {
   const parsed = parseYamlStrict(text)
   if (parsed.error !== undefined) {
@@ -561,6 +566,55 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
               ? 'walkthrough'
               : 'description',
         source,
+      })
+    }
+  }
+  // The placeholder only chooses where an authorized description summary goes. Like CodeRabbit,
+  // it still produces one when the summary is off, unless the summary belongs in the walkthrough.
+  const placeholderKey = v3
+    ? 'reviews.output.summary.placeholder'
+    : 'reviews.high_level_summary_placeholder'
+  handled.add(placeholderKey)
+  const placeholder = get(config, placeholderKey)
+  const walkthroughOnly = v3
+    ? get(config, 'reviews.output.summary.placement') === 'walkthrough'
+    : get(config, 'reviews.high_level_summary_in_walkthrough') === true
+  if (walkthroughOnly) {
+    b.settings.push({ key: 'summaryPlaceholder', value: '', source })
+  } else if (placeholder !== undefined) {
+    const text = typeof placeholder === 'string' ? placeholder.trim() : ''
+    if (!text || text.length > MAX_PLACEHOLDER || /[\r\n]/.test(text)) {
+      b.warnings.push(
+        `${source}: ignored ${placeholderKey} (expected one line of at most ${MAX_PLACEHOLDER} characters)`,
+      )
+    } else {
+      b.settings.push({
+        key: 'summaryPlaceholder',
+        value: text,
+        source: `${source} ${placeholderKey}`,
+      })
+    }
+  }
+  // Trusted guidance for the summary text only. It never changes rules or the answer format.
+  const instructionsKey = v3
+    ? 'reviews.output.summary.instructions'
+    : 'reviews.high_level_summary_instructions'
+  handled.add(instructionsKey)
+  const instructions = get(config, instructionsKey)
+  if (instructions !== undefined) {
+    if (typeof instructions !== 'string') {
+      b.warnings.push(`${source}: ignored ${instructionsKey} (expected text)`)
+    } else if (instructions.trim()) {
+      const text = instructions.trim()
+      if (text.length > MAX_SUMMARY_INSTRUCTIONS) {
+        b.warnings.push(
+          `${source}: ${instructionsKey} was cut to its first ${MAX_SUMMARY_INSTRUCTIONS} characters`,
+        )
+      }
+      b.settings.push({
+        key: 'summaryInstructions',
+        value: text.slice(0, MAX_SUMMARY_INSTRUCTIONS),
+        source: `${source} ${instructionsKey}`,
       })
     }
   }

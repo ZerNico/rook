@@ -34,6 +34,8 @@ export const planDigest = (r: Review, repo: Repository, hostIdentity: string, pl
         plan.body,
         plan.comments,
         plan.passes,
+        // Appended only when set, so existing digests stay the same.
+        ...(plan.descriptionAtPlaceholder ? [true] : []),
       ]),
     )
     .digest('hex')
