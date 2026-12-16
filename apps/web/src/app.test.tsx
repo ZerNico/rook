@@ -206,7 +206,7 @@ describe('authentication flow', () => {
       },
       'GET /api/snapshot': () => jsonResponse(snapshot()),
     })
-    renderApp('/reviews')
+    const { router } = renderApp('/reviews')
     expect(await screen.findByRole('heading', { name: 'Set up Rook' })).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText('Setup token'), { target: { value: 'tok-123' } })
@@ -232,7 +232,9 @@ describe('authentication flow', () => {
       username: 'operator',
       password: 'correct horse battery',
     })
-    expect((await screen.findAllByText('Add widget cache')).length).toBeGreaterThan(0)
+    // A fresh administrator lands in the setup wizard.
+    expect(await screen.findByRole('list', { name: 'Setup steps' })).toBeTruthy()
+    expect(router.state.location.pathname).toBe('/welcome')
   })
 
   it('does not offer a password form behind a trusted proxy', async () => {

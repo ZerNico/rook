@@ -18,7 +18,7 @@ pnpm exec vp test run apps/web     # from the repo root (jsdom is selected per t
 
 ## Shape
 
-- `src/routes` — file routes. `_app` owns the top navigation, phone menu, one SSE stream and the command palette. `login` and `setup` are public.
+- `src/routes` — file routes. `_app` owns the top navigation, phone menu, one SSE stream and the command palette. `login` and `setup` are public. `/welcome` is the setup wizard.
 - `/reviews` is a grouped inbox: Needs attention, Reviewing, Done. On wide screens the first match opens beside the list. `/reviews/$id` selects a specific review. On phones selection replaces the list. Use `/` to search, `J` / `K` to move between reviews, `Z` for focus mode, `[` / `]` for findings, and `?` for shortcuts.
 - `/repositories/$repoId/reviews` is the searchable paged history of all runs. Unlike the inbox, this view is not limited to 200 records. The review header links back to the filtered archive.
 - `/new` is a route-backed private review dialog. Repositories, Providers and Settings are full pages. The theme, review filter and provider/repository pickers use UI SDK Select. Appearance and landscape preferences stay in the browser. Artwork is local. The browser requests GitHub photos only from the authenticated same-origin proxy.
@@ -29,7 +29,7 @@ pnpm exec vp test run apps/web     # from the repo root (jsdom is selected per t
   `buildTimeline(review)`, never raw activity rows.
 - `src/components` — review workspace (timeline, findings, diff, GitHub preview), list, shell.
   `components/ui` holds the UI SDK primitive wrappers generated from the `ui-sdk-nova` registry.
-- The empty inbox offers a skippable setup dialog until a host, repositories and a provider are connected. Dismissal is remembered in this browser. Automatic reviews do not require a manual run first.
+- `/welcome` is the first-run wizard: Connect GitHub, Choose repositories, Add a model, Done. The address may name a step (`?step=model`); without one the wizard resumes at the first step the server doesn't consider finished (no host, no repositories, no provider). Back and Continue (or Skip) stay in the card footer. Step 1 saves the Post reviews / Read only choice as the repository defaults, then starts the manifest flow with `returnTo: 'welcome'`, so GitHub's return finishes registration here and moves on to step 2. Its access list is `appAccessList` from `@rook/core`, the same source as the manifest. Step 2 syncs once when the tab regains focus after Choose on GitHub. Step 3 saves through the provider endpoint only on Test or Continue and tests with the provider test endpoint. Rook goes there after the administrator is created, from the empty inbox's Set up Rook button and from Settings → Run setup again. Automatic reviews do not require a manual run first.
 
 ## Contract notes
 

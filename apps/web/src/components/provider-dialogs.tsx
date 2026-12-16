@@ -35,7 +35,7 @@ function originOf(url: string): string | undefined {
   }
 }
 
-function validateUrl(value: string): string | undefined {
+export function validateUrl(value: string): string | undefined {
   if (!value.trim()) {
     return undefined
   }
@@ -349,32 +349,7 @@ export function TestDialog({
           repositories is sent. This may use a little paid quota. Rook may also ask the endpoint for
           its model limits.
         </DialogDescription>
-        {results && (
-          <ul className="m-0 list-none space-y-2 p-0">
-            {results.map((c) => (
-              <li key={c.name} className="flex items-start gap-2 text-[0.88rem]">
-                {c.ok ? (
-                  <CircleCheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
-                ) : (
-                  <CircleXIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
-                )}
-                <span className="min-w-0">
-                  <span className="font-medium">{c.name}</span>
-                  {c.detail && (
-                    <span className="block text-[0.8rem] break-words text-muted-foreground">
-                      {c.detail}
-                    </span>
-                  )}
-                </span>
-              </li>
-            ))}
-            {results.length === 0 && (
-              <li className="text-[0.88rem] text-muted-foreground">
-                The provider returned no checks.
-              </li>
-            )}
-          </ul>
-        )}
+        {results && <CheckList results={results} />}
         {results && provider && (
           <p
             className="text-[0.8rem] leading-snug text-muted-foreground"
@@ -398,5 +373,34 @@ export function TestDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** The checks a provider test returned, passed or failed, with the provider's own detail. */
+export function CheckList({ results }: { results: ReadonlyArray<ProviderCheck> }) {
+  return (
+    <ul className="m-0 list-none space-y-2 p-0">
+      {results.map((c) => (
+        <li key={c.name} className="flex items-start gap-2 text-[0.88rem]">
+          {c.ok ? (
+            <CircleCheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
+          ) : (
+            <CircleXIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+          )}
+          <span className="min-w-0">
+            <span className="font-medium">{c.name}</span>
+            <span className="sr-only">{c.ok ? ', passed' : ', failed'}</span>
+            {c.detail && (
+              <span className="block text-[0.8rem] break-words text-muted-foreground">
+                {c.detail}
+              </span>
+            )}
+          </span>
+        </li>
+      ))}
+      {results.length === 0 && (
+        <li className="text-[0.88rem] text-muted-foreground">The provider returned no checks.</li>
+      )}
+    </ul>
   )
 }

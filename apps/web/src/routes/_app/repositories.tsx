@@ -1,5 +1,5 @@
 import { connectedHost } from '../../lib/code-host'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import type { Repository } from '@rook/core'
@@ -51,12 +51,12 @@ import { FormError } from '../../components/form'
 import {
   statusQuery,
   useEnableWebhook,
-  useFinishRegistration,
   usePatchRepository,
   useSetDescriptionSummary,
   useSetRepositoryProgress,
   useSyncRepositories,
 } from '../../lib/queries'
+import { useRegistrationReturn } from '../../lib/registration'
 import { useOnReturn } from '../../lib/return-sync'
 import { searchString } from '../../lib/search'
 import { useSnapshot } from '../../lib/use-snapshot'
@@ -85,7 +85,13 @@ function RepositoriesPage() {
   const sync = useSyncRepositories()
   const [query, setQuery] = useState('')
   const host = connectedHost(status.data)
-  const registration = useRegistrationReturn(() => sync.mutate())
+  const search = Route.useSearch()
+  const navigate = useNavigate()
+  const registration = useRegistrationReturn(
+    search,
+    () => void navigate({ to: '/repositories', search: {}, replace: true }),
+    () => sync.mutate(),
+  )
   // Sync once when the user comes back from installing the App on more repositories.
   const syncOnReturn = useOnReturn(() => {
     if (!sync.isPending) {
@@ -609,29 +615,6 @@ function RepoRow({ repo, checksDenied }: { repo: Repository; checksDenied?: stri
       </ConfirmDialog>
     </li>
   )
-}
-
-/**
- * Finish GitHub's App manifest flow: exchange the one-time code once, then drop it from the
- * address bar so a reload or a shared link can't replay it.
- */
-function useRegistrationReturn(onConnected: () => void) {
-  const { code, state } = Route.useSearch()
-  const navigate = useNavigate()
-  const finish = useFinishRegistration()
-  const started = useRef(false)
-  useEffect(() => {
-    if (!code || !state || started.current) {
-      return
-    }
-    started.current = true
-    void navigate({ to: '/repositories', search: {}, replace: true })
-    finish.mutate({ code, state }, { onSuccess: onConnected })
-  }, [code, state, navigate, finish, onConnected])
-  return {
-    pending: finish.isPending,
-    error: finish.isError ? errorMessage(finish.error) : undefined,
-  }
 }
 
 /**

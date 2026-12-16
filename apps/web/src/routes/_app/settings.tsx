@@ -1,7 +1,14 @@
 import { connectedHost } from '../../lib/code-host'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { KeyRoundIcon, LogOutIcon, MountainIcon, PaletteIcon, UserIcon } from 'lucide-react'
+import {
+  KeyRoundIcon,
+  ListChecksIcon,
+  LogOutIcon,
+  MountainIcon,
+  PaletteIcon,
+  UserIcon,
+} from 'lucide-react'
 import { PageBody, PageHeader } from '../../components/shell'
 import { ReviewLimits } from '../../components/review-limits'
 import { RepositoryDefaults } from '../../components/repository-defaults'
@@ -131,6 +138,15 @@ function SettingsPage() {
                     render={<Link to="/repositories" search={{}} />}
                   >
                     {host ? 'Manage repositories' : 'Connect a GitHub App'}
+                  </Button>
+                </SheetRow>
+                <SheetRow
+                  icon={ListChecksIcon}
+                  title="Setup"
+                  description="GitHub, repositories and a model, one step at a time."
+                >
+                  <Button variant="outline" size="sm" render={<Link to="/welcome" search={{}} />}>
+                    Run setup again
                   </Button>
                 </SheetRow>
               </Sheet>

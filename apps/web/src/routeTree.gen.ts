@@ -17,6 +17,7 @@ import { Route as AppNewRouteImport } from './routes/_app/new'
 import { Route as AppProvidersRouteImport } from './routes/_app/providers'
 import { Route as AppRepositoriesRouteImport } from './routes/_app/repositories'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppWelcomeRouteImport } from './routes/_app/welcome'
 import { Route as AppReviewsIndexRouteImport } from './routes/_app/reviews.index'
 import { Route as AppReviewsIdRouteImport } from './routes/_app/reviews.$id'
 import { Route as AppRepositoriesRepoIdReviewsRouteImport } from './routes/_app/repositories_.$repoId.reviews'
@@ -60,6 +61,11 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
+const AppWelcomeRoute = AppWelcomeRouteImport.update({
+  id: '/welcome',
+  path: '/welcome',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppReviewsIndexRoute = AppReviewsIndexRouteImport.update({
   id: '/reviews/',
   path: '/reviews/',
@@ -85,6 +91,7 @@ export interface FileRoutesByFullPath {
   '/providers': typeof AppProvidersRoute
   '/repositories': typeof AppRepositoriesRoute
   '/settings': typeof AppSettingsRoute
+  '/welcome': typeof AppWelcomeRoute
   '/reviews/$id': typeof AppReviewsIdRoute
   '/reviews/': typeof AppReviewsIndexRoute
   '/repositories/$repoId/reviews': typeof AppRepositoriesRepoIdReviewsRoute
@@ -97,6 +104,7 @@ export interface FileRoutesByTo {
   '/providers': typeof AppProvidersRoute
   '/repositories': typeof AppRepositoriesRoute
   '/settings': typeof AppSettingsRoute
+  '/welcome': typeof AppWelcomeRoute
   '/reviews/$id': typeof AppReviewsIdRoute
   '/reviews': typeof AppReviewsIndexRoute
   '/repositories/$repoId/reviews': typeof AppRepositoriesRepoIdReviewsRoute
@@ -111,6 +119,7 @@ export interface FileRoutesById {
   '/_app/providers': typeof AppProvidersRoute
   '/_app/repositories': typeof AppRepositoriesRoute
   '/_app/settings': typeof AppSettingsRoute
+  '/_app/welcome': typeof AppWelcomeRoute
   '/_app/reviews/$id': typeof AppReviewsIdRoute
   '/_app/reviews/': typeof AppReviewsIndexRoute
   '/_app/repositories_/$repoId/reviews': typeof AppRepositoriesRepoIdReviewsRoute
@@ -125,6 +134,7 @@ export interface FileRouteTypes {
     | '/providers'
     | '/repositories'
     | '/settings'
+    | '/welcome'
     | '/reviews/$id'
     | '/reviews/'
     | '/repositories/$repoId/reviews'
@@ -137,6 +147,7 @@ export interface FileRouteTypes {
     | '/providers'
     | '/repositories'
     | '/settings'
+    | '/welcome'
     | '/reviews/$id'
     | '/reviews'
     | '/repositories/$repoId/reviews'
@@ -150,6 +161,7 @@ export interface FileRouteTypes {
     | '/_app/providers'
     | '/_app/repositories'
     | '/_app/settings'
+    | '/_app/welcome'
     | '/_app/reviews/$id'
     | '/_app/reviews/'
     | '/_app/repositories_/$repoId/reviews'
@@ -220,6 +232,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/welcome': {
+      id: '/_app/welcome'
+      path: '/welcome'
+      fullPath: '/welcome'
+      preLoaderRoute: typeof AppWelcomeRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/reviews/': {
       id: '/_app/reviews/'
       path: '/reviews'
@@ -249,6 +268,7 @@ interface AppRouteChildren {
   AppProvidersRoute: typeof AppProvidersRoute
   AppRepositoriesRoute: typeof AppRepositoriesRoute
   AppSettingsRoute: typeof AppSettingsRoute
+  AppWelcomeRoute: typeof AppWelcomeRoute
   AppReviewsIdRoute: typeof AppReviewsIdRoute
   AppReviewsIndexRoute: typeof AppReviewsIndexRoute
   AppRepositoriesRepoIdReviewsRoute: typeof AppRepositoriesRepoIdReviewsRoute
@@ -259,6 +279,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppProvidersRoute: AppProvidersRoute,
   AppRepositoriesRoute: AppRepositoriesRoute,
   AppSettingsRoute: AppSettingsRoute,
+  AppWelcomeRoute: AppWelcomeRoute,
   AppReviewsIdRoute: AppReviewsIdRoute,
   AppReviewsIndexRoute: AppReviewsIndexRoute,
   AppRepositoriesRepoIdReviewsRoute: AppRepositoriesRepoIdReviewsRoute,

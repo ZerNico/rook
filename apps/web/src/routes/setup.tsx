@@ -41,7 +41,7 @@ function SetupPage() {
           setPassword('')
           setConfirm('')
           setToken('')
-          void navigate({ to: '/reviews', search: {} })
+          void navigate({ to: '/welcome', search: {} })
         },
       },
     )

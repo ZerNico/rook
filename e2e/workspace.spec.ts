@@ -7,7 +7,8 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
+import type { Provider, Repository, RepositoryDefaults, Status } from '../packages/core/src/index'
 import { seedReviews, testPublication } from '../apps/web/src/test/reviews'
 
 // Exercise the built SPA, actual server and SQLite together. Never inherit a developer's
@@ -175,53 +176,206 @@ test('repository onboarding fits a phone in both color schemes', async ({ page }
   }
 })
 
-test('setup can be skipped, reopened and dismissed without starting a review', async ({ page }) => {
-  const writes: Array<string> = []
-  page.on('request', (r) => {
-    if (r.method() !== 'GET') {
-      writes.push(r.url())
-    }
-  })
+/** One field of a stubbed JSON request body, if it is a string or a boolean. */
+function sent(route: Route, key: string): string | boolean | undefined {
+  const body: unknown = route.request().postDataJSON()
+  if (typeof body !== 'object' || body === null) {
+    return undefined
+  }
+  const value: unknown = Object.getOwnPropertyDescriptor(body, key)?.value
+  return typeof value === 'string' || typeof value === 'boolean' ? value : undefined
+}
+const sentText = (route: Route, key: string) => {
+  const value = sent(route, key)
+  return typeof value === 'string' ? value : ''
+}
+
+/** A synthetic installation the wizard can walk through. Nothing leaves the browser. */
+async function stubSetup(page: Page) {
+  const world: {
+    host?: Status['host']
+    repositories: Array<Repository>
+    providers: Array<Provider>
+    defaults: RepositoryDefaults
+    writes: Array<string>
+  } = {
+    repositories: [],
+    providers: [],
+    defaults: { mode: 'manual', summary: 'description' },
+    writes: [],
+  }
   await page.route('**/api/status', (route) =>
-    route.fulfill({ json: { auth: 'authenticated', mode: 'local', username: 'operator' } }),
+    route.fulfill({
+      json: { auth: 'authenticated', mode: 'local', username: 'operator', host: world.host },
+    }),
   )
   await page.route('**/api/snapshot', (route) =>
-    route.fulfill({ json: { cursor: 0, providers: [], repositories: [], reviews: [] } }),
+    route.fulfill({
+      json: {
+        cursor: 0,
+        reviews: [],
+        repositories: world.repositories,
+        providers: world.providers,
+      },
+    }),
   )
   await page.route('**/api/events**', (route) =>
     route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
   )
-  await page.setViewportSize({ width: 320, height: 568 })
-  await page.goto(`${baseUrl}/reviews`)
-  const guide = page.getByRole('dialog', { name: 'Set up Rook' })
-  await expect(guide).toBeVisible()
-  await expect(guide.getByRole('link', { name: 'Connect a GitHub App' })).toHaveAttribute(
-    'href',
-    '/repositories',
-  )
-  await expect(guide.getByRole('link', { name: 'Add a model provider' })).toHaveAttribute(
-    'href',
-    '/providers',
-  )
-  expect(await guide.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-  await guide.getByRole('button', { name: 'Skip for now' }).click()
-  await expect(guide).toBeHidden()
-  await page.reload()
-  const reopen = page.getByRole('button', { name: 'Set up Rook' })
-  await expect(reopen).toBeVisible()
-  await expect(guide).toBeHidden()
-  await reopen.click()
-  await expect(guide).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(guide).toBeHidden()
-  await expect(reopen).toBeFocused()
-  await stubReviewSettings(page)
-  await page.evaluate(() => localStorage.removeItem('rook:setup-dismissed'))
-  await page.goto(`${baseUrl}/new`)
-  await expect(page.getByRole('dialog', { name: 'New review' })).toBeVisible()
-  await expect(guide).toBeHidden()
-  expect(writes).toEqual([])
-})
+  await page.route('**/api/repository-defaults', async (route) => {
+    if (route.request().method() === 'PUT') {
+      world.writes.push('defaults')
+      const mode = sent(route, 'mode')
+      const summary = sent(route, 'summary')
+      if (
+        (mode === 'manual' || mode === 'private' || mode === 'publish') &&
+        (summary === 'description' || summary === 'comment' || summary === 'disabled')
+      ) {
+        world.defaults = { mode, summary }
+      }
+    }
+    await route.fulfill({ json: world.defaults })
+  })
+  await page.route('**/api/github/registration/complete', (route) => {
+    world.writes.push('registration')
+    world.host = {
+      provider: 'github',
+      origin: 'https://github.com',
+      account: '4242',
+      slug: 'rook-synthetic-app',
+    }
+    return route.fulfill({ json: { slug: 'rook-synthetic-app' } })
+  })
+  await page.route('**/api/host/sync', (route) => {
+    world.writes.push('sync')
+    world.repositories = [
+      { id: '1', fullName: 'acme/widgets', installationId: 1, enabled: true, publish: true },
+      {
+        id: '2',
+        fullName: 'acme/a-repository-with-a-rather-long-name',
+        installationId: 1,
+        enabled: true,
+        publish: true,
+      },
+    ]
+    return route.fulfill({ json: world.repositories })
+  })
+  await page.route('**/api/repositories/*', async (route) => {
+    const id = new URL(route.request().url()).pathname.split('/')[3]
+    const enabled = sent(route, 'enabled') === true
+    const publish = sent(route, 'publish') === true
+    world.writes.push(`repository ${id}`)
+    world.repositories = world.repositories.map((r) =>
+      r.id === id ? { ...r, enabled, publish } : r,
+    )
+    await route.fulfill({ json: world.repositories.find((r) => r.id === id) })
+  })
+  await page.route('**/api/providers', async (route) => {
+    world.writes.push('provider')
+    const saved: Provider = {
+      id: 'p1',
+      name: sentText(route, 'name'),
+      baseUrl: sentText(route, 'baseUrl'),
+      model: sentText(route, 'model'),
+      hasKey: sentText(route, 'apiKey') !== '',
+    }
+    world.providers = [saved]
+    await route.fulfill({ json: saved })
+  })
+  await page.route('**/api/providers/*/test', (route) => {
+    world.writes.push('test')
+    return route.fulfill({
+      json: [
+        { name: 'Connects', ok: true },
+        { name: 'Calls tools', ok: true },
+      ],
+    })
+  })
+  return world
+}
+
+const fitsWidth = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+
+/** Tab from the top of the page until `name` has focus, as a keyboard user would. */
+async function tabTo(
+  page: Page,
+  role: 'button' | 'link' | 'combobox' | 'radio',
+  name: string | RegExp,
+) {
+  const target = page.getByRole(role, typeof name === 'string' ? { name, exact: true } : { name })
+  await page.locator('body').focus()
+  for (let i = 0; i < 60; i += 1) {
+    await page.keyboard.press('Tab')
+    if (await target.evaluate((el) => el === document.activeElement)) {
+      return
+    }
+  }
+  throw new Error(`${role} ${name} is not reachable with Tab`)
+}
+
+for (const width of [1440, 390]) {
+  test(`the setup wizard walks from GitHub to a model at ${width}px with the keyboard`, async ({
+    page,
+  }) => {
+    const world = await stubSetup(page)
+    await page.setViewportSize({ width, height: 900 })
+
+    // An empty inbox points at the wizard instead of opening anything by itself.
+    await page.goto(`${baseUrl}/reviews`)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.getByRole('link', { name: 'Set up Rook' }).click()
+    await expect(page.getByRole('heading', { name: 'Connect GitHub' })).toBeVisible()
+    await expect(page.getByText('Pull requests', { exact: true })).toBeVisible()
+    await tabTo(page, 'radio', /^Post reviews/)
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByRole('radio', { name: /Read only/ })).toBeChecked()
+    await expect(page.getByText('Checks', { exact: true })).toHaveCount(0)
+    await tabTo(page, 'button', 'Create App on GitHub')
+    await tabTo(page, 'button', 'Skip')
+    expect(await fitsWidth(page)).toBe(true)
+    expect(world.writes).toEqual([])
+
+    // GitHub sends the browser back with a one-time code.
+    await page.goto(`${baseUrl}/welcome?code=synthetic-code&state=synthetic-state`)
+    await expect(page.getByRole('heading', { name: 'Choose repositories' })).toBeVisible()
+    await expect(page).toHaveURL(/\/welcome\?step=repositories$/)
+    await expect(page.getByText('acme/widgets')).toBeVisible()
+    await tabTo(page, 'combobox', 'Reviews for acme/widgets')
+    await page.keyboard.press('ArrowDown')
+    await page.getByRole('option', { name: 'Manual only' }).click()
+    await expect(page.getByRole('combobox', { name: 'Reviews for acme/widgets' })).toHaveText(
+      /Manual only/,
+    )
+    expect(await fitsWidth(page)).toBe(true)
+    await tabTo(page, 'button', 'Continue')
+    await page.keyboard.press('Enter')
+
+    await expect(page.getByRole('heading', { name: 'Add a model' })).toBeFocused()
+    await tabTo(page, 'button', 'OpenAI')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('textbox', { name: 'Endpoint' })).toHaveValue(
+      'https://api.openai.com/v1',
+    )
+    await page.getByRole('textbox', { name: 'Model' }).fill('synthetic-model')
+    await tabTo(page, 'button', 'Test')
+    await page.keyboard.press('Enter')
+    await expect(page.getByText('The endpoint passed every check.')).toBeVisible()
+    expect(await fitsWidth(page)).toBe(true)
+    await tabTo(page, 'button', 'Continue')
+    await page.keyboard.press('Enter')
+
+    await expect(page.getByRole('heading', { name: 'Rook is ready' })).toBeFocused()
+    await expect(page.getByText('rook-synthetic-app, posting on')).toBeVisible()
+    await expect(page.getByText('1 repository, new pull requests')).toBeVisible()
+    await expect(page.getByText('synthetic-model on api.openai.com')).toBeVisible()
+    await expect(page.getByText('Every 30 seconds')).toBeVisible()
+    await tabTo(page, 'link', 'Review an open pull request')
+    await tabTo(page, 'link', 'Go to inbox')
+    expect(await fitsWidth(page)).toBe(true)
+    expect(world.writes).toEqual(['registration', 'sync', 'repository 1', 'provider', 'test'])
+  })
+}
 
 test('review tab strips have no independent vertical scroll range', async ({ page }) => {
   await stubInbox(page)

@@ -26,8 +26,17 @@ export function looksLikePrivateKey(value: string) {
   return /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+-----END [A-Z ]*PRIVATE KEY-----/.test(value)
 }
 
-export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
+export function GithubConnectForm({
+  onDone,
+  prepare,
+}: {
+  onDone?: () => void
+  /** Runs before connecting, for example to save defaults the first sync should apply. */
+  prepare?: () => Promise<void>
+}) {
   const connect = useConnectHost()
+  const [preparing, setPreparing] = useState(false)
+  const [prepareError, setPrepareError] = useState<string | undefined>()
   const sync = useSyncRepositories()
   const [appId, setAppId] = useState('')
   const [privateKey, setPrivateKey] = useState('')
@@ -46,20 +55,37 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
       return
     }
     setKeyError(undefined)
-    connect.mutate(
-      {
-        provider: 'github',
-        origin: 'https://github.com',
-        account: appId.trim(),
-        credential: privateKey.trim(),
-      },
-      {
-        onSuccess: () => {
-          // The key is on the server now. Do not keep a copy in the browser.
-          setPrivateKey('')
-          setAppId('')
-          sync.mutate(undefined, { onSettled: () => onDone?.() })
+    setPrepareError(undefined)
+    const run = () =>
+      connect.mutate(
+        {
+          provider: 'github',
+          origin: 'https://github.com',
+          account: appId.trim(),
+          credential: privateKey.trim(),
         },
+        {
+          onSuccess: () => {
+            // The key is on the server now. Do not keep a copy in the browser.
+            setPrivateKey('')
+            setAppId('')
+            sync.mutate(undefined, { onSettled: () => onDone?.() })
+          },
+        },
+      )
+    if (!prepare) {
+      run()
+      return
+    }
+    setPreparing(true)
+    prepare().then(
+      () => {
+        setPreparing(false)
+        run()
+      },
+      (error: unknown) => {
+        setPreparing(false)
+        setPrepareError(errorMessage(error))
       },
     )
   }
@@ -74,11 +100,13 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
     })
   }
 
-  const error = connect.isError
-    ? errorMessage(connect.error)
-    : sync.isError
-      ? `Connected, but syncing failed: ${errorMessage(sync.error)}`
-      : undefined
+  const error = prepareError
+    ? prepareError
+    : connect.isError
+      ? errorMessage(connect.error)
+      : sync.isError
+        ? `Connected, but syncing failed: ${errorMessage(sync.error)}`
+        : undefined
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
@@ -135,7 +163,7 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
       </div>
       <FormError>{error}</FormError>
       <SubmitButton
-        pending={connect.isPending || sync.isPending}
+        pending={preparing || connect.isPending || sync.isPending}
         disabled={!appId.trim() || !privateKey.trim()}
       >
         {connect.isPending
@@ -151,9 +179,12 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
 export function RegisterHelp() {
   const register = useStartRegistration()
   const create = (posting: boolean) =>
-    register.mutate(posting, {
-      onSuccess: (form) => submitManifest(form),
-    })
+    register.mutate(
+      { posting },
+      {
+        onSuccess: (form) => submitManifest(form),
+      },
+    )
   return (
     <ol className="m-0 grid list-none gap-4 p-0 text-[0.86rem] leading-snug [counter-reset:step]">
       <Step title="Create the App on GitHub">
@@ -170,7 +201,7 @@ export function RegisterHelp() {
             disabled={register.isPending}
             onClick={() => create(false)}
           >
-            {register.isPending && register.variables === false && <Spinner />}
+            {register.isPending && register.variables?.posting === false && <Spinner />}
             Create read-only App
           </Button>
           <Button
@@ -179,7 +210,7 @@ export function RegisterHelp() {
             disabled={register.isPending}
             onClick={() => create(true)}
           >
-            {register.isPending && register.variables === true && <Spinner />}
+            {register.isPending && register.variables?.posting === true && <Spinner />}
             Create with posting
           </Button>
         </div>

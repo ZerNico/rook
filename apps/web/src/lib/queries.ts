@@ -8,6 +8,7 @@ import type {
   SaveProvider,
   SettingsPatch,
   Setup,
+  StartRegistration,
 } from '@rook/api'
 import { ApiError, rook } from './api'
 
@@ -115,8 +116,8 @@ export function useEnableWebhook() {
 
 export function useStartRegistration() {
   return useMutation({
-    mutationFn: (posting: boolean) =>
-      rook((c) => c.rook.startGithubRegistration({ payload: { posting } })),
+    mutationFn: (input: StartRegistration) =>
+      rook((c) => c.rook.startGithubRegistration({ payload: input })),
   })
 }
 
