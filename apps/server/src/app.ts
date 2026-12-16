@@ -1,5 +1,5 @@
 import { progressPump } from './host-progress'
-import { modelLimitsError } from '@rook/core'
+import { isGithubLogin, modelLimitsError, webhookReachable } from '@rook/core'
 import type {
   AutoContinue,
   ModelLimits,
@@ -151,17 +151,6 @@ export const WEBHOOK_PATH = '/api/github/webhook'
 const MAX_REMEMBERED_DELIVERIES = 1024
 const REGISTRATION_TTL_MS = 60 * 60_000
 
-const isLoopback = (hostname: string) => {
-  const host = hostname.replaceAll(/^\[|\]$/g, '').toLowerCase()
-  return (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === '::1' ||
-    /^127(?:\.\d{1,3}){3}$/.test(host) ||
-    host === '0.0.0.0'
-  )
-}
-
 /**
  * The address the browser used for this request, after the same-origin check accepted it.
  * Only an origin GitHub can reach (HTTPS, not loopback) may receive deliveries.
@@ -187,7 +176,7 @@ export const publicOrigin = (
   return {
     ok: true,
     origin: url.origin,
-    reachable: url.protocol === 'https:' && !isLoopback(url.hostname),
+    reachable: webhookReachable(url.origin),
   }
 }
 
@@ -883,11 +872,19 @@ export const makeRook = (deps: RookDeps) => {
         driver.registrationForm &&
         driver.completeRegistration,
     )
-  const startRegistration = (who: Identity, origin: string | undefined, posting: boolean) =>
+  const startRegistration = (
+    who: Identity,
+    origin: string | undefined,
+    options: { posting: boolean; owner?: string; returnTo?: 'repositories' | 'welcome' },
+  ) =>
     Effect.gen(function* () {
       const driver = registrar()
       if (!driver?.registrationForm) {
         return yield* fail(400, 'Creating an App from Rook isn’t available')
+      }
+      // The owner becomes part of a GitHub address. Only a bare login is accepted.
+      if (options.owner !== undefined && !isGithubLogin(options.owner)) {
+        return yield* fail(400, 'Enter the organization’s GitHub name, like acme-labs')
       }
       const base = publicOrigin(origin)
       if (!base.ok) {
@@ -909,9 +906,10 @@ export const makeRook = (deps: RookDeps) => {
       return {
         ...driver.registrationForm({
           origin: base.origin,
-          redirectUrl: `${base.origin}/repositories`,
+          redirectUrl: `${base.origin}/${options.returnTo === 'welcome' ? 'welcome' : 'repositories'}`,
           ...(hookUrl ? { hookUrl } : null),
-          posting,
+          posting: options.posting,
+          ...(options.owner ? { owner: options.owner } : null),
           state,
         }),
         webhook: Boolean(hookUrl),

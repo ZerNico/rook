@@ -40,6 +40,8 @@ export interface RegistrationOptions {
   redirectUrl: string
   hookUrl?: string
   posting: boolean
+  /** An organization login, already validated. Omitted for the signed-in account. */
+  owner?: string
   state: string
 }
 export const githubInstance = { provider: 'github', origin: 'https://github.com' }
@@ -166,9 +168,16 @@ export function defineHost<C>(
   }
 }
 
-/** GitHub's App manifest flow: POST `manifest` to `url`; GitHub returns `code` and `state`. */
+/**
+ * GitHub's App manifest flow: POST `manifest` to `url`; GitHub returns `code` and `state`.
+ * Organization Apps are created under the organization's settings instead of the user's.
+ */
 const githubRegistration = (options: RegistrationOptions) => ({
-  url: `https://github.com/settings/apps/new?state=${encodeURIComponent(options.state)}`,
+  url: `${
+    options.owner
+      ? `https://github.com/organizations/${encodeURIComponent(options.owner)}/settings/apps/new`
+      : 'https://github.com/settings/apps/new'
+  }?state=${encodeURIComponent(options.state)}`,
   manifest: JSON.stringify(
     appManifest({
       redirectUrl: options.redirectUrl,

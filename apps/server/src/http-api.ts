@@ -260,9 +260,7 @@ const handlers = (deps: ApiDeps) => {
           if (!identity) {
             return yield* Effect.fail(apiFailure(401, 'Sign in required'))
           }
-          return yield* typed(
-            rook.startRegistration(identity, request.headers.origin, payload.posting),
-          )
+          return yield* typed(rook.startRegistration(identity, request.headers.origin, payload))
         }),
       finishGithubRegistration: ({ payload }) =>
         Effect.gen(function* () {

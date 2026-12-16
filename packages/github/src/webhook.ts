@@ -1,5 +1,13 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { WebhookRequest, WebhookVerdict, WebhookWake } from '@rook/core'
+import { appEvents, appPermissions } from '@rook/core'
+import type {
+  AppAccess,
+  AppEvent,
+  AppPermission,
+  WebhookRequest,
+  WebhookVerdict,
+  WebhookWake,
+} from '@rook/core'
 import type { Context } from './context'
 import { GitHubError } from './errors'
 import { assertAppConfig, int, isRec, isSlug, rec } from './validate'
@@ -166,30 +174,25 @@ export interface AppManifest {
   url: string
   redirect_url: string
   public: false
-  default_permissions: Readonly<Record<string, 'read' | 'write'>>
+  default_permissions: Readonly<Partial<Record<AppPermission, AppAccess>>>
   hook_attributes?: { url: string; active: true }
-  default_events?: ReadonlyArray<'pull_request' | 'issue_comment'>
+  default_events?: ReadonlyArray<AppEvent>
 }
 
+/** Permissions and events come from `@rook/core`, which the browser also shows before creating. */
 export function appManifest(options: ManifestOptions): AppManifest {
+  const shape = { posting: options.posting, webhook: Boolean(options.hookUrl) }
   return {
     name: options.name,
     // A neutral homepage. The operator's private hostname never goes on a public page.
     url: 'https://github.com',
     redirect_url: options.redirectUrl,
     public: false,
-    default_permissions: {
-      metadata: 'read',
-      contents: 'read',
-      pull_requests: options.posting ? 'write' : 'read',
-      // Comment events need Issues: read. Rook never writes issues.
-      ...(options.hookUrl ? { issues: 'read' } : null),
-      ...(options.posting ? { checks: 'write' } : null),
-    },
+    default_permissions: appPermissions(shape),
     ...(options.hookUrl
       ? {
           hook_attributes: { url: options.hookUrl, active: true },
-          default_events: ['pull_request', 'issue_comment'],
+          default_events: appEvents(shape),
         }
       : null),
   }

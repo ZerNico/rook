@@ -540,6 +540,58 @@ describe('GitHub App manifest registration', () => {
     ).toBe(401)
   })
 
+  it('creates organization Apps under the organization and returns to the wizard', async () => {
+    const dir = fresh()
+    const running = await launch(dir, newState())
+    const client = await signIn(dir, running.url)
+    const started = await client.post(
+      '/api/github/registration',
+      { posting: false, owner: 'acme-labs', returnTo: 'welcome' },
+      { origin: PUBLIC },
+    )
+    expect(started.status).toBe(200)
+    const action = new URL(started.json.url)
+    expect(action.origin + action.pathname).toBe(
+      'https://github.com/organizations/acme-labs/settings/apps/new',
+    )
+    expect(action.searchParams.get('state')?.length).toBeGreaterThan(20)
+    const manifest = JSON.parse(started.json.manifest)
+    expect(manifest.redirect_url).toBe(`${PUBLIC}/welcome`)
+    expect(manifest.default_permissions).toEqual({
+      metadata: 'read',
+      contents: 'read',
+      pull_requests: 'read',
+      issues: 'read',
+    })
+  })
+
+  it('refuses an owner that is not a bare GitHub login', async () => {
+    const dir = fresh()
+    const running = await launch(dir, newState())
+    const client = await signIn(dir, running.url)
+    for (const owner of [
+      'https://github.com/acme',
+      'acme/../../settings',
+      'evil.example.test',
+      '-acme',
+      'a'.repeat(40),
+      '',
+      'acme labs',
+    ]) {
+      const refused = await client.post('/api/github/registration', { posting: true, owner })
+      expect(refused.status, owner).toBe(400)
+    }
+    for (const returnTo of ['https://evil.example.test', '/reviews', 'settings']) {
+      const refused = await client.post('/api/github/registration', { posting: true, returnTo })
+      expect(refused.status, returnTo).toBe(400)
+    }
+    const unknown = await client.post('/api/github/registration', {
+      posting: true,
+      redirectUrl: 'https://evil.example.test',
+    })
+    expect(unknown.status).toBe(400)
+  })
+
   it('leaves webhooks out when GitHub cannot reach this address', async () => {
     const dir = fresh()
     const running = await launch(dir, newState())

@@ -21,6 +21,7 @@ import {
   PullRequest,
   PullStatus,
 } from '@rook/core/schemas'
+import { GITHUB_LOGIN } from '@rook/core'
 
 // Field-relative messages are safe for the server to expose. Effect's default
 // formatted errors may contain submitted secrets, so never serialize them.
@@ -69,6 +70,18 @@ export const ConnectHost = S.Struct({
 export type ConnectHost = typeof ConnectHost.Type
 export const StartRegistration = S.Struct({
   posting: S.Boolean.annotate({ message: 'must be a boolean' }),
+  /** An organization login. Omitted, the App belongs to the signed-in GitHub account. */
+  owner: S.optionalKey(
+    S.String.annotate(stringMessage).check(
+      S.isPattern(GITHUB_LOGIN, { message: 'must be a GitHub organization name' }),
+    ),
+  ),
+  /** Where GitHub sends the browser back: the setup wizard or the Repositories page (default). */
+  returnTo: S.optionalKey(
+    S.Literals(['repositories', 'welcome']).annotate({
+      message: 'must be repositories or welcome',
+    }),
+  ),
 })
 export type StartRegistration = typeof StartRegistration.Type
 export const FinishRegistration = S.Struct({ code: str(100), state: str(100) })

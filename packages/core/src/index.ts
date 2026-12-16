@@ -9,6 +9,7 @@ export type {
   WebhookWake,
 } from './code-host'
 export * from './model-limits'
+export * from './github-app'
 export { groupWalkthrough, type ChangeGroup } from './walkthrough'
 
 // Derive the domain DTOs without making the CLI load runtime codecs.
