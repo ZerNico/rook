@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/ZerNico/rook/compare/v0.7.0...v0.7.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* clear the Checks warning once GitHub grants the permission ([b278b25](https://github.com/ZerNico/rook/commit/b278b25330de664a2b732222f4656d2fc6136379))
+* **web:** drop the Needs attention group from the inbox ([817d650](https://github.com/ZerNico/rook/commit/817d650d4bf2bcbbc47295b9eb3b9daab5c60ea0))
+
 ## [0.7.0](https://github.com/ZerNico/rook/compare/v0.6.0...v0.7.0) (2026-12-16)
 
 
