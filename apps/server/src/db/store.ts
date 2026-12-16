@@ -1179,13 +1179,31 @@ export const makeStore = Effect.gen(function* () {
                 previousId: old.id,
                 memory: old.memory,
                 walkthrough: old.result.walkthrough,
+                // Bounded detail so the next push can recheck the same failure.
                 issues: [
                   ...old.result.findings,
-                  ...(old.result.followUp?.findings.filter((f) => f.status === 'unconfirmed') ??
-                    []),
+                  ...(old.result.followUp?.findings.filter(
+                    (f) =>
+                      f.status === 'unconfirmed' ||
+                      (f.status === 'still-present' &&
+                        !old.result?.findings.some(
+                          (n) => n.path === f.path && n.title === f.title,
+                        )),
+                  ) ?? []),
                 ]
                   .slice(0, 100)
-                  .map(({ path, line, title }) => ({ path, line, title })),
+                  .map((f) => ({
+                    path: f.path,
+                    line: f.line,
+                    title: f.title,
+                    ...(f.explanation ? { explanation: f.explanation.slice(0, 1200) } : null),
+                    ...(f.failureScenario
+                      ? { failureScenario: f.failureScenario.slice(0, 1200) }
+                      : null),
+                    ...('evidence' in f && Array.isArray(f.evidence)
+                      ? { evidence: f.evidence.slice(0, 4).map((e) => e.slice(0, 300)) }
+                      : null),
+                  })),
               }
             : null),
           findingPaths: Array.from(new Set(old.result.findings.map((f) => f.path))),

@@ -95,6 +95,11 @@ export const FollowUp = S.Struct({
       line: S.Int,
       title: S.String,
       status: S.Literals(['new', 'still-present', 'addressed', 'outdated', 'unconfirmed']),
+      /** Plain words on why Rook could not tell whether an earlier finding was fixed. */
+      reason: optionalString,
+      // Carried so the next push can recheck the same failure. Never sent to GitHub.
+      explanation: optionalString,
+      failureScenario: optionalString,
     }),
   ),
 })

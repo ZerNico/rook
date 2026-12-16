@@ -893,6 +893,44 @@ describe('automatic polling and publication', () => {
     expect(await push(7, 8)).toBeUndefined()
   })
 
+  it('passes bounded detail of earlier findings so a push can recheck them', async () => {
+    const { client, running, state } = await ready()
+    await client.patch('/api/repositories/101', { enabled: true, publish: false })
+    state.reviewImpl = async (input) => {
+      input.onMemory?.({
+        version: 1,
+        head: input.head,
+        scope: 'synthetic',
+        files: [['src/a.ts', 'digest']],
+        links: [],
+        reusable: false,
+      })
+      const value = result(true)
+      return {
+        ...value,
+        findings: value.findings.map((f) => ({
+          ...f,
+          explanation: `${f.explanation} ${'x'.repeat(2000)}`,
+          evidence: ['src/b.ts:10', ...Array.from({ length: 6 }, (_, i) => `src/c.ts:${i + 1}`)],
+        })),
+      }
+    }
+    await Effect.runPromise(running.rook.pollOnce)
+    await drain(running)
+    state.pulls = [pr(5, 3)]
+    await Effect.runPromise(running.rook.pollOnce)
+    await drain(running)
+    const issue = state.reviews.at(-1)?.baseline?.issues?.[0]
+    expect(issue).toMatchObject({
+      path: 'src/a.ts',
+      title: 'Null dereference',
+      failureScenario: 'Missing key crashes caller.',
+    })
+    expect(issue?.explanation?.startsWith('Lookup can return null.')).toBe(true)
+    expect(issue?.explanation).toHaveLength(1200)
+    expect(issue?.evidence).toHaveLength(4)
+  })
+
   it('aborts in-flight inference on a newer head and runs only the latest queued push', async () => {
     const { client, running, state } = await ready()
     await client.patch('/api/repositories/101', { enabled: true, publish: true })

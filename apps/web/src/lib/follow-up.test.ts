@@ -47,9 +47,14 @@ describe('followUpModel', () => {
       'addressed',
     ])
     const help = Object.fromEntries(model!.groups.map((g) => [g.status, g.help]))
-    expect(help['outdated']).toMatch(/can no longer be matched/)
-    expect(help['outdated']).toMatch(/Not confirmed as fixed/)
-    expect(help['unconfirmed']).toMatch(/could not confirm/)
+    expect(help['outdated']).toMatch(/couldn’t match it/)
+    expect(help['outdated']).toMatch(/Check it yourself/)
+    expect(help['unconfirmed']).toBe(
+      'Rook couldn’t tell whether this was fixed. Check it yourself, then resolve the thread on GitHub.',
+    )
+    const labels = Object.fromEntries(model!.groups.map((g) => [g.status, g.label]))
+    expect(labels['unconfirmed']).toBe('Not rechecked')
+    expect(model?.summary).toContain('1 not rechecked')
   })
 
   it('counts only addressed and new findings as settled', () => {

@@ -218,14 +218,14 @@ export function FindingsPanel({
         }
         title={
           carried > 0
-            ? 'No new issues, earlier concerns remain'
+            ? 'No new issues, earlier findings need a look'
             : passOnly
               ? 'No new issues in this pass'
               : 'No issues found'
         }
         sub={
           carried > 0
-            ? `${plural(carried, 'earlier concern')} from the previous review ${carried === 1 ? 'is' : 'are'} not confirmed as fixed. See the follow-up above.`
+            ? `${plural(carried, 'earlier finding')} from the previous review ${carried === 1 ? 'needs' : 'need'} a look. Rook didn’t confirm ${carried === 1 ? 'it was' : 'they were'} fixed. See the follow-up above.`
             : earlier > 0
               ? `Earlier passes in this series reported ${plural(earlier, 'finding')}. Open a previous pass to see ${earlier === 1 ? 'it' : 'them'}.`
               : passOnly

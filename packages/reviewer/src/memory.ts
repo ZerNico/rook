@@ -12,7 +12,9 @@ import { importLinks } from './relationships'
 import type { ImportEdge, Relationships } from './relationships'
 import type { Reader, Snapshot } from './snapshot'
 
-type Issue = Pick<Finding, 'path' | 'line' | 'title'>
+/** An earlier finding. The detail fields are bounded, untrusted text for a recheck. */
+export type Issue = Pick<Finding, 'path' | 'line' | 'title'> &
+  Partial<Pick<Finding, 'explanation' | 'failureScenario' | 'evidence'>>
 /** Private, versioned cache. No source, secrets, prompts or tool outputs. */
 export interface ReviewMemory {
   version: 1
@@ -257,6 +259,9 @@ export const planMemory = (
     return plan
   })
 
+/** Bound on each carried text field of an earlier finding. */
+export const MAX_ISSUE_TEXT = 1200
+
 const normalized = (title: string) =>
   title
     .toLowerCase()
@@ -283,10 +288,17 @@ export function compareFindings(
     }
     records.push({ path, line, title, status: match ? 'still-present' : 'new' })
   }
-  for (const { path, line, title } of pending) {
+  for (const { path, line, title, explanation, failureScenario } of pending) {
     const file = snap.files.find((f) => f.path === path)
     const outdated = complete && (!file || !file.added.has(line))
-    records.push({ path, line, title, status: outdated ? 'outdated' : 'unconfirmed' })
+    records.push({
+      path,
+      line,
+      title,
+      status: outdated ? 'outdated' : 'unconfirmed',
+      ...(explanation ? { explanation: explanation.slice(0, MAX_ISSUE_TEXT) } : null),
+      ...(failureScenario ? { failureScenario: failureScenario.slice(0, MAX_ISSUE_TEXT) } : null),
+    })
   }
   return {
     previousId: previous.id,

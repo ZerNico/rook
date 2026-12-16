@@ -10,7 +10,10 @@ import type { Policy } from './policy'
 export interface Baseline {
   previousId?: string
   memory?: ReviewMemory
-  issues?: ReadonlyArray<Pick<Finding, 'path' | 'line' | 'title'>>
+  issues?: ReadonlyArray<
+    Pick<Finding, 'path' | 'line' | 'title'> &
+      Partial<Pick<Finding, 'explanation' | 'failureScenario' | 'evidence'>>
+  >
   walkthrough?: ReviewResult['walkthrough']
   head: string
   findingPaths: ReadonlyArray<string>

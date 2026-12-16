@@ -48,8 +48,9 @@ export function FollowUpPanel({
         <p className="mt-3 flex max-w-prose items-start gap-1.5 text-[0.84rem] leading-snug text-warning">
           <TriangleAlertIcon aria-hidden className="mt-[3px] size-3.5 shrink-0" />
           <span>
-            {plural(model.unresolved, 'earlier concern')} {model.unresolved === 1 ? 'is' : 'are'}{' '}
-            not confirmed as fixed. This is not a clean result.
+            {plural(model.unresolved, 'earlier finding')}{' '}
+            {model.unresolved === 1 ? 'needs' : 'need'} a look. Rook didn’t confirm{' '}
+            {model.unresolved === 1 ? 'it was' : 'they were'} fixed.
           </span>
         </p>
       )}
@@ -90,6 +91,11 @@ export function FollowUpPanel({
                         <code className="block font-mono text-[0.75rem] text-muted-foreground [overflow-wrap:anywhere]">
                           {f.path}:{f.line}
                         </code>
+                        {f.reason && (
+                          <span className="mt-0.5 block text-[0.8rem] text-muted-foreground [overflow-wrap:anywhere]">
+                            {f.reason}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>

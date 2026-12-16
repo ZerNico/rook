@@ -18,8 +18,8 @@ export const LIFECYCLE_LABEL: Record<LifecycleStatus, string> = {
   new: 'New',
   'still-present': 'Still present',
   addressed: 'Addressed',
-  outdated: 'Outdated',
-  unconfirmed: 'Unconfirmed',
+  outdated: 'Code moved',
+  unconfirmed: 'Not rechecked',
 }
 
 /** What each state means. `unconfirmed` is not `addressed`, and `outdated` is not a fix either. */
@@ -27,8 +27,10 @@ export const LIFECYCLE_HELP: Record<LifecycleStatus, string> = {
   new: 'First reported in this review.',
   'still-present': 'Reported before and found again.',
   addressed: 'Reported before and no longer applies.',
-  outdated: 'Reported before, but the code can no longer be matched. Not confirmed as fixed.',
-  unconfirmed: 'Reported before, but this review could not confirm it either way.',
+  outdated:
+    'Reported before, but that code changed and Rook couldn’t match it. Check it yourself, then resolve the thread on GitHub.',
+  unconfirmed:
+    'Rook couldn’t tell whether this was fixed. Check it yourself, then resolve the thread on GitHub.',
 }
 
 /**
@@ -56,7 +58,7 @@ export interface FollowUpModel {
   /** Earlier concerns not confirmed as fixed. */
   unresolved: number
   total: number
-  /** "2 still present · 1 unconfirmed", the compact line above the details. */
+  /** "2 still present · 1 not rechecked", the compact line above the details. */
   summary: string
 }
 

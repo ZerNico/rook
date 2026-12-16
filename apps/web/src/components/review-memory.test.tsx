@@ -93,7 +93,13 @@ describe('follow-up panel', () => {
       withResult(clean(), {
         findings: [],
         followUp: followUp([
-          { path: 'src/a.ts', line: 3, title: 'Leaks the handle', status: 'unconfirmed' },
+          {
+            path: 'src/a.ts',
+            line: 3,
+            title: 'Leaks the handle',
+            status: 'unconfirmed',
+            reason: 'Rook ran out of review budget before rechecking it.',
+          },
           { path: 'src/b.ts', line: 9, title: 'Race on retry', status: 'outdated' },
           { path: 'src/c.ts', line: 1, title: 'Missing check', status: 'addressed' },
         ]),
@@ -101,19 +107,24 @@ describe('follow-up panel', () => {
     )
     expect(screen.queryByRole('heading', { name: 'No issues found' })).toBeNull()
     expect(
-      screen.getByRole('heading', { name: 'No new issues, earlier concerns remain' }),
+      screen.getByRole('heading', { name: 'No new issues, earlier findings need a look' }),
     ).toBeTruthy()
     const panel = screen.getByRole('region', { name: 'Since the previous review' })
-    expect(panel.textContent).toContain('2 earlier concerns are not confirmed as fixed')
-    expect(panel.textContent).toContain('This is not a clean result')
+    expect(panel.textContent).toContain('2 earlier findings need a look')
+    expect(panel.textContent).toContain('Rook didn’t confirm they were fixed')
 
     // Open by default because something is unresolved; each state keeps its own meaning.
     const unconfirmed = panel.querySelector('[data-lifecycle="unconfirmed"]')!
     expect(unconfirmed.textContent).toContain('Leaks the handle')
     expect(unconfirmed.textContent).toContain('src/a.ts:3')
+    expect(unconfirmed.textContent).toContain('Not rechecked')
+    expect(unconfirmed.textContent).toContain(
+      'Rook couldn’t tell whether this was fixed. Check it yourself, then resolve the thread on GitHub.',
+    )
+    expect(unconfirmed.textContent).toContain('ran out of review budget before rechecking it')
     const outdated = panel.querySelector('[data-lifecycle="outdated"]')!
-    expect(outdated.textContent).toMatch(/can no longer be matched/)
-    expect(outdated.textContent).toMatch(/Not confirmed as fixed/)
+    expect(outdated.textContent).toMatch(/couldn’t match it/)
+    expect(outdated.textContent).toMatch(/resolve the thread on GitHub/)
     expect(panel.querySelector('[data-lifecycle="addressed"]')?.textContent).toContain(
       'Missing check',
     )
@@ -128,7 +139,7 @@ describe('follow-up panel', () => {
     )
     expect(screen.getByRole('heading', { name: 'No issues found' })).toBeTruthy()
     const panel = screen.getByRole('region', { name: 'Since the previous review' })
-    expect(panel.textContent).not.toContain('not confirmed as fixed')
+    expect(panel.textContent).not.toContain('need a look')
   })
 })
 

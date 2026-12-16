@@ -111,7 +111,7 @@ export function rowStatus(r: Review): string {
       }
       const total = findingTotal(r)
       if (total === 0 && hasEarlierConcerns(r)) {
-        return 'Check earlier findings'
+        return 'Recheck earlier finding'
       }
       return total === 0 ? 'No findings' : `${total} ${total === 1 ? 'finding' : 'findings'}`
     }

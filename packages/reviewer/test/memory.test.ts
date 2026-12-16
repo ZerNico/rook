@@ -15,7 +15,10 @@ async function pair(
   second: Record<string, string | null>,
   options: {
     issue?: boolean
-    address?: string
+    /** Answer to the recheck of the earlier finding. */
+    recheck?: { status: string; line: number; quote: string; reason: string; path?: string }
+    /** Read the file with a tool before answering the recheck. */
+    readFirst?: boolean
     repeat?: boolean
   } = {},
 ) {
@@ -58,13 +61,24 @@ async function pair(
     },
   })
   let first = true
+  const rechecks: Array<string> = []
   const provider = await startScriptedProvider((req, i) => {
-    if (req.messages.map(textOf).join('\n').includes('independently verify fixes')) {
+    const system = textOf(req.messages.find((m) => m.role === 'system') ?? { role: 'system' })
+    if (system.includes('You recheck one finding')) {
+      const tools = req.messages.filter((m) => m.role === 'assistant' && m.tool_calls).length
+      rechecks.push(req.messages.map(textOf).join('\n'))
+      if (!req.response_format && options.readFirst && tools === 0) {
+        return { toolCalls: [{ name: 'readFile', arguments: { path: 'src/store.ts' } }] }
+      }
       return {
         content: JSON.stringify({
-          addressed: options.address
-            ? [{ id: 0, line: 1, quote: options.address, reason: 'Handled missing names.' }]
-            : [],
+          path: 'src/store.ts',
+          ...(options.recheck ?? {
+            status: 'unknown',
+            line: 0,
+            quote: '',
+            reason: 'The evidence was inconclusive.',
+          }),
         }),
       }
     }
@@ -101,6 +115,7 @@ async function pair(
   const run = async (
     over: Partial<typeof input & { baseline: Baseline }> = {},
     pathFilters?: Array<string>,
+    budget?: { maxVerifications: number },
   ) => {
     const value = await runEffect(
       reviewWith(
@@ -113,7 +128,7 @@ async function pair(
             diff = c.diff
           },
         },
-        { pathFilters, onCheckpoint: (c) => cursors.push(c) },
+        { pathFilters, onCheckpoint: (c) => cursors.push(c), ...(budget ? { budget } : null) },
       ),
     )
     return {
@@ -123,7 +138,7 @@ async function pair(
       prompt: provider.requests[start].messages.map(textOf).join('\n'),
     }
   }
-  return { run, baseline, memories, provider }
+  return { run, baseline, memories, provider, rechecks }
 }
 const updated = "export const getName = () => 'guest'"
 const push = { 'src/store.ts': updated + '\n' }
@@ -205,17 +220,96 @@ describe('review memory', () => {
   it.each([
     [updated, 'addressed'],
     ['invented', 'unconfirmed'],
-    [undefined, 'unconfirmed'],
   ] as const)(
     'checks a proposed resolution against exact current code (%s)',
-    async (address, status) => {
-      const { run } = await pair(push, { issue: true, address })
+    async (quote, status) => {
+      const { run } = await pair(push, {
+        issue: true,
+        recheck: { status: 'addressed', line: 1, quote, reason: 'Handled missing names.' },
+      })
       const { value } = await run()
       expect(value.findings).toEqual([])
       expect(value.followUp?.findings).toMatchObject([{ path: 'src/store.ts', status }])
+      if (status === 'unconfirmed') {
+        expect(value.followUp?.findings[0]?.reason).toBe(
+          'The recheck pointed at code that isn’t in the current file.',
+        )
+      }
       expect(value.diagnostics?.stages.verification.requests).toBe(1)
     },
   )
+  it('reads the file and confirms a fix that landed away from the original line', async () => {
+    const fixed = 'export const getName = () => lookup() ?? fallbackName'
+    const { run, rechecks } = await pair(
+      {
+        'src/store.ts': [
+          '// Names come from the directory. Keep this file small.',
+          'const fallbackName = "guest"',
+          'const lookup = (): string | null => null',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          fixed,
+          '',
+        ].join('\n'),
+      },
+      {
+        issue: true,
+        readFirst: true,
+        recheck: { status: 'addressed', line: 16, quote: fixed, reason: 'Falls back to a name.' },
+      },
+    )
+    const { value } = await run()
+    expect(value.followUp?.findings).toMatchObject([{ path: 'src/store.ts', status: 'addressed' }])
+    expect(value.followUp?.findings[0]?.reason).toBeUndefined()
+    // The verifier saw the whole earlier finding and this file's changes since that review.
+    const first = rechecks[0] ?? ''
+    expect(first).toContain('No name returned')
+    expect(first).toContain('Caller dereferences the result.')
+    expect(first).toContain('src/store.ts:1 returns null')
+    expect(first).toContain(`+${fixed}`)
+    // It read the current file through the read-only tool before answering.
+    expect(rechecks.at(-1)).toContain(fixed)
+    expect(value.diagnostics?.stages.verification.toolCalls).toBeGreaterThanOrEqual(1)
+  })
+  it('reports a finding the recheck shows is still there', async () => {
+    const broken = 'export const getName = () => null // renamed nothing'
+    const { run } = await pair(
+      { 'src/store.ts': `${broken}\n` },
+      {
+        issue: true,
+        recheck: { status: 'still-present', line: 1, quote: broken, reason: 'Still returns null.' },
+      },
+    )
+    const { value } = await run()
+    expect(value.followUp?.findings).toMatchObject([
+      { path: 'src/store.ts', status: 'still-present', line: 1 },
+    ])
+  })
+  it('keeps an inconclusive recheck unconfirmed with its reason', async () => {
+    const { run } = await pair(push, { issue: true })
+    const { value } = await run()
+    expect(value.followUp?.findings).toMatchObject([
+      { status: 'unconfirmed', reason: 'The evidence was inconclusive.' },
+    ])
+  })
+  it('records why no recheck ran when no budget was left', async () => {
+    const { run, rechecks } = await pair(push, { issue: true })
+    const { value } = await run({}, undefined, { maxVerifications: 0 })
+    expect(rechecks).toEqual([])
+    expect(value.followUp?.findings).toMatchObject([
+      { status: 'unconfirmed', reason: 'Rook ran out of review budget before rechecking it.' },
+    ])
+  })
   it('distinguishes a vanished anchor from a verified fix', async () => {
     const { run } = await pair({ 'src/store.ts': null }, { issue: true })
     const { value } = await run()
