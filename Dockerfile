@@ -1,4 +1,7 @@
-FROM node:24-bookworm-slim AS base
+# Docker's official Node image, served from AWS's public mirror of Docker Hub
+# and pinned by digest. Shared CI runners often get refused by Docker Hub, and
+# the digest guarantees the same image whichever registry serves it.
+FROM public.ecr.aws/docker/library/node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
