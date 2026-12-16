@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.7.0](https://github.com/ZerNico/rook/compare/v0.6.0...v0.7.0) (2026-12-16)
+
+
+### Features
+
+* group the high-level summary into release notes ([931a012](https://github.com/ZerNico/rook/commit/931a01248506cac14dce51f72ce66ac0a1d531b7))
+* let the operator skip pull requests by author or title ([f003adc](https://github.com/ZerNico/rook/commit/f003adc1ea75f0f1ecb80d284e165d194ef96d4d))
+* skip automatic reviews from the PR description ([2537138](https://github.com/ZerNico/rook/commit/25371386c695d847eb6baa8760e7e2d3adca94a2))
+* **web:** redesign Repositories as a list beside one repository ([fdb16b3](https://github.com/ZerNico/rook/commit/fdb16b3c893973134dc140381e6d9aece3dccfe9))
+
+
+### Bug Fixes
+
+* **github:** recheck a missing checks permission before giving up ([4693b90](https://github.com/ZerNico/rook/commit/4693b90e8d4475995a8b8644b11c3e74f7ea7cd1))
+* **web:** return from new review, honest setup summary, one set of terms ([6cee2c1](https://github.com/ZerNico/rook/commit/6cee2c1da9fb424f636a262c18d23e1ebb44558b))
+* **web:** shorten the connection banner ([540c33e](https://github.com/ZerNico/rook/commit/540c33ed7ce1194651b49e8f602b6deb2f8fbaf0))
+
 ## [0.6.0](https://github.com/ZerNico/rook/compare/v0.5.0...v0.6.0) (2026-12-16)
 
 
