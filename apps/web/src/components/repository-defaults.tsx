@@ -21,7 +21,7 @@ const MODE_NOTES: Record<Mode, string> = {
 }
 
 /** Settings given to a repository the first time a sync finds it. Existing ones keep theirs. */
-export function RepositoryDefaults() {
+export function RepositoryDefaults({ bare = false }: { bare?: boolean } = {}) {
   const query = useQuery(repositoryDefaultsQuery)
   const save = useSaveRepositoryDefaults()
   const [confirmPublish, setConfirmPublish] = useState(false)
@@ -56,8 +56,9 @@ export function RepositoryDefaults() {
     }
   }
 
+  const Frame = bare ? 'div' : SheetCard
   return (
-    <SheetCard>
+    <Frame>
       <div className="grid gap-5 sm:grid-cols-2">
         <SelectField
           label="Review mode"
@@ -107,6 +108,6 @@ export function RepositoryDefaults() {
           <li>Your GitHub App needs write access to pull requests.</li>
         </ul>
       </ConfirmDialog>
-    </SheetCard>
+    </Frame>
   )
 }

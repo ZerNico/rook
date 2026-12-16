@@ -59,12 +59,13 @@ describe('parsePathFilters', () => {
 })
 
 describe('PathFiltersDialog', () => {
-  it('explains the syntax and that built-ins and .coderabbit.yaml still apply', () => {
+  it('explains the syntax and that built-ins and repository filters still apply', () => {
     open()
     const dialog = screen.getByRole('dialog', { hidden: true })
     expect(within(dialog).getByText(/path_filters/)).toBeTruthy()
     expect(within(dialog).getByText(/built-in exclusions/i)).toBeTruthy()
-    expect(within(dialog).getByText(/\.coderabbit\.yaml/)).toBeTruthy()
+    expect(within(dialog).getByText(/the repository’s own filters still apply/)).toBeTruthy()
+    expect(dialog.textContent).not.toContain('.coderabbit.yaml')
     expect(within(dialog).getByText(/only narrow what Rook reads/)).toBeTruthy()
   })
 

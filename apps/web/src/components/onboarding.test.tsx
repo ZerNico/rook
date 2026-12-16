@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import type { RouterHistory } from '@tanstack/react-router'
@@ -249,12 +249,13 @@ describe('Repositories: adding repositories', () => {
 describe('Repositories: instant updates', () => {
   it('turns them on and then explains the steps left on GitHub', async () => {
     const { state } = mount('/repositories', { repositories: [widgets] })
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn on instant updates' }))
+    expect(await screen.findByText('Rook checks GitHub every 30 seconds.')).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up instant updates' }))
     await waitFor(() => expect(state.calls.some((c) => c.url === '/api/host/webhook')).toBe(true))
     expect(await screen.findByText(/Waiting for the first update from GitHub/)).toBeTruthy()
     const settings = screen.getByRole('link', { name: 'App settings on GitHub' })
     expect(settings.getAttribute('href')).toBe('https://github.com/settings/apps/rook-app')
-    expect(screen.getByText(/tick Active and save/)).toBeTruthy()
+    expect(screen.getByText(/tick Active under Webhook/)).toBeTruthy()
     expect(screen.getByText(/Pull request and Issue comment/)).toBeTruthy()
     expect(screen.getByText('https://rook.example.test/api/github/webhook')).toBeTruthy()
   })
@@ -269,7 +270,7 @@ describe('Repositories: instant updates', () => {
         },
       }),
     })
-    expect(await screen.findByText(/Instant updates are working/)).toBeTruthy()
+    expect(await screen.findByText(/Last update from GitHub/)).toBeTruthy()
     expect(screen.queryByText(/tick Active/)).toBeNull()
     cleanup()
     mount('/repositories', {
@@ -277,27 +278,34 @@ describe('Repositories: instant updates', () => {
       webhookError:
         'GitHub sends updates only over HTTPS. Open Rook at its HTTPS address and try again.',
     })
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn on instant updates' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up instant updates' }))
     expect(await screen.findByText(/GitHub sends updates only over HTTPS/)).toBeTruthy()
   })
 })
 
 describe('Repositories: status check permission', () => {
-  it('warns next to the switch when GitHub refused a check', async () => {
+  it('explains it once above the workspace and marks the switch', async () => {
     mount('/repositories', { repositories: [widgets], status: status({ checksDenied: true }) })
-    const note = await screen.findByText(/GitHub didn’t let Rook create a status check/)
-    expect(note.textContent).toContain('Checks permission (Read and write)')
-    const link = screen.getByRole('link', { name: 'Open App permissions' })
+    const note = await screen.findByRole('note')
+    expect(note.textContent).toContain('GitHub blocked a status check.')
+    expect(note.textContent).toContain('read and write access to Checks')
+    const link = within(note).getByRole('link', { name: 'Open app permissions' })
     expect(link.getAttribute('href')).toBe('https://github.com/settings/apps/rook-app/permissions')
+    expect(screen.getAllByText('Permission needed')).toHaveLength(1)
   })
 
-  it('stays quiet when the check switch is off or nothing was refused', async () => {
+  it('shows no label when the check switch is off, and nothing when nothing was refused', async () => {
     mount('/repositories', {
       repositories: [{ ...widgets, progressChecks: false }],
       status: status({ checksDenied: true }),
     })
-    await screen.findByText('acme/widgets')
-    expect(screen.queryByText(/didn’t let Rook create a status check/)).toBeNull()
+    await screen.findByRole('group', { name: 'Settings for acme/widgets' })
+    expect(screen.queryByText('Permission needed')).toBeNull()
+    cleanup()
+    mount('/repositories', { repositories: [widgets] })
+    await screen.findByRole('group', { name: 'Settings for acme/widgets' })
+    expect(screen.queryByRole('note')).toBeNull()
+    expect(screen.queryByText('Permission needed')).toBeNull()
   })
 })
 

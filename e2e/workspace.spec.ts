@@ -163,7 +163,14 @@ test('repository onboarding fits a phone in both color schemes', async ({ page }
       'href',
       'https://github.com/apps/rook-synthetic-app/installations/new',
     )
-    await expect(page.getByText(/didn’t let Rook create a status check/)).toBeVisible()
+    await expect(page.getByText('GitHub blocked a status check.')).toBeVisible()
+    await page.getByRole('link', { name: /acme\/widgets/ }).click()
+    await expect(page.getByText('Permission needed')).toBeVisible()
+    await expect(page.getByText('GitHub blocked a status check.')).toBeHidden()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true)
+    await page.getByRole('link', { name: 'Back to repositories' }).click()
     await expect(page.getByText(/Waiting for the first update from GitHub/)).toBeVisible()
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
@@ -905,6 +912,9 @@ test('repository history searches older reviews and preserves the query on retur
           : { items: [latest], next: latest.id },
     })
   })
+  await page.route('**/api/repository-defaults', (route) =>
+    route.fulfill({ json: { mode: 'manual', summary: 'comment' } }),
+  )
   const unauthorized: Array<string> = []
   page.on('response', (r) => {
     if (r.status() === 401) {
@@ -1233,6 +1243,9 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
     installationId: 1,
   }))
   const changes: Array<{ id: string; enabled: boolean; publish: boolean }> = []
+  await page.route('**/api/repository-defaults', (route) =>
+    route.fulfill({ json: { mode: 'manual', summary: 'comment' } }),
+  )
   await page.route('**/api/status', (route) =>
     route.fulfill({
       json: {
@@ -1306,21 +1319,23 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
   await expect(
     page.getByRole('switch', { name: 'Progress comment for orbit/client' }),
   ).toBeChecked()
-  await expect(page.getByRole('switch', { name: 'Status check for orbit/server' })).toBeChecked()
+  // Only the open repository's settings are on screen.
+  await expect(page.getByRole('switch', { name: 'Status check for orbit/server' })).toHaveCount(0)
   expect(changes).toEqual([])
-  await page.getByRole('button', { name: 'Edit target branches for orbit/client' }).click()
-  await page.getByRole('combobox', { name: 'Follow' }).click()
+  await page.getByRole('combobox', { name: 'Target branches for orbit/client' }).click()
   await page.getByRole('option', { name: 'Default branch and patterns' }).click()
   await page.getByRole('textbox', { name: 'Branch patterns' }).fill('^release/.*$')
   await page.getByRole('button', { name: 'Save branches' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByText('Default branch + 1 pattern', { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Edit branch patterns for orbit/client' }),
+  ).toContainText('1 pattern')
   expect(changes).toEqual([])
   await page.getByRole('button', { name: 'Edit path filters for orbit/client' }).click()
   await page.getByRole('textbox', { name: 'Patterns' }).fill('src/**\n!src/generated/**')
   await page.getByRole('button', { name: 'Save filters' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByText(/2 path filters/).first()).toBeVisible()
+  await expect(page.getByText('2 filters', { exact: true })).toBeVisible()
   const mode = page.getByRole('combobox', { name: 'Reviews for orbit/client' })
   const summary = page
     .getByRole('group', { name: 'Settings for orbit/client' })
@@ -1353,9 +1368,14 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
   await expect(dialog).not.toContainText('a status check and')
   await dialog.getByRole('button', { name: 'Allow posting' }).click()
   await expect(mode).toContainText('Automatic · Publish')
+  const list = page.getByRole('list', { name: 'Repositories' })
+  await expect(list.getByRole('link').first()).toContainText('Automatic · Publish to GitHub')
+  await list.getByRole('link', { name: /orbit\/server/ }).click()
+  await expect(page).toHaveURL(/repo=server/)
   await expect(page.getByRole('combobox', { name: 'Reviews for orbit/server' })).toContainText(
     'Manual only',
   )
+  await list.getByRole('link', { name: /orbit\/client/ }).click()
   await mode.click()
   await page.getByRole('option', { name: /^Manual only/ }).click()
   await expect(mode).toContainText('Manual only')
@@ -1363,10 +1383,21 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
     { id: 'client', enabled: true, publish: true },
     { id: 'client', enabled: false, publish: false },
   ])
+  // A phone shows the list, then one repository, and back restores the search.
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${baseUrl}/repositories?q=orbit`)
+  await expect(page.getByLabel('Filter repositories')).toHaveValue('orbit')
+  await expect(page.getByRole('group', { name: /^Settings for/ })).toBeHidden()
+  await page.getByRole('link', { name: /orbit\/server/ }).click()
   const rowAction = page.getByRole('link', { name: 'New review for orbit/server' })
-  await rowAction.scrollIntoViewIfNeeded()
   await expect(rowAction).toBeInViewport({ ratio: 1 })
+  await expect(page.getByLabel('Filter repositories')).toBeHidden()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  )
+  await page.getByRole('link', { name: 'Back to repositories' }).click()
+  await expect(page.getByLabel('Filter repositories')).toHaveValue('orbit')
+  await expect(page.getByRole('group', { name: /^Settings for/ })).toBeHidden()
   await page.getByRole('button', { name: 'Navigation menu' }).click()
   await page.getByRole('menuitem', { name: 'Providers' }).click()
   await expect(page.getByRole('heading', { name: 'Providers', exact: true })).toBeVisible()

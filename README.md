@@ -72,7 +72,7 @@ After you create the administrator, Rook opens a four-step setup at `/welcome`. 
 
 When you switch from **Manual only** to either automatic mode, Rook follows PRs **opened after that point**, including later pushes to those PRs. It does not process a backlog, even on restart. A push to a previously open PR does not opt it in. Switching between private and publishing modes keeps the cutoff. Repositories already enabled before this feature keep following existing PRs until you disable and re-enable them. Drafts and forks stay manual-only.
 
-**Target branches** defaults to the repository’s actual default branch plus `reviews.auto_review.base_branches` from the trusted target. Choose **Default branch only**, **All branches** or **Default branch and patterns** to override just the branch list. Patterns are unanchored, case-sensitive RE2 expressions, not file globs. Use `^release/.*$` to add release branches or `.*` for all. Up to 32 simple patterns of 256 characters each are supported. Missing creation or default-branch metadata cannot qualify a PR for a new automatic subscription.
+**Target branches** defaults to **Follow repository rules**: the repository’s actual default branch plus `reviews.auto_review.base_branches` from the trusted target. Choose **Default branch only**, **All branches** or **Default branch and patterns** to override just the branch list. Patterns are unanchored, case-sensitive RE2 expressions, not file globs. Use `^release/.*$` to add release branches or `.*` for all. Up to 32 simple patterns of 256 characters each are supported. Missing creation or default-branch metadata cannot qualify a PR for a new automatic subscription.
 
 ```yaml
 reviews:
@@ -108,7 +108,7 @@ The publisher checks the live head and base, updates the bot's existing summary 
 
 ### Where summaries go
 
-**New repositories default to PR description.** Existing repositories keep their saved placement. Connecting a repository does not enable automatic reviews or posting. Under **Repositories → Summary placement**, choose **Walkthrough comment** to keep the summary out of the PR description, or **Disabled** to omit the high-level summary without removing the walkthrough or findings.
+**New repositories default to PR description.** Existing repositories keep their saved placement. Connecting a repository does not enable automatic reviews or posting. Under **Repositories → Summary placement**, choose **Walkthrough comment** to keep the summary out of the PR description, or **No summary** to omit the high-level summary without removing the walkthrough or findings.
 
 On publication, Rook appends a signed summary section to the description, or updates its own intact section. To choose the spot, put `@rook summary` (or CodeRabbit’s `@coderabbitai summary`, or your `high_level_summary_placeholder`) on its own line. Rook replaces that line once and updates the section in place afterwards. The walkthrough, coverage and review outcome stay in a bot comment. GitHub preview shows the two separately. Turning the option off leaves existing descriptions alone.
 
@@ -121,7 +121,7 @@ Trusted CodeRabbit settings can restrict this behavior. In V2, `reviews.high_lev
 Polling every 30 seconds stays the source of truth and the fallback. With a webhook, GitHub tells Rook about a push or comment right away and the check appears within seconds. A delivery only makes Rook look at that repository sooner. Rook still reads pull request state, commands and permissions through the GitHub API and ignores what the payload says.
 
 - **New App:** an App created from Rook at a public HTTPS address already has its webhook, secret and events set up.
-- **Existing App:** open Rook at its public HTTPS address, go to **Repositories → Instant updates** and choose **Turn on instant updates**. Rook generates a secret and points the App’s webhook at `https://<your-rook>/api/github/webhook`. GitHub’s API can’t switch the webhook on or pick events, so then open the App settings on GitHub, tick **Active** under Webhook, and subscribe to **Pull request** and **Issue comment** (GitHub may ask for Issues read first). Rook shows the time of the first delivery once it arrives.
+- **Existing App:** open Rook at its public HTTPS address, go to **Repositories → Instant updates** and choose **Set up instant updates**. Rook generates a secret and points the App’s webhook at `https://<your-rook>/api/github/webhook`. GitHub’s API can’t switch the webhook on or pick events, so then open the App settings on GitHub, tick **Active** under Webhook, and subscribe to **Pull request** and **Issue comment** (GitHub may ask for Issues read first). Rook shows the time of the first delivery once it arrives.
 
 Deliveries are verified with `X-Hub-Signature-256` against a secret only Rook and GitHub know. Unsigned, wrongly signed and oversized deliveries get a bare 401 or 413. Loopback and plain HTTP addresses are refused because GitHub can’t deliver to them.
 

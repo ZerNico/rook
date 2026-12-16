@@ -21,7 +21,7 @@ export function skipSummary(repo: Pick<Repository, 'skipAuthors' | 'skipTitleKey
   const authors = repo.skipAuthors?.length ?? 0
   const keywords = repo.skipTitleKeywords?.length ?? 0
   if (!authors && !keywords) {
-    return 'None'
+    return 'Nothing skipped'
   }
   return [
     authors ? plural(authors, 'author') : '',

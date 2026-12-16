@@ -1,41 +1,57 @@
 import { connectedHost } from '../../lib/code-host'
-import { useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import type { Repository } from '@rook/core'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@ui-sdk/react/menu'
 import {
+  ArrowLeftIcon,
   BookMarkedIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CircleCheckIcon,
   ExternalLinkIcon,
   GitPullRequestIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  TriangleAlertIcon,
   ZapIcon,
 } from 'lucide-react'
-import { PageBody, PageHeader } from '../../components/shell'
 import { GithubConnectForm, RegisterHelp } from '../../components/github-connect'
 import { ConfirmDialog } from '../../components/confirm-dialog'
 import { ErrorPanel } from '../../components/route-states'
 import { Dialog, DialogTitle, DialogContent, DialogDescription } from '../../components/ui/dialog'
 import { PathFiltersDialog } from '../../components/path-filters'
-import { BaseBranchesDialog, branchSummary } from '../../components/base-branches'
+import {
+  BRANCH_CHOICES,
+  BRANCH_NOTES,
+  BranchPatternsDialog,
+  branchChoice,
+  branchesFor,
+  patternSummary,
+} from '../../components/base-branches'
+import type { BranchChoice } from '../../components/base-branches'
 import { SkipRulesDialog, skipSummary } from '../../components/skip-rules'
 import {
   ProgressControls,
   progressChoices,
   progressSummary,
 } from '../../components/progress-controls'
-import { SelectField } from '../../components/select-field'
-import { MODES, SUMMARIES, SUMMARY_NOTES } from '../../components/repository-options'
-import type { Mode, Summary } from '../../components/repository-options'
+import { RepositoryDefaults } from '../../components/repository-defaults'
 import {
-  RowBadge,
-  Sheet,
-  SheetCard,
-  SheetEmpty,
-  SheetSection,
-} from '../../components/settings-sheet'
+  MODES,
+  MODE_SHORT,
+  SUMMARIES,
+  SUMMARY_NOTES,
+  SUMMARY_SHORT,
+  modeOf,
+  summaryOf,
+} from '../../components/repository-options'
+import type { Mode, Summary } from '../../components/repository-options'
+import { SheetCard, SheetEmpty } from '../../components/settings-sheet'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Skeleton } from '../../components/ui/skeleton'
@@ -50,9 +66,11 @@ import { Spinner } from '../../components/ui/spinner'
 import { errorMessage } from '../../lib/api'
 import { FormError } from '../../components/form'
 import {
+  repositoryDefaultsQuery,
   statusQuery,
   useEnableWebhook,
   usePatchRepository,
+  useSetBaseBranches,
   useSetDescriptionSummary,
   useSetRepositoryProgress,
   useSyncRepositories,
@@ -61,17 +79,24 @@ import { useRegistrationReturn } from '../../lib/registration'
 import { useOnReturn } from '../../lib/return-sync'
 import { searchString } from '../../lib/search'
 import { useSnapshot } from '../../lib/use-snapshot'
+import { cn } from '../../lib/utils'
 
 /** GitHub returns from App registration with a one-time code and Rook's state. */
-interface RegistrationReturn {
+interface RepositoriesSearch {
   code?: string
   state?: string
+  /** The repository whose settings are open. On a phone, its settings replace the list. */
+  repo?: string
+  /** The list filter, kept while moving between the list and one repository. */
+  q?: string
 }
 
 export const Route = createFileRoute('/_app/repositories')({
-  validateSearch: (s: unknown): RegistrationReturn => ({
+  validateSearch: (s: unknown): RepositoriesSearch => ({
     code: searchString(s, 'code')?.slice(0, 100),
     state: searchString(s, 'state')?.slice(0, 100),
+    repo: searchString(s, 'repo')?.slice(0, 200),
+    q: searchString(s, 'q')?.slice(0, 200) || undefined,
   }),
   component: RepositoriesPage,
 })
@@ -79,15 +104,23 @@ export const Route = createFileRoute('/_app/repositories')({
 /** GitHub's App settings page for a personal App. Organization Apps live under the org. */
 const appSettingsUrl = (slug: string) => `https://github.com/settings/apps/${slug}`
 
+/** The phone layout shows one screen at a time. Matches Tailwind's `md` breakpoint. */
+const isPhone = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(max-width: 767px)').matches
+
+/** Where the phone list was scrolled to before a repository opened, per tab. */
+let listScroll: number | undefined
+
 function RepositoriesPage() {
-  const [manage, setManage] = useState<'credentials' | 'register'>()
   const status = useQuery(statusQuery)
   const snapshot = useSnapshot()
   const sync = useSyncRepositories()
-  const [query, setQuery] = useState('')
   const host = connectedHost(status.data)
   const search = Route.useSearch()
   const navigate = useNavigate()
+  const scroller = useRef<HTMLDivElement>(null)
   const registration = useRegistrationReturn(
     search,
     () => void navigate({ to: '/repositories', search: {}, replace: true }),
@@ -100,48 +133,71 @@ function RepositoriesPage() {
     }
   })
   const repos = snapshot.data?.repositories ?? []
+  const query = search.q ?? ''
   const needle = query.trim().toLowerCase()
   const shown = needle ? repos.filter((r) => r.fullName.toLowerCase().includes(needle)) : repos
+  const opened = search.repo ? repos.find((r) => r.id === search.repo) : undefined
+  const selected = opened ?? shown[0]
+  const checksDenied = Boolean(status.data?.host?.checksDenied && host?.github)
+
+  // Coming back to the phone list restores where it was. Opening a repository starts at the top.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || !isPhone()) {
+      return
+    }
+    if (search.repo) {
+      el.scrollTop = 0
+    } else if (listScroll !== undefined) {
+      el.scrollTop = listScroll
+      listScroll = undefined
+    }
+  }, [search.repo])
+
+  const header = (
+    <header
+      className={cn(
+        'mx-auto flex w-full max-w-[1140px] flex-wrap items-end justify-between gap-x-6 gap-y-4 px-4 pt-5 pb-5 sm:px-8 sm:pt-12 sm:pb-6',
+        search.repo && 'max-md:hidden',
+      )}
+    >
+      <div className="min-w-0 flex-1 basis-full sm:basis-72">
+        <h1 className="text-[1.75rem] leading-tight font-semibold tracking-[-0.04em] sm:text-[2rem]">
+          Repositories
+        </h1>
+        {host && <DefaultsLine />}
+      </div>
+      {host && (
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto [&>*]:max-sm:h-11 [&>*]:max-sm:flex-1">
+          <Button variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending}>
+            {sync.isPending ? <Spinner /> : <RefreshCwIcon data-icon="inline-start" />}
+            Sync from {host.label}
+          </Button>
+          {host.github && (
+            <Button
+              variant="outline"
+              onClick={syncOnReturn}
+              render={
+                <a
+                  href={`https://github.com/apps/${host.slug}/installations/new`}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                />
+              }
+            >
+              <PlusIcon data-icon="inline-start" />
+              Add repositories
+            </Button>
+          )}
+        </div>
+      )}
+    </header>
+  )
 
   return (
-    <div className="h-full overflow-y-auto">
-      <PageHeader
-        title="Repositories"
-        description="Choose which repositories to review and where to post."
-        actions={
-          host && (
-            <div className="flex flex-wrap gap-2">
-              {host.github && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={syncOnReturn}
-                  render={
-                    <a
-                      href={`https://github.com/apps/${host.slug}/installations/new`}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                    />
-                  }
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  Add repositories
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => sync.mutate()}
-                disabled={sync.isPending}
-              >
-                {sync.isPending ? <Spinner /> : <RefreshCwIcon data-icon="inline-start" />}
-                Sync from {host.label}
-              </Button>
-            </div>
-          )
-        }
-      />
-      <PageBody>
+    <div ref={scroller} className="h-full overflow-y-auto">
+      {header}
+      <div className="mx-auto w-full max-w-[1140px] px-4 pb-16 sm:px-8">
         {registration.pending && (
           <p role="status" className="mb-4 flex items-center gap-2 text-[0.86rem]">
             <Spinner />
@@ -178,145 +234,415 @@ function RepositoriesPage() {
                 {errorMessage(sync.error)}
               </p>
             )}
+            {checksDenied && host.github && (
+              <div
+                role="note"
+                className={cn(
+                  'mb-5 flex flex-col gap-2 rounded-[10px] border border-warning/35 bg-warning/10 px-4 py-3 text-[0.84rem] leading-snug text-warning sm:flex-row sm:items-center sm:gap-3',
+                  search.repo && 'max-md:hidden',
+                )}
+              >
+                <TriangleAlertIcon aria-hidden className="hidden size-[18px] shrink-0 sm:block" />
+                <p className="min-w-0 flex-1">
+                  <strong className="font-semibold">GitHub blocked a status check.</strong> Give the
+                  app read and write access to Checks, then approve the change on the installation.
+                </p>
+                <a
+                  className="inline-flex shrink-0 items-center gap-1 font-medium underline underline-offset-3"
+                  href={`${appSettingsUrl(host.slug)}/permissions`}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  Open app permissions
+                  <ExternalLinkIcon aria-hidden className="size-3.5" />
+                </a>
+              </div>
+            )}
             {snapshot.isPending ? (
               <Skeleton className="h-48 w-full rounded-[13px]" />
             ) : snapshot.isError && !snapshot.data ? (
               <ErrorPanel error={snapshot.error} onRetry={() => void snapshot.refetch()} />
-            ) : repos.length === 0 ? (
-              <SheetEmpty icon={BookMarkedIcon} title="No repositories yet">
-                {host.github
-                  ? 'Choose Add repositories to install your GitHub App on the repositories you want reviewed. Rook syncs when you come back.'
-                  : 'Grant access to a repository, then sync.'}
-              </SheetEmpty>
             ) : (
-              <>
-                <div className="mb-4 flex items-center justify-between gap-3">
-                  <div className="relative w-full max-w-[19.5rem]">
-                    <SearchIcon
-                      aria-hidden
-                      className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <Input
-                      type="search"
-                      aria-label="Filter repositories"
-                      placeholder="Filter repositories"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      className="h-9 bg-card pl-8"
-                    />
-                  </div>
-                  <p
-                    role="status"
-                    className="shrink-0 text-[0.82rem] text-muted-foreground tabular-nums"
-                  >
-                    {needle
-                      ? `${shown.length} of ${repos.length} shown`
-                      : `${repos.length} connected`}
-                  </p>
-                </div>
-                {shown.length === 0 ? (
-                  <p className="rounded-[13px] border border-border bg-card px-6 py-9 text-center text-[0.9rem] text-muted-foreground">
-                    No matching repositories.
-                  </p>
-                ) : (
-                  <Sheet aria-label="Repositories">
-                    {shown.map((r) => (
-                      <RepoRow
-                        key={r.id}
-                        repo={r}
-                        checksDenied={
-                          status.data?.host?.checksDenied && host.github
-                            ? appSettingsUrl(host.slug)
-                            : undefined
-                        }
-                      />
-                    ))}
-                  </Sheet>
-                )}
-              </>
-            )}
-
-            <SheetSection title={host.github ? 'GitHub App' : host.label} className="mt-10">
-              <SheetCard className="flex flex-wrap items-center gap-3">
-                <CircleCheckIcon aria-hidden className="size-4 shrink-0 text-success" />
-                <div className="min-w-0 flex-1 basis-44 text-sm">
-                  <span>
-                    Connected as{' '}
-                    <span className="font-medium [overflow-wrap:anywhere]">{host.slug}</span>
-                  </span>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{host.identity}</p>
-                </div>
-                {host.github && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-10 sm:h-9"
-                      render={
-                        <a
-                          href={appSettingsUrl(host.slug)}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                        />
-                      }
-                    >
-                      App settings
-                      <ExternalLinkIcon data-icon="inline-end" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-10 sm:h-9"
-                      onClick={() => setManage('credentials')}
-                    >
-                      Replace credentials
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-10 sm:h-9"
-                      onClick={() => setManage('register')}
-                    >
-                      Register another App
-                    </Button>
-                  </div>
-                )}
-              </SheetCard>
-              {host.github && (
-                <InstantUpdates slug={host.slug} webhook={status.data?.host?.webhook} />
-              )}
-              <Dialog
-                open={Boolean(manage)}
-                onOpenChange={(open) => {
-                  if (!open) {
-                    setManage(undefined)
-                  }
-                }}
-              >
-                <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
-                  <DialogTitle className="pr-6 text-lg font-semibold">
-                    {manage === 'register'
-                      ? 'Register another App'
-                      : 'Replace GitHub App credentials'}
-                  </DialogTitle>
-                  <DialogDescription className="text-sm text-muted-foreground">
-                    {manage === 'register'
-                      ? 'Register and install the new App before replacing your existing credentials.'
-                      : `Currently connected as ${host.slug}.`}
-                  </DialogDescription>
-                  {manage === 'register' ? (
-                    <RegisterHelp />
+              <div className="items-start gap-5 md:grid md:grid-cols-[minmax(0,32%)_minmax(0,1fr)]">
+                <aside className={cn('min-w-0', search.repo && 'max-md:hidden')}>
+                  {repos.length === 0 ? (
+                    <SheetEmpty icon={BookMarkedIcon} title="No repositories yet">
+                      {host.github
+                        ? 'Choose Add repositories to install your GitHub App on the repositories you want reviewed. Rook syncs when you come back.'
+                        : 'Grant access to a repository, then sync.'}
+                    </SheetEmpty>
                   ) : (
-                    <GithubConnectForm onDone={() => setManage(undefined)} />
+                    <RepositoryList
+                      repos={repos}
+                      shown={shown}
+                      query={query}
+                      selected={selected?.id}
+                      onQuery={(q) =>
+                        void navigate({
+                          to: '/repositories',
+                          search: { repo: search.repo, q: q || undefined },
+                          replace: true,
+                        })
+                      }
+                      onOpen={() => {
+                        if (isPhone()) {
+                          listScroll = scroller.current?.scrollTop
+                        }
+                      }}
+                    />
                   )}
-                </DialogContent>
-              </Dialog>
-            </SheetSection>
+                  <HostRows host={host} webhook={status.data?.host?.webhook} />
+                </aside>
+                {selected && (
+                  <div className={cn('min-w-0 max-md:mt-0', !search.repo && 'max-md:hidden')}>
+                    <RepoSettings
+                      key={selected.id}
+                      repo={selected}
+                      query={query}
+                      checksDenied={checksDenied}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
-      </PageBody>
+      </div>
+    </div>
+  )
+}
+
+/** The settings a sync gives a repository the first time it finds one, and their editor. */
+function DefaultsLine() {
+  const defaults = useQuery(repositoryDefaultsQuery)
+  const [open, setOpen] = useState(false)
+  const current = defaults.data
+  return (
+    <p className="mt-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-[0.86rem] leading-snug text-muted-foreground">
+      {current && (
+        <span>
+          New repositories: {MODE_SHORT[current.mode]} · {SUMMARY_SHORT[current.summary]}
+        </span>
+      )}
+      <button
+        type="button"
+        className="inline-flex min-h-8 items-center font-medium text-primary underline-offset-3 outline-none hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => setOpen(true)}
+      >
+        Edit defaults
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+          <DialogTitle className="pr-6 text-lg font-semibold">New repositories</DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground">
+            What Rook sets up when it finds a repository for the first time. Existing repositories
+            keep their settings.
+          </DialogDescription>
+          <RepositoryDefaults bare />
+        </DialogContent>
+      </Dialog>
+    </p>
+  )
+}
+
+function RepositoryList({
+  repos,
+  shown,
+  query,
+  selected,
+  onQuery,
+  onOpen,
+}: {
+  repos: Array<Repository>
+  shown: Array<Repository>
+  query: string
+  selected: string | undefined
+  onQuery: (q: string) => void
+  onOpen: () => void
+}) {
+  const filtering = query.trim() !== ''
+  return (
+    <div className="overflow-hidden rounded-[13px] border border-border bg-card">
+      {repos.length > 1 && (
+        <div className="border-b border-hair p-2.5 md:p-3">
+          <div className="relative">
+            <SearchIcon
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              type="search"
+              aria-label="Filter repositories"
+              placeholder="Filter repositories"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => onQuery(e.target.value)}
+              className="h-10 bg-muted pr-16 pl-8 md:h-9"
+            />
+            <span
+              role="status"
+              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[0.76rem] text-muted-foreground tabular-nums"
+            >
+              <span aria-hidden>
+                {filtering ? `${shown.length} of ${repos.length}` : repos.length}
+              </span>
+              <span className="sr-only">
+                {filtering
+                  ? `${shown.length} of ${repos.length} repositories shown`
+                  : `${repos.length} repositories`}
+              </span>
+            </span>
+          </div>
+        </div>
+      )}
+      {shown.length === 0 ? (
+        <p className="px-5 py-8 text-center text-[0.88rem] text-muted-foreground">
+          No matching repositories.
+        </p>
+      ) : (
+        <ul aria-label="Repositories" className="m-0 list-none space-y-0.5 p-1.5">
+          {shown.map((r) => (
+            <RepositoryItem
+              key={r.id}
+              repo={r}
+              query={query}
+              current={r.id === selected}
+              onOpen={onOpen}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** Owner dimmed, name in full: long names wrap instead of widening the page. */
+function RepoName({ fullName, className }: { fullName: string; className?: string }) {
+  const slash = fullName.indexOf('/')
+  return (
+    <span
+      className={cn(
+        'font-mono font-semibold tracking-[-0.02em] [overflow-wrap:anywhere]',
+        className,
+      )}
+    >
+      {slash > 0 && (
+        <span className="font-normal text-muted-foreground">{fullName.slice(0, slash + 1)}</span>
+      )}
+      {slash > 0 ? fullName.slice(slash + 1) : fullName}
+    </span>
+  )
+}
+
+function RepositoryItem({
+  repo,
+  query,
+  current,
+  onOpen,
+}: {
+  repo: Repository
+  query: string
+  current: boolean
+  onOpen: () => void
+}) {
+  return (
+    <li>
+      <Link
+        to="/repositories"
+        search={{ repo: repo.id, q: query || undefined }}
+        aria-current={current ? 'true' : undefined}
+        data-repo-id={repo.id}
+        onClick={onOpen}
+        className={cn(
+          'group flex min-h-[3.75rem] items-center gap-3 rounded-lg px-3 py-2 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+          current && 'md:bg-accent-soft md:hover:bg-accent-soft',
+        )}
+      >
+        <BookMarkedIcon
+          aria-hidden
+          className={cn('size-[17px] shrink-0 text-muted-foreground', current && 'md:text-primary')}
+        />
+        <span className="min-w-0 flex-1">
+          <RepoName
+            fullName={repo.fullName}
+            className={cn('block text-[0.88rem] leading-snug', current && 'md:text-primary')}
+          />
+          <span className="mt-0.5 block text-[0.78rem] text-muted-foreground">
+            {MODE_SHORT[modeOf(repo)]}
+          </span>
+        </span>
+        {current && (
+          <CheckIcon aria-hidden className="hidden size-4 shrink-0 text-primary md:block" />
+        )}
+        <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground md:hidden" />
+      </Link>
+    </li>
+  )
+}
+
+/** The connected App and instant updates, as two compact rows under the list. */
+function HostRows({
+  host,
+  webhook,
+}: {
+  host: NonNullable<ReturnType<typeof connectedHost>>
+  webhook?: { url: string; lastDeliveryAt?: string }
+}) {
+  const [manage, setManage] = useState<'credentials' | 'register'>()
+  return (
+    <section aria-labelledby="host-rows" className="mt-6">
+      <h2 id="host-rows" className="mb-2.5 ml-0.5 text-[0.94rem] font-semibold tracking-[-0.02em]">
+        {host.github ? 'GitHub App' : host.label}
+      </h2>
+      <div className="divide-y divide-hair overflow-hidden rounded-[13px] border border-border bg-card">
+        <div className="flex items-start gap-2.5 px-4 py-3.5">
+          <CircleCheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
+          <div className="min-w-0 flex-1 text-[0.86rem]">
+            <p className="font-medium [overflow-wrap:anywhere]">Connected as {host.slug}</p>
+            <p className="mt-0.5 text-[0.8rem] text-muted-foreground">{host.identity}</p>
+            {host.github && (
+              <Menu>
+                <MenuTrigger className="mt-1 inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-sm text-[0.84rem] font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                  Manage app
+                  <ChevronDownIcon aria-hidden className="size-3.5" />
+                </MenuTrigger>
+                <MenuContent
+                  align="start"
+                  sideOffset={6}
+                  className="z-50 w-56 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none"
+                >
+                  <MenuItem
+                    value="settings"
+                    className={menuItem}
+                    onSelect={() =>
+                      void window.open(appSettingsUrl(host.slug), '_blank', 'noopener,noreferrer')
+                    }
+                  >
+                    App settings
+                    <ExternalLinkIcon aria-hidden className="ml-auto" />
+                  </MenuItem>
+                  <MenuItem
+                    value="credentials"
+                    className={menuItem}
+                    onSelect={() => setManage('credentials')}
+                  >
+                    Replace credentials
+                  </MenuItem>
+                  <MenuSeparator className="my-1 h-px bg-border" />
+                  <MenuItem
+                    value="register"
+                    className={menuItem}
+                    onSelect={() => setManage('register')}
+                  >
+                    Register another App
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            )}
+          </div>
+        </div>
+        {host.github && <InstantUpdates slug={host.slug} webhook={webhook} />}
+      </div>
+      <Dialog
+        open={Boolean(manage)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setManage(undefined)
+          }
+        }}
+      >
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+          <DialogTitle className="pr-6 text-lg font-semibold">
+            {manage === 'register' ? 'Register another App' : 'Replace GitHub App credentials'}
+          </DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground">
+            {manage === 'register'
+              ? 'Register and install the new App before replacing your existing credentials.'
+              : `Currently connected as ${host.slug}.`}
+          </DialogDescription>
+          {manage === 'register' ? (
+            <RegisterHelp />
+          ) : (
+            <GithubConnectForm onDone={() => setManage(undefined)} />
+          )}
+        </DialogContent>
+      </Dialog>
+    </section>
+  )
+}
+
+const menuItem =
+  'flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none focus:bg-accent data-highlighted:bg-accent hover:bg-accent [&_svg]:size-3.5 [&_svg]:text-muted-foreground'
+
+/**
+ * Webhook wake-ups. Rook can point the App's webhook here, but GitHub's API can't switch it on or
+ * pick events, so the last two steps happen on GitHub.
+ */
+function InstantUpdates({
+  slug,
+  webhook,
+}: {
+  slug: string
+  webhook?: { url: string; lastDeliveryAt?: string }
+}) {
+  const enable = useEnableWebhook()
+  const last = webhook?.lastDeliveryAt ? new Date(webhook.lastDeliveryAt) : undefined
+  const lastLabel =
+    last && !Number.isNaN(last.getTime())
+      ? last.toLocaleString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        })
+      : undefined
+  return (
+    <div className="flex items-start gap-2.5 px-4 py-3.5">
+      <ZapIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+      <div className="min-w-0 flex-1 text-[0.86rem]">
+        <h3 className="font-medium">Instant updates</h3>
+        <p className="mt-0.5 text-[0.8rem] leading-snug text-muted-foreground">
+          {webhook
+            ? lastLabel
+              ? `Last update from GitHub ${lastLabel}.`
+              : 'Waiting for the first update from GitHub.'
+            : 'Rook checks GitHub every 30 seconds.'}
+        </p>
+        {webhook && !lastLabel && (
+          <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[0.78rem] leading-snug text-muted-foreground">
+            <li>
+              In your{' '}
+              <a
+                className="text-primary hover:underline"
+                href={appSettingsUrl(slug)}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                App settings on GitHub
+              </a>
+              , tick Active under Webhook.
+            </li>
+            <li>Subscribe to Pull request and Issue comment events, then save.</li>
+          </ol>
+        )}
+        {webhook && !lastLabel && (
+          <p className="mt-1 text-[0.76rem] text-muted-foreground [overflow-wrap:anywhere]">
+            Webhook address <span className="font-mono text-foreground">{webhook.url}</span>
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={enable.isPending}
+          onClick={() => enable.mutate()}
+          className="mt-1 inline-flex min-h-8 items-center gap-1.5 rounded-sm text-[0.84rem] font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+        >
+          {enable.isPending && <Spinner />}
+          {webhook ? 'Set up again' : 'Set up instant updates'}
+          {!enable.isPending && <ChevronRightIcon aria-hidden className="size-3.5" />}
+        </button>
+        {enable.isError && <FormError>{errorMessage(enable.error)}</FormError>}
+      </div>
     </div>
   )
 }
@@ -328,39 +654,166 @@ function RepositoriesPage() {
  */
 function modeNote(repo: Repository, mode: Mode): string {
   if (mode === 'manual') {
-    return 'Pull requests that are already open won’t be reviewed when you turn this on.'
+    return 'Rook reviews only when you ask. Turning on automatic reviews skips pull requests that are already open.'
   }
+  const result = mode === 'publish' ? 'Results go to GitHub.' : 'Results stay in Rook.'
   if (!repo.automaticSince) {
-    return 'Reviews new pull requests and ones that were already open.'
+    return `Rook reviews new pull requests and ones that were already open. ${result}`
   }
   const since = new Date(repo.automaticSince)
   const when = Number.isNaN(since.getTime())
     ? undefined
     : since.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  return `Reviews pull requests opened${when ? ` since ${when}` : ' after this was turned on'}, and each new push. Older ones are skipped.`
+  return `Rook reviews pull requests opened${when ? ` since ${when}` : ' after this was turned on'} and each new push. ${result}`
 }
 
-function RepoRow({ repo, checksDenied }: { repo: Repository; checksDenied?: string }) {
+/** A label with its control: side by side on wide screens, stacked on a phone. */
+function Field({
+  label,
+  labelId,
+  hint,
+  children,
+}: {
+  label: string
+  labelId?: string
+  hint?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div>
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <span id={labelId} className="text-[0.9rem] font-medium">
+          {label}
+        </span>
+        <div className="min-w-0 sm:w-[15.5rem] sm:shrink-0">{children}</div>
+      </div>
+      {hint && (
+        <div className="mt-1.5 text-[0.82rem] leading-snug text-muted-foreground">{hint}</div>
+      )}
+    </div>
+  )
+}
+
+/** A summary that opens an editor, like a link with a chevron. */
+function OpenButton({
+  label,
+  children,
+  onClick,
+}: {
+  label: string
+  children: ReactNode
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md text-left text-[0.84rem] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:justify-end"
+    >
+      <span className="min-w-0">{children}</span>
+      <ChevronRightIcon aria-hidden className="size-4 shrink-0" />
+    </button>
+  )
+}
+
+function SettingsSelect<T extends string>({
+  label,
+  labelledBy,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  label?: string
+  labelledBy?: string
+  value: T
+  options: Array<{ value: T; label: string }>
+  disabled?: boolean
+  onChange: (value: T) => void
+}) {
+  return (
+    <Select
+      items={options}
+      value={value}
+      onValueChange={(v) => {
+        const picked = options.find((o) => o.value === v)
+        if (picked) {
+          onChange(picked.value)
+        }
+      }}
+      disabled={disabled}
+    >
+      <SelectTrigger
+        aria-label={label}
+        aria-labelledby={label ? undefined : labelledBy}
+        className="h-11 w-full sm:h-9"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+function Section({ title, children }: { title?: string; children: ReactNode }) {
+  const id = useId()
+  return (
+    <section
+      aria-labelledby={title ? id : undefined}
+      className="space-y-4 px-4 py-4 sm:px-6 sm:py-5"
+    >
+      {title && (
+        <h3 id={id} className="text-[0.95rem] font-semibold tracking-[-0.02em]">
+          {title}
+        </h3>
+      )}
+      {children}
+    </section>
+  )
+}
+
+function RepoSettings({
+  repo,
+  query,
+  checksDenied,
+}: {
+  repo: Repository
+  query: string
+  checksDenied: boolean
+}) {
   const patch = usePatchRepository()
   const descriptionPatch = useSetDescriptionSummary()
   const progressPatch = useSetRepositoryProgress()
+  const branchesPatch = useSetBaseBranches()
   const [confirmPost, setConfirmPost] = useState(false)
   const [confirmDescription, setConfirmDescription] = useState(false)
   const [editFilters, setEditFilters] = useState(false)
-  const [editBranches, setEditBranches] = useState(false)
+  const [editPatterns, setEditPatterns] = useState(false)
   const [editSkip, setEditSkip] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const search = Route.useSearch()
+  const ids = useId()
 
-  const mode: Mode = !repo.enabled ? 'manual' : repo.publish ? 'publish' : 'private'
-  // Legacy and explicitly comment-only repositories omit descriptionSummary.
-  const summary: Summary = repo.summaryDisabled
-    ? 'disabled'
-    : repo.descriptionSummary === true
-      ? 'description'
-      : 'comment'
+  // On a phone, opening a repository moves focus to its settings instead of a hidden list item.
+  useEffect(() => {
+    if (search.repo === repo.id && isPhone()) {
+      heading.current?.focus()
+    }
+  }, [search.repo, repo.id])
+
+  const mode = modeOf(repo)
+  const summary: Summary = summaryOf(repo)
+  const branches = branchChoice(repo.baseBranches)
   const choices = progressChoices(repo)
   const progress = progressSummary(choices)
   const filterCount = repo.pathFilters?.length ?? 0
-  const filterLabel = filterCount === 1 ? '1 path filter' : `${filterCount} path filters`
 
   const apply = (enabled: boolean, publish: boolean) =>
     patch.mutate({ id: repo.id, enabled, publish: enabled ? publish : false })
@@ -390,170 +843,179 @@ function RepoRow({ repo, checksDenied }: { repo: Repository; checksDenied?: stri
     }
   }
 
+  const chooseBranches = (next: BranchChoice) => {
+    branchesPatch.reset()
+    if (next === 'custom') {
+      // Patterns need an explicit save, so the editor decides.
+      setEditPatterns(true)
+    } else if (next !== branches) {
+      branchesPatch.mutate({ id: repo.id, baseBranches: branchesFor(next) })
+    }
+  }
+
   return (
-    <li className="px-3.5 py-3.5 sm:px-[22px] sm:py-[18px]">
-      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-3">
-        <RowBadge icon={BookMarkedIcon} />
-        <div className="min-w-0 flex-1">
-          <p className="min-w-0 font-mono text-[0.9rem] leading-snug font-medium [overflow-wrap:anywhere]">
-            <Link
-              to="/repositories/$repoId/reviews"
-              params={{ repoId: repo.id }}
-              search={{ term: undefined }}
-              title={`View reviews for ${repo.fullName}`}
-              className="hover:text-primary hover:underline"
-            >
-              {repo.fullName}
-            </Link>
-          </p>
-          <div className="mt-0.5 space-y-0.5 text-[0.84rem] leading-snug text-muted-foreground">
+    <article aria-labelledby={`${ids}-name`}>
+      <div className="mb-4 md:hidden">
+        <Link
+          to="/repositories"
+          search={{ q: query || undefined }}
+          aria-label="Back to repositories"
+          className="inline-flex min-h-10 items-center gap-1.5 text-[0.88rem] font-medium text-primary outline-none hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowLeftIcon aria-hidden className="size-4" />
+          Repositories
+        </Link>
+      </div>
+      <div
+        role="group"
+        aria-label={`Settings for ${repo.fullName}`}
+        className="overflow-hidden rounded-[13px] border border-border bg-card"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-border px-4 py-4 sm:px-6">
+          <h2
+            id={`${ids}-name`}
+            ref={heading}
+            tabIndex={-1}
+            className="min-w-0 text-[1rem] outline-none sm:text-[1.05rem]"
+          >
+            <RepoName fullName={repo.fullName} />
+          </h2>
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:gap-4 [&>*]:max-sm:h-11 [&>*]:max-sm:flex-1">
             <Link
               to="/repositories/$repoId/reviews"
               params={{ repoId: repo.id }}
               search={{ term: undefined }}
               aria-label={`View reviews for ${repo.fullName}`}
-              className="inline-flex items-center gap-1 py-1 text-primary hover:underline"
+              className="inline-flex items-center justify-center gap-1 rounded-lg text-[0.86rem] font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring max-sm:border max-sm:border-border max-sm:bg-muted"
             >
               View reviews <span aria-hidden>→</span>
             </Link>
+            <Button
+              variant="outline"
+              aria-label={`New review for ${repo.fullName}`}
+              render={<Link to="/new" search={{ repo: repo.id }} />}
+            >
+              <PlusIcon data-icon="inline-start" />
+              New review
+            </Button>
+          </div>
+        </div>
+        <div className="divide-y divide-border">
+          <Section>
+            <Field label="Review mode" hint={modeNote(repo, mode)}>
+              <SettingsSelect
+                label={`Reviews for ${repo.fullName}`}
+                value={mode}
+                options={MODES}
+                disabled={patch.isPending}
+                onChange={chooseMode}
+              />
+            </Field>
             {patch.isError && (
               <p role="alert" className="text-[0.8rem] text-destructive">
                 {errorMessage(patch.error)}
               </p>
             )}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            variant="outline"
-            className="h-10 sm:h-9"
-            aria-label={`New review for ${repo.fullName}`}
-            render={<Link to="/new" search={{ repo: repo.id }} />}
-          >
-            New review
-          </Button>
-        </div>
-      </div>
-      <div
-        role="group"
-        aria-label={`Settings for ${repo.fullName}`}
-        className="mt-3 grid items-start gap-4 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(9rem,0.75fr)] sm:gap-5"
-      >
-        <div className="min-w-0 space-y-1.5">
-          <p className="text-[0.82rem] font-medium">Review mode</p>
-          <Select
-            items={MODES}
-            value={mode}
-            onValueChange={(v) => {
-              if (v) {
-                chooseMode(v)
+          </Section>
+          <Section title="Automatic reviews">
+            <Field
+              label="Target branches"
+              hint={
+                <>
+                  {BRANCH_NOTES[editPatterns ? 'custom' : branches]}
+                  {branchesPatch.isError && !editPatterns && (
+                    <span role="alert" className="mt-1 block text-destructive">
+                      {errorMessage(branchesPatch.error)}
+                    </span>
+                  )}
+                </>
               }
-            }}
-            disabled={patch.isPending}
-          >
-            <SelectTrigger
-              aria-label={`Reviews for ${repo.fullName}`}
-              className="h-10 w-full sm:h-9"
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {MODES.map((m) => (
-                <SelectItem key={m.value} value={m.value}>
-                  {m.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-[0.8rem] leading-snug text-muted-foreground">{modeNote(repo, mode)}</p>
-        </div>
-        <SelectField
-          label="Summary placement"
-          value={summary}
-          onValueChange={(v) => {
-            const next = SUMMARIES.find((s) => s.value === v)
-            if (next) {
-              chooseSummary(next.value)
-            }
-          }}
-          options={SUMMARIES}
-          disabled={descriptionPatch.isPending}
-          hint={
-            <>
-              {SUMMARY_NOTES[summary]}
-              {descriptionPatch.isError && !confirmDescription && (
-                <span role="alert" className="mt-1 block text-destructive">
-                  {errorMessage(descriptionPatch.error)}
-                </span>
+              <SettingsSelect
+                label={`Target branches for ${repo.fullName}`}
+                value={editPatterns ? 'custom' : branches}
+                options={BRANCH_CHOICES}
+                disabled={branchesPatch.isPending}
+                onChange={chooseBranches}
+              />
+            </Field>
+            {branches === 'custom' && (
+              <Field label="Branch patterns">
+                <OpenButton
+                  label={`Edit branch patterns for ${repo.fullName}`}
+                  onClick={() => setEditPatterns(true)}
+                >
+                  {patternSummary(repo.baseBranches)}
+                </OpenButton>
+              </Field>
+            )}
+            <Field label="Skip pull requests">
+              <OpenButton
+                label={`Edit skipped pull requests for ${repo.fullName}`}
+                onClick={() => setEditSkip(true)}
+              >
+                {skipSummary(repo)}
+              </OpenButton>
+            </Field>
+          </Section>
+          <Section>
+            <Field label="Path filters" hint="Limit which files Rook reads in any review.">
+              <OpenButton
+                label={`Edit path filters for ${repo.fullName}`}
+                onClick={() => setEditFilters(true)}
+              >
+                {filterCount === 0
+                  ? 'No extra filters'
+                  : filterCount === 1
+                    ? '1 filter'
+                    : `${filterCount} filters`}
+              </OpenButton>
+            </Field>
+          </Section>
+          <Section title="Publishing on GitHub">
+            <Field
+              label="Summary placement"
+              labelId={`${ids}-summary`}
+              hint={
+                <>
+                  {SUMMARY_NOTES[summary]}
+                  {descriptionPatch.isError && !confirmDescription && (
+                    <span role="alert" className="mt-1 block text-destructive">
+                      {errorMessage(descriptionPatch.error)}
+                    </span>
+                  )}
+                </>
+              }
+            >
+              <SettingsSelect
+                labelledBy={`${ids}-summary`}
+                value={summary}
+                options={SUMMARIES}
+                disabled={descriptionPatch.isPending}
+                onChange={chooseSummary}
+              />
+            </Field>
+            <div className="border-t border-hair pt-4">
+              <ProgressControls
+                repo={repo}
+                checksDenied={checksDenied}
+                publishing={mode === 'publish'}
+                pending={progressPatch.isPending}
+                onChange={(next) => {
+                  progressPatch.mutate({ id: repo.id, ...next })
+                }}
+              />
+              {progressPatch.isError && (
+                <p role="alert" className="mt-1 text-[0.8rem] text-destructive">
+                  {errorMessage(progressPatch.error)}
+                </p>
               )}
-            </>
-          }
-        />
-        <div className="space-y-1.5">
-          <p className="text-[0.82rem] font-medium">Path filters</p>
-          <div className="flex min-h-10 items-center gap-3 sm:min-h-9">
-            <span className="min-w-0 flex-1 text-[0.84rem] text-muted-foreground">
-              {filterCount > 0 ? filterLabel : 'None set'}
-            </span>
-            <Button
-              variant="outline"
-              className="h-10 sm:h-9"
-              aria-label={`Edit path filters for ${repo.fullName}`}
-              onClick={() => setEditFilters(true)}
-            >
-              Edit
-            </Button>
-          </div>
+            </div>
+          </Section>
         </div>
-        <div className="min-w-0 space-y-1.5 sm:col-span-2">
-          <p className="text-[0.82rem] font-medium">Target branches</p>
-          <div className="flex min-h-10 items-center gap-3 sm:min-h-9">
-            <span className="min-w-0 flex-1 text-[0.84rem] text-muted-foreground [overflow-wrap:anywhere]">
-              {branchSummary(repo.baseBranches)}
-            </span>
-            <Button
-              variant="outline"
-              className="h-10 sm:h-9"
-              aria-label={`Edit target branches for ${repo.fullName}`}
-              onClick={() => setEditBranches(true)}
-            >
-              Edit
-            </Button>
-          </div>
-        </div>
-        <div className="min-w-0 space-y-1.5 sm:col-span-2">
-          <p className="text-[0.82rem] font-medium">Skip pull requests</p>
-          <div className="flex min-h-10 items-center gap-3 sm:min-h-9">
-            <span className="min-w-0 flex-1 text-[0.84rem] text-muted-foreground">
-              {skipSummary(repo)}
-            </span>
-            <Button
-              variant="outline"
-              className="h-10 sm:h-9"
-              aria-label={`Edit skipped pull requests for ${repo.fullName}`}
-              onClick={() => setEditSkip(true)}
-            >
-              Edit
-            </Button>
-          </div>
-        </div>
-        <ProgressControls
-          repo={repo}
-          checksDenied={checksDenied}
-          publishing={mode === 'publish'}
-          pending={progressPatch.isPending}
-          onChange={(next) => {
-            progressPatch.mutate({ id: repo.id, ...next })
-          }}
-        />
-        {progressPatch.isError && (
-          <p role="alert" className="text-[0.8rem] text-destructive sm:col-span-full">
-            {errorMessage(progressPatch.error)}
-          </p>
-        )}
       </div>
       <PathFiltersDialog repo={repo} open={editFilters} onOpenChange={setEditFilters} />
-      <BaseBranchesDialog repo={repo} open={editBranches} onOpenChange={setEditBranches} />
+      <BranchPatternsDialog repo={repo} open={editPatterns} onOpenChange={setEditPatterns} />
       <SkipRulesDialog repo={repo} open={editSkip} onOpenChange={setEditSkip} />
       <ConfirmDialog
         open={confirmDescription && summary !== 'description'}
@@ -632,88 +1094,6 @@ function RepoRow({ repo, checksDenied }: { repo: Repository; checksDenied?: stri
           </span>
         </p>
       </ConfirmDialog>
-    </li>
-  )
-}
-
-/**
- * Webhook wake-ups. Rook can point the App's webhook here, but GitHub's API can't switch it on or
- * pick events, so the last two steps happen on GitHub.
- */
-function InstantUpdates({
-  slug,
-  webhook,
-}: {
-  slug: string
-  webhook?: { url: string; lastDeliveryAt?: string }
-}) {
-  const enable = useEnableWebhook()
-  const last = webhook?.lastDeliveryAt ? new Date(webhook.lastDeliveryAt) : undefined
-  const lastLabel =
-    last && !Number.isNaN(last.getTime())
-      ? last.toLocaleString(undefined, {
-          month: 'short',
-          day: 'numeric',
-          hour: 'numeric',
-          minute: '2-digit',
-        })
-      : undefined
-  return (
-    <SheetCard className="mt-3">
-      <section aria-labelledby="instant-updates" className="space-y-3 text-sm">
-        <div className="flex flex-wrap items-start gap-3">
-          <ZapIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
-          <div className="min-w-0 flex-1 basis-56">
-            <h3 id="instant-updates" className="font-medium">
-              Instant updates
-            </h3>
-            <p className="mt-0.5 text-[0.84rem] leading-snug text-muted-foreground">
-              {webhook
-                ? lastLabel
-                  ? `Instant updates are working. Last update from GitHub ${lastLabel}.`
-                  : 'Waiting for the first update from GitHub. Finish the steps below.'
-                : 'Rook checks GitHub every 30 seconds. With instant updates, GitHub tells Rook about pushes and comments right away. Open Rook at the HTTPS address GitHub should use before you turn this on.'}
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant={webhook ? 'ghost' : 'outline'}
-            className="h-10 sm:h-9"
-            disabled={enable.isPending}
-            onClick={() => enable.mutate()}
-          >
-            {enable.isPending && <Spinner />}
-            {webhook ? 'Set up again' : 'Turn on instant updates'}
-          </Button>
-        </div>
-        {enable.isError && <FormError>{errorMessage(enable.error)}</FormError>}
-        {webhook && !lastLabel && (
-          <ol className="m-0 list-decimal space-y-1 pl-5 text-[0.84rem] leading-snug text-muted-foreground">
-            <li>
-              Open your{' '}
-              <a
-                className="text-primary hover:underline"
-                href={appSettingsUrl(slug)}
-                target="_blank"
-                rel="noreferrer noopener"
-              >
-                App settings on GitHub
-              </a>
-              . Under Webhook, tick Active and save.
-            </li>
-            <li>
-              Under Permissions and events, subscribe to Pull request and Issue comment, then save.
-              GitHub may ask for read access to Issues first.
-            </li>
-            <li>Rook shows the time of the first update here once it arrives.</li>
-          </ol>
-        )}
-        {webhook && (
-          <p className="text-[0.8rem] text-muted-foreground [overflow-wrap:anywhere]">
-            Webhook address <span className="font-mono text-foreground">{webhook.url}</span>
-          </p>
-        )}
-      </section>
-    </SheetCard>
+    </article>
   )
 }

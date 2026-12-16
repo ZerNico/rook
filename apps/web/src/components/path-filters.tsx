@@ -104,8 +104,8 @@ function PathFiltersForm({
           </ul>
         )}
         <p className="text-[0.8rem] leading-snug text-muted-foreground">
-          Built-in exclusions and <code className="font-mono text-[0.76rem]">.coderabbit.yaml</code>{' '}
-          still apply. These filters can only narrow what Rook reads.
+          Built-in exclusions and the repository’s own filters still apply. These filters can only
+          narrow what Rook reads.
         </p>
         <FormError>{save.isError ? errorMessage(save.error) : undefined}</FormError>
         <DialogFooter className="flex flex-row justify-end gap-2 [&>button]:h-10 sm:[&>button]:h-9">

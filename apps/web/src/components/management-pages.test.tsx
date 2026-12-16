@@ -252,6 +252,18 @@ const choose = async (select: HTMLElement, option: RegExp) => {
   fireEvent.keyDown(select, { key: 'ArrowDown' })
   fireEvent.click(await screen.findByRole('option', { hidden: true, name: option }))
 }
+/** Opens one repository from the list, the way the operator would. */
+const show = async (name: string) => {
+  const list = await screen.findByRole('list', { name: 'Repositories' })
+  const link = within(list)
+    .getAllByRole('link')
+    .find((l) => l.textContent?.startsWith(name))
+  if (!link) {
+    throw new Error(`No list entry for ${name}`)
+  }
+  fireEvent.click(link)
+  return settingsFor(name)
+}
 
 describe('Repositories', () => {
   it('asks for a GitHub App before anything else when none is connected', async () => {
@@ -274,32 +286,64 @@ describe('Repositories', () => {
     expect(screen.queryByLabelText('Filter repositories')).toBeNull()
   })
 
-  it('shows one mode select per repository and filters by name', async () => {
+  it('lists repositories with their mode and shows the settings of one at a time', async () => {
     mount('/repositories', { repositories: [widgets, gadgets, poster] })
     const list = await screen.findByRole('list', { name: 'Repositories' })
-    expect(within(list).getAllByRole('listitem')).toHaveLength(3)
-    expect(screen.getByText('3 connected')).toBeTruthy()
-    expect(screen.getByText('Connected as')).toBeTruthy()
-    // Manual, private and posting are visibly different, and none is a native select.
+    const items = within(list).getAllByRole('listitem')
+    expect(items.map((i) => i.textContent)).toEqual([
+      'acme/widgetsManual',
+      'acme/gadgetsAutomatic · Private',
+      'acme/posterAutomatic · Publish to GitHub',
+    ])
+    expect(screen.getByText('3 repositories')).toBeTruthy()
+    expect(screen.getByText('Connected as rook-app')).toBeTruthy()
+    // The first repository is open, and only its settings are on screen.
+    expect(within(list).getAllByRole('link')[0]?.getAttribute('aria-current')).toBe('true')
+    const panel = await settingsFor('acme/widgets')
+    expect(screen.getAllByRole('group', { name: /^Settings for/ })).toHaveLength(1)
     expect((await modeFor('acme/widgets')).textContent).toContain('Manual only')
-    expect((await modeFor('acme/gadgets')).textContent).toContain('Automatic · Private')
-    expect((await modeFor('acme/poster')).textContent).toContain('Automatic · Publish to GitHub')
-    expect(within(list).getAllByRole('combobox')).toHaveLength(6)
-    // Only the two progress switches per repository; the mode is never a switch.
-    expect(within(list).getAllByRole('switch')).toHaveLength(6)
+    expect(within(panel).getAllByRole('combobox')).toHaveLength(3)
+    expect(within(panel).getAllByRole('switch')).toHaveLength(2)
     expect(document.querySelector('select')).toBeNull()
     expect(screen.getByRole('link', { name: 'New review for acme/widgets' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'View reviews for acme/widgets' })).toBeTruthy()
-    expect(screen.getAllByText('Summary placement')).toHaveLength(3)
+    expect(document.body.textContent).not.toContain('.coderabbit.yaml')
+
+    await show('acme/poster')
+    expect((await modeFor('acme/poster')).textContent).toContain('Automatic · Publish to GitHub')
+    expect(screen.queryByRole('group', { name: 'Settings for acme/widgets' })).toBeNull()
+
     const filter = screen.getByLabelText('Filter repositories')
     fireEvent.change(filter, { target: { value: 'GADG' } })
-    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
-    expect(within(list).getByText('acme/gadgets')).toBeTruthy()
-    expect(screen.getByText('1 of 3 shown')).toBeTruthy()
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1))
+    expect(within(list).getByText('gadgets')).toBeTruthy()
+    expect(screen.getByText('1 of 3 repositories shown')).toBeTruthy()
+    // The open repository stays open while the filter changes.
+    expect(await settingsFor('acme/poster')).toBeTruthy()
 
     fireEvent.change(filter, { target: { value: 'nothing-like-this' } })
-    expect(screen.queryByRole('list', { name: 'Repositories' })).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Repositories' })).toBeNull())
     expect(screen.getByText('No matching repositories.')).toBeTruthy()
+  })
+
+  it('skips the filter with one repository and opens the one named in the address', async () => {
+    mount('/repositories?repo=r2', { repositories: [widgets, gadgets] })
+    expect(await settingsFor('acme/gadgets')).toBeTruthy()
+    cleanup()
+    mount('/repositories', { repositories: [widgets] })
+    expect(await settingsFor('acme/widgets')).toBeTruthy()
+    expect(screen.queryByLabelText('Filter repositories')).toBeNull()
+  })
+
+  it('shows the defaults for new repositories and edits them in place', async () => {
+    mount('/repositories', { repositories: [widgets] })
+    expect(
+      await screen.findByText('New repositories: Manual · Summary in PR description'),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit defaults' }))
+    const dialog = await screen.findByRole('dialog', { hidden: true })
+    expect(dialog.textContent).toContain('Existing repositories keep their settings.')
+    expect(within(dialog).getByRole('combobox', { name: 'Review mode', hidden: true })).toBeTruthy()
   })
 
   it('turns on automatic private reviews without enabling posting', async () => {
@@ -398,10 +442,10 @@ describe('Repositories', () => {
         repo({ id: 'r4', fullName: 'acme/filtered', pathFilters: ['src/**', '!**/*.snap'] }),
       ],
     })
-    const panel = await settingsFor('acme/filtered')
-    expect(panel.textContent).toContain('2 path filters')
-    expect(within(panel).getByText('Path filters')).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: /^Edit path filters for/ })).toHaveLength(2)
+    expect((await settingsFor('acme/widgets')).textContent).toContain('No extra filters')
+    const panel = await show('acme/filtered')
+    expect(panel.textContent).toContain('2 filters')
+    expect(panel.textContent).toContain('Limit which files Rook reads in any review.')
     fireEvent.click(
       within(panel).getByRole('button', { name: 'Edit path filters for acme/filtered' }),
     )
@@ -418,28 +462,34 @@ describe('Repositories', () => {
 const SINCE = '2026-12-01T09:00:00.000Z'
 
 describe('Repositories: review mode', () => {
-  it('says newly enabled Automatic skips pull requests that are already open', async () => {
-    mount('/repositories', { repositories: [widgets, { ...gadgets, automaticSince: SINCE }] })
+  it('says what each mode does, including the start date of automatic reviews', async () => {
+    mount('/repositories', {
+      repositories: [
+        widgets,
+        { ...gadgets, automaticSince: SINCE },
+        { ...poster, automaticSince: SINCE },
+      ],
+    })
     expect((await settingsFor('acme/widgets')).textContent).toContain(
-      'Pull requests that are already open won’t be reviewed when you turn this on.',
+      'Rook reviews only when you ask.',
     )
-    const current = (await settingsFor('acme/gadgets')).textContent ?? ''
-    expect(current).toContain('Reviews pull requests opened since')
-    expect(current).toContain('Older ones are skipped.')
+    const current = (await show('acme/gadgets')).textContent ?? ''
+    expect(current).toContain('Rook reviews pull requests opened since')
+    expect(current).toContain('and each new push. Results stay in Rook.')
     expect(current).not.toContain('already open')
+    expect((await show('acme/poster')).textContent).toContain('Results go to GitHub.')
   })
 
   it('marks an enabled repository without a start time as still following open pull requests', async () => {
     mount('/repositories', { repositories: [gadgets] })
     const panel = (await settingsFor('acme/gadgets')).textContent ?? ''
-    expect(panel).toContain('Reviews new pull requests and ones that were already open.')
-    expect(panel).not.toContain('Older ones are skipped.')
+    expect(panel).toContain('Rook reviews new pull requests and ones that were already open.')
+    expect(panel).not.toContain(' since ')
   })
 })
 
-const branchesButton = (name: string) =>
-  screen.findByRole('button', { name: `Edit target branches for ${name}` })
-const branchesSelect = () => screen.findByRole('combobox', { name: 'Follow', hidden: true })
+const branchesFor = (name: string) =>
+  screen.findByRole('combobox', { name: `Target branches for ${name}` })
 const patternsBox = () =>
   screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Branch patterns', hidden: true })
 const saveBranches = () =>
@@ -497,7 +547,7 @@ describe('Repositories: skipped pull requests', () => {
 })
 
 describe('Repositories: target branches', () => {
-  it('shows each stored choice compactly, defaulting to the YAML and default branch', async () => {
+  it('shows each stored choice in the select, never mentioning repository files', async () => {
     mount('/repositories', {
       repositories: [
         widgets,
@@ -507,79 +557,89 @@ describe('Repositories: target branches', () => {
         repo({ id: 'r9', fullName: 'acme/one', baseBranches: ['^dev$'] }),
       ],
     })
+    expect((await branchesFor('acme/widgets')).textContent).toContain('Follow repository rules')
     expect((await settingsFor('acme/widgets')).textContent).toContain(
-      'Default branch + .coderabbit.yaml',
+      'Always includes the default branch.',
     )
-    expect((await settingsFor('acme/default-only')).textContent).toContain('Default branch only')
-    expect((await settingsFor('acme/everything')).textContent).toContain('All branches')
-    expect((await settingsFor('acme/custom')).textContent).toContain('Default branch + 2 patterns')
-    expect((await settingsFor('acme/one')).textContent).toContain('Default branch + 1 pattern')
+    await show('acme/default-only')
+    expect((await branchesFor('acme/default-only')).textContent).toContain('Default branch only')
+    await show('acme/everything')
+    expect((await branchesFor('acme/everything')).textContent).toContain('All branches')
+    const custom = await show('acme/custom')
+    expect((await branchesFor('acme/custom')).textContent).toContain('Default branch and patterns')
+    expect(custom.textContent).toContain('2 patterns')
+    expect((await show('acme/one')).textContent).toContain('1 pattern')
+    expect(document.body.textContent).not.toContain('.coderabbit.yaml')
   })
 
-  it('opens from the repository without saving anything', async () => {
+  it('saves the simple choices at once', async () => {
+    const world = mount('/repositories', {
+      repositories: [
+        widgets,
+        repo({ id: 'r7', fullName: 'acme/everything', baseBranches: ['.*'] }),
+      ],
+    })
+    await choose(await branchesFor('acme/widgets'), /^Default branch only/)
+    await waitFor(() => expect(world.branchPatches).toEqual([{ id: 'r1', baseBranches: [] }]))
+    await waitFor(async () =>
+      expect((await branchesFor('acme/widgets')).textContent).toContain('Default branch only'),
+    )
+    await choose(await branchesFor('acme/widgets'), /^All branches/)
+    await waitFor(() => expect(world.branchPatches).toHaveLength(2))
+    expect(world.branchPatches[1]).toEqual({ id: 'r1', baseBranches: ['.*'] })
+    await show('acme/everything')
+    await choose(await branchesFor('acme/everything'), /^Follow repository rules/)
+    await waitFor(() => expect(world.branchPatches).toHaveLength(3))
+    expect(world.branchPatches[2]).toEqual({ id: 'r7', baseBranches: null })
+    expect(world.patches).toEqual([])
+  })
+
+  it('asks for patterns with an explicit save, and cancel changes nothing', async () => {
+    const world = mount('/repositories', { repositories: [widgets] })
+    const select = await branchesFor('acme/widgets')
+    await choose(select, /^Default branch and patterns/)
+    const box = await patternsBox()
+    // Custom needs at least one pattern: an empty list would mean the default branch alone.
+    expect(screen.getByText('Add at least one pattern.')).toBeTruthy()
+    expect(saveBranches().disabled).toBe(true)
+    const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
+    expect(dialog).toContain('Only automatic reviews use this')
+    expect(dialog).toContain('Manual reviews and explicit commands can still target other branches')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).toBeNull())
+    expect((await branchesFor('acme/widgets')).textContent).toContain('Follow repository rules')
+    expect(world.branchPatches).toEqual([])
+
+    await choose(await branchesFor('acme/widgets'), /^Default branch and patterns/)
+    fireEvent.change(await patternsBox(), {
+      target: { value: '  ^release/.*  \n\n^staging$\n^release/.*\n' },
+    })
+    expect(saveBranches().disabled).toBe(false)
+    fireEvent.click(saveBranches())
+    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
+    expect(world.branchPatches[0]).toEqual({ id: 'r1', baseBranches: ['^release/.*', '^staging$'] })
+    expect(box).toBeTruthy()
+    await waitFor(async () =>
+      expect((await settingsFor('acme/widgets')).textContent).toContain('2 patterns'),
+    )
+  })
+
+  it('edits saved patterns without saving anything on open', async () => {
     const world = mount('/repositories', {
       repositories: [repo({ id: 'r8', fullName: 'acme/custom', baseBranches: ['^release/.*'] })],
     })
-    fireEvent.click(await branchesButton('acme/custom'))
-    expect((await branchesSelect()).textContent).toContain('Default branch and patterns')
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Edit branch patterns for acme/custom' }),
+    )
     expect((await patternsBox()).value).toBe('^release/.*')
     expect(saveBranches().disabled).toBe(true)
     expect(world.branchPatches).toEqual([])
     expect(world.patches).toEqual([])
   })
 
-  it('explains that manual reviews and commands are not limited by it', async () => {
-    mount('/repositories', { repositories: [widgets] })
-    fireEvent.click(await branchesButton('acme/widgets'))
-    const dialog = (await screen.findByRole('dialog', { hidden: true })).textContent ?? ''
-    expect(dialog).toContain('Only automatic reviews use this')
-    expect(dialog).toContain('Manual reviews and explicit commands can still target other branches')
-    expect(dialog).toContain('Commands on drafts and forks stay blocked')
-  })
-
-  it('saves the default branch alone as an empty list', async () => {
-    const world = mount('/repositories', { repositories: [widgets] })
-    fireEvent.click(await branchesButton('acme/widgets'))
-    await choose(await branchesSelect(), /^Default branch only/)
-    fireEvent.click(saveBranches())
-    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
-    expect(world.branchPatches[0]).toEqual({ id: 'r1', baseBranches: [] })
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog', { hidden: true, name: 'Target branches' })).toBeNull(),
-    )
-    expect((await settingsFor('acme/widgets')).textContent).toContain('Default branch only')
-  })
-
-  it('saves all branches as one match-everything pattern', async () => {
-    const world = mount('/repositories', { repositories: [widgets] })
-    fireEvent.click(await branchesButton('acme/widgets'))
-    await choose(await branchesSelect(), /^All branches/)
-    fireEvent.click(saveBranches())
-    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
-    expect(world.branchPatches[0]).toEqual({ id: 'r1', baseBranches: ['.*'] })
-    expect((await settingsFor('acme/widgets')).textContent).toContain('All branches')
-  })
-
-  it('saves custom patterns trimmed and without blanks or repeats', async () => {
-    const world = mount('/repositories', { repositories: [widgets] })
-    fireEvent.click(await branchesButton('acme/widgets'))
-    await choose(await branchesSelect(), /^Default branch and patterns/)
-    const box = await patternsBox()
-    // Custom needs at least one pattern: an empty list would mean the default branch alone.
-    expect(screen.getByText('Add at least one pattern.')).toBeTruthy()
-    expect(saveBranches().disabled).toBe(true)
-    fireEvent.change(box, { target: { value: '  ^release/.*  \n\n^staging$\n^release/.*\n' } })
-    expect(saveBranches().disabled).toBe(false)
-    fireEvent.click(saveBranches())
-    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
-    expect(world.branchPatches[0]).toEqual({ id: 'r1', baseBranches: ['^release/.*', '^staging$'] })
-    expect((await settingsFor('acme/widgets')).textContent).toContain('Default branch + 2 patterns')
-  })
-
   it('blocks too many or too long patterns before asking the server', async () => {
     const world = mount('/repositories', { repositories: [widgets] })
-    fireEvent.click(await branchesButton('acme/widgets'))
-    await choose(await branchesSelect(), /^Default branch and patterns/)
+    await choose(await branchesFor('acme/widgets'), /^Default branch and patterns/)
     const box = await patternsBox()
     fireEvent.change(box, {
       target: { value: Array.from({ length: 33 }, (_, i) => `^b${i}$`).join('\n') },
@@ -594,32 +654,21 @@ describe('Repositories: target branches', () => {
     expect(world.branchPatches).toEqual([])
   })
 
-  it('returns to .coderabbit.yaml by clearing the override with null', async () => {
-    const world = mount('/repositories', {
-      repositories: [repo({ id: 'r7', fullName: 'acme/everything', baseBranches: ['.*'] })],
-    })
-    fireEvent.click(await branchesButton('acme/everything'))
-    await choose(await branchesSelect(), /^Follow \.coderabbit\.yaml/)
-    fireEvent.click(saveBranches())
-    await waitFor(() => expect(world.branchPatches).toHaveLength(1))
-    expect(world.branchPatches[0]).toEqual({ id: 'r7', baseBranches: null })
-    expect((await settingsFor('acme/everything')).textContent).toContain(
-      'Default branch + .coderabbit.yaml',
-    )
-  })
-
-  it('keeps the dialog open and shows the error when saving fails', async () => {
+  it('shows the error and keeps the stored choice when saving fails', async () => {
     const world = mount('/repositories', { repositories: [widgets], failBranches: true })
-    fireEvent.click(await branchesButton('acme/widgets'))
-    await choose(await branchesSelect(), /^All branches/)
-    fireEvent.click(saveBranches())
+    await choose(await branchesFor('acme/widgets'), /^All branches/)
     const message = await screen.findByText('That is not a valid branch pattern.')
     expect(message.closest('[role="alert"]')).toBeTruthy()
-    expect(screen.getByRole('dialog', { hidden: true })).toBeTruthy()
     expect(world.branchPatches).toEqual([])
-    expect((await settingsFor('acme/widgets')).textContent).toContain(
-      'Default branch + .coderabbit.yaml',
-    )
+    expect((await branchesFor('acme/widgets')).textContent).toContain('Follow repository rules')
+    await choose(await branchesFor('acme/widgets'), /^Default branch and patterns/)
+    fireEvent.change(await patternsBox(), { target: { value: '^dev$' } })
+    fireEvent.click(saveBranches())
+    expect(
+      await within(screen.getByRole('dialog', { hidden: true })).findByText(
+        'That is not a valid branch pattern.',
+      ),
+    ).toBeTruthy()
   })
 })
 
@@ -638,12 +687,12 @@ describe('Repositories: public progress', () => {
     // widgets is Manual only: still editable, and on by default.
     expect((await checkFor('acme/widgets')).getAttribute('aria-checked')).toBe('true')
     expect((await commentFor('acme/widgets')).getAttribute('aria-checked')).toBe('true')
+    expect((await settingsFor('acme/widgets')).textContent).toContain(
+      'These settings apply when automatic reviews publish to GitHub.',
+    )
+    await show('acme/mixed')
     expect((await checkFor('acme/mixed')).getAttribute('aria-checked')).toBe('false')
     expect((await commentFor('acme/mixed')).getAttribute('aria-checked')).toBe('true')
-    const panel = await settingsFor('acme/widgets')
-    expect(panel.textContent).toContain('These apply once you let Rook post automatic reviews')
-    expect(panel.textContent).toContain('Checks permission')
-    expect(panel.textContent).toContain('The comment works without it')
   })
 
   it('saves both values and never touches the posting flags', async () => {
@@ -667,7 +716,7 @@ describe('Repositories: public progress', () => {
     expect(world.descriptionPatches).toEqual([])
     expect((await modeFor('acme/poster')).textContent).toContain('Publish to GitHub')
     expect((await settingsFor('acme/poster')).textContent).toContain(
-      'Findings are only posted once the review finishes',
+      'Show progress while an automatic review runs. Findings appear when it finishes.',
     )
   })
 
@@ -706,10 +755,16 @@ describe('Repositories: summary placement', () => {
     expect(off.textContent).toContain('Walkthrough comment')
     expect(off.hasAttribute('disabled') || off.getAttribute('aria-disabled') === 'true').toBe(false)
     expect(screen.getAllByText(/Rook keeps one comment up to date/).length).toBeGreaterThan(0)
+    await show('acme/poster')
     expect((await placementFor('acme/poster')).textContent).toContain('Walkthrough comment')
-    expect((await placementFor('acme/described')).textContent).toContain('PR description')
-    expect((await placementFor('acme/quiet')).textContent).toContain('Disabled')
     expect((await modeFor('acme/poster')).textContent).toContain('Publish to GitHub')
+    await show('acme/described')
+    expect((await placementFor('acme/described')).textContent).toContain('PR description')
+    await show('acme/quiet')
+    expect((await placementFor('acme/quiet')).textContent).toContain('No summary')
+    expect((await settingsFor('acme/quiet')).textContent).toContain(
+      'Inline comments can still be posted.',
+    )
   })
 
   it('asks for explicit confirmation, explaining scope, before PR description edits turn on', async () => {
@@ -753,7 +808,7 @@ describe('Repositories: summary placement', () => {
 
   it('disables only the high-level summary, without a confirmation or touching posting', async () => {
     const world = mount('/repositories', { repositories: [poster] })
-    await choose(await placementFor('acme/poster'), /^Disabled/)
+    await choose(await placementFor('acme/poster'), /^No summary/)
     await waitFor(() => expect(world.descriptionPatches).toHaveLength(1))
     expect(world.descriptionPatches[0]).toEqual({
       id: 'r3',
@@ -761,7 +816,9 @@ describe('Repositories: summary placement', () => {
     })
     expect(screen.queryByText(dialogTitle)).toBeNull()
     expect(world.patches).toEqual([])
-    await waitFor(() => expect(screen.getByText(/Inline comments still post/)).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByText(/Inline comments can still be posted/)).toBeTruthy(),
+    )
     // Posting stays on.
     expect((await modeFor('acme/poster')).textContent).toContain('Publish to GitHub')
   })
@@ -780,7 +837,7 @@ describe('Repositories: summary placement', () => {
     )
   })
 
-  it('leaving Disabled for the description still asks first', async () => {
+  it('leaving No summary for the description still asks first', async () => {
     const world = mount('/repositories', {
       repositories: [repo({ id: 'r6', fullName: 'acme/quiet', summaryDisabled: true })],
     })
