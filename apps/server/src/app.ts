@@ -10,12 +10,14 @@ import type {
   PullRequest,
   Publication,
   Repository,
+  RepositoryDefaults,
   ReviewSettings,
   Snapshot,
   Status,
+  WebhookRequest,
 } from '@rook/core'
-import { Data, Effect } from 'effect'
-import { createHmac, randomUUID } from 'node:crypto'
+import { Cause, Data, Effect } from 'effect'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
   MAX_PUBLICATION_BYTES,
   MAX_PUBLICATION_PASSES,
@@ -144,6 +146,53 @@ export const autoContinueAfter = (input: {
   }
   return at('active')
 }
+/** Where a code host delivers webhook wake-ups. Outside session auth, inside HMAC checks. */
+export const WEBHOOK_PATH = '/api/github/webhook'
+const MAX_REMEMBERED_DELIVERIES = 1024
+const REGISTRATION_TTL_MS = 60 * 60_000
+
+const isLoopback = (hostname: string) => {
+  const host = hostname.replaceAll(/^\[|\]$/g, '').toLowerCase()
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '::1' ||
+    /^127(?:\.\d{1,3}){3}$/.test(host) ||
+    host === '0.0.0.0'
+  )
+}
+
+/**
+ * The address the browser used for this request, after the same-origin check accepted it.
+ * Only an origin GitHub can reach (HTTPS, not loopback) may receive deliveries.
+ */
+export const publicOrigin = (
+  origin: string | undefined,
+): { ok: true; origin: string; reachable: boolean } | { ok: false; message: string } => {
+  let url: URL
+  try {
+    url = new URL(origin ?? '')
+  } catch {
+    return {
+      ok: false,
+      message: 'Rook couldn’t tell its own address. Reload the page and try again.',
+    }
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.origin !== origin) {
+    return {
+      ok: false,
+      message: 'Rook couldn’t tell its own address. Reload the page and try again.',
+    }
+  }
+  return {
+    ok: true,
+    origin: url.origin,
+    reachable: url.protocol === 'https:' && !isLoopback(url.hostname),
+  }
+}
+
+const webhookKey = (host: HostIdentity) => `webhook:${connectionKey(host)}`
+
 const RUN_TIMEOUT_MS = 75 * 60_000
 const SNAPSHOT_LIMIT = 200
 
@@ -346,6 +395,8 @@ export const makeRook = (deps: RookDeps) => {
         return { auth: setupPending ? 'setup' : 'anonymous', mode }
       }
       const app = yield* q(store.hostConnection)
+      const hook = app ? yield* q(store.hostWebhook(app)) : undefined
+      const checksDenied = app ? yield* q(store.checksDenied(app)) : false
       return {
         auth: 'authenticated',
         username: who.username,
@@ -357,6 +408,15 @@ export const makeRook = (deps: RookDeps) => {
                 origin: app.origin,
                 account: app.account,
                 slug: app.slug,
+                ...(hook
+                  ? {
+                      webhook: {
+                        url: hook.url,
+                        ...(hook.deliveredAt ? { lastDeliveryAt: hook.deliveredAt } : null),
+                      },
+                    }
+                  : null),
+                ...(checksDenied ? { checksDenied: true } : null),
               },
             }
           : null),
@@ -618,7 +678,7 @@ export const makeRook = (deps: RookDeps) => {
     })
 
   // ---- code host ----
-  const connectHost = (input: HostConfig) =>
+  const connectHost = (input: HostConfig, webhook?: { url: string; secret: string }) =>
     Effect.gen(function* () {
       const config = {
         ...input,
@@ -642,6 +702,10 @@ export const makeRook = (deps: RookDeps) => {
             config,
             slug,
             seal(keys.credentials, credentialKey(config), config.credential),
+            webhook && {
+              url: webhook.url,
+              secretSealed: seal(keys.credentials, webhookKey(config), webhook.secret),
+            },
           ),
         ),
       )
@@ -764,6 +828,113 @@ export const makeRook = (deps: RookDeps) => {
         q(store.setFilters(id, { pathFilters: pathFilters.length ? [...pathFilters] : null })),
       )
       return repo ?? (yield* fail(404, 'Repository not found'))
+    })
+
+  const repositoryDefaults = q(store.repositoryDefaults)
+  const setRepositoryDefaults = (defaults: RepositoryDefaults) =>
+    notify(q(store.saveRepositoryDefaults(defaults)))
+
+  // ---- webhook setup and registration ----
+  const enableWebhook = (origin: string | undefined) =>
+    Effect.gen(function* () {
+      const config = yield* requireHost
+      const { driver } = config
+      if (!driver.configureWebhook || !driver.verifyWebhook) {
+        return yield* fail(400, 'This code host doesn’t support instant updates')
+      }
+      const base = publicOrigin(origin)
+      if (!base.ok) {
+        return yield* fail(400, base.message)
+      }
+      if (!base.reachable) {
+        return yield* fail(
+          400,
+          base.origin.startsWith('https:')
+            ? `GitHub can’t reach ${base.origin} because it only points to this computer. Open Rook at an address GitHub can reach and try again.`
+            : `GitHub sends updates only over HTTPS. Open Rook at its HTTPS address and try again.`,
+        )
+      }
+      const url = `${base.origin}${WEBHOOK_PATH}`
+      const secret = randomBytes(32).toString('hex')
+      yield* hostRequest(
+        'webhook setup',
+        () => driver.configureWebhook?.(config, { url, secret }) ?? Promise.resolve(),
+        [config.credential, secret],
+      )
+      const saved = yield* notify(
+        q(store.saveHostWebhook(config, url, seal(keys.credentials, webhookKey(config), secret))),
+      )
+      if (!saved) {
+        return yield* fail(409, 'The code host changed while setting this up. Try again.')
+      }
+      return { url }
+    })
+
+  // One-time states for host registrations, bound to the user who started them.
+  const registrations = new Map<string, { username: string; expires: number; hookUrl?: string }>()
+  const registrar = () =>
+    engines.hosts.find(
+      (driver) =>
+        sameInstance(driver, githubInstance) &&
+        driver.registrationForm &&
+        driver.completeRegistration,
+    )
+  const startRegistration = (who: Identity, origin: string | undefined, posting: boolean) =>
+    Effect.gen(function* () {
+      const driver = registrar()
+      if (!driver?.registrationForm) {
+        return yield* fail(400, 'Creating an App from Rook isn’t available')
+      }
+      const base = publicOrigin(origin)
+      if (!base.ok) {
+        return yield* fail(400, base.message)
+      }
+      const now = Date.now()
+      for (const [key, entry] of registrations) {
+        if (entry.expires <= now || registrations.size >= 16) {
+          registrations.delete(key)
+        }
+      }
+      const state = randomBytes(24).toString('base64url')
+      const hookUrl = base.reachable ? `${base.origin}${WEBHOOK_PATH}` : undefined
+      registrations.set(state, {
+        username: who.username,
+        expires: now + REGISTRATION_TTL_MS,
+        ...(hookUrl ? { hookUrl } : null),
+      })
+      return {
+        ...driver.registrationForm({
+          origin: base.origin,
+          redirectUrl: `${base.origin}/repositories`,
+          ...(hookUrl ? { hookUrl } : null),
+          posting,
+          state,
+        }),
+        webhook: Boolean(hookUrl),
+      }
+    })
+  const finishRegistration = (who: Identity, code: string, state: string) =>
+    Effect.gen(function* () {
+      const entry = registrations.get(state)
+      registrations.delete(state)
+      if (!entry || entry.expires <= Date.now() || entry.username !== who.username) {
+        return yield* fail(
+          400,
+          'This GitHub App setup has expired or was started elsewhere. Start again from Rook.',
+        )
+      }
+      const driver = registrar()
+      if (!driver?.completeRegistration) {
+        return yield* fail(400, 'Creating an App from Rook isn’t available')
+      }
+      const complete = driver.completeRegistration
+      const created = yield* hostRequest('registration', () => complete(code))
+      return yield* connectHost(
+        { ...githubInstance, account: created.account, credential: created.credential },
+        created.webhookSecret && entry.hookUrl
+          ? { url: entry.hookUrl, secret: created.webhookSecret }
+          : undefined,
+      )
     })
 
   // ---- reviews ----
@@ -1669,9 +1840,118 @@ export const makeRook = (deps: RookDeps) => {
     }
     const repos = (yield* q(store.repositories)).filter((r) => r.enabled)
     for (const repo of repos) {
-      yield* pollRepository(config, repo, provider)
+      // A webhook wake-up is already looking at this repository.
+      if (!polls.has(repo.id)) {
+        yield* exclusive(repo.id, pollRepository(config, repo, provider), pollById(repo.id))
+      }
     }
   })
+
+  // ---- webhook wake-ups ----
+  // Polling stays the source of truth. A delivery only makes the next look happen sooner, and
+  // every decision is made from what the host API returns, never from the payload.
+  const polls = new Map<string, { again: boolean }>()
+  const wakes = new Set<Promise<void>>()
+  const exclusive = <E>(
+    key: string,
+    first: Effect.Effect<void, E>,
+    again: Effect.Effect<void, E>,
+  ) =>
+    Effect.gen(function* () {
+      const state = { again: false }
+      polls.set(key, state)
+      yield* first
+      while (state.again && !hub.closed.aborted) {
+        state.again = false
+        yield* again
+      }
+    }).pipe(Effect.ensuring(Effect.sync(() => polls.delete(key))))
+
+  const pollById = (id: string) =>
+    Effect.gen(function* () {
+      const config = yield* hostConfig
+      const provider = (yield* q(store.providers))[0]
+      const repo = yield* q(store.repository(id))
+      if (!config || !provider || !repo?.enabled || !ownsRepository(config, repo.id)) {
+        return
+      }
+      yield* pollRepository(config, repo, provider)
+    })
+
+  const syncQuietly = syncRepositories.pipe(Effect.asVoid)
+
+  /** Coalesce bursts: one look at a time per key, plus one more if anything arrived meanwhile. */
+  const wake = (key: string, task: Effect.Effect<void, HttpError>) => {
+    const current = polls.get(key)
+    if (current) {
+      current.again = true
+      return
+    }
+    const quiet = task.pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() =>
+          log('warn', `webhook wake-up failed: ${safeMessage(Cause.squash(cause))}`),
+        ),
+      ),
+    )
+    const promise = Effect.runPromise(exclusive(key, quiet, quiet), { signal: hub.closed }).catch(
+      () => undefined,
+    )
+    wakes.add(promise)
+    void promise.finally(() => wakes.delete(promise))
+  }
+  /** Resolves when every wake-up started so far has finished (tests and shutdown). */
+  const settleWakes = async () => {
+    while (wakes.size > 0) {
+      await Promise.all(wakes)
+    }
+  }
+
+  const deliveries = new Set<string>()
+  const receiveWebhook = (request: WebhookRequest) =>
+    Effect.gen(function* () {
+      const row = yield* q(store.hostConnection)
+      const driver = row ? driverFor(row) : undefined
+      const hook = row ? yield* q(store.hostWebhook(row)) : undefined
+      if (!row || !hook || !driver?.verifyWebhook) {
+        return 401
+      }
+      const secret = yield* Effect.try(() =>
+        open(keys.credentials, webhookKey(row), hook.secretSealed),
+      ).pipe(Effect.option)
+      if (secret._tag === 'None') {
+        log('warn', 'The stored webhook secret could not be read. Turn on instant updates again.')
+        return 401
+      }
+      const verdict = driver.verifyWebhook(row, request, secret.value)
+      if (verdict.status === 'unauthorized') {
+        return 401
+      }
+      if (verdict.status === 'malformed') {
+        return 400
+      }
+      // Replays are acknowledged and ignored. Run keys and command IDs dedupe the work anyway.
+      if (deliveries.has(verdict.deliveryId)) {
+        return 202
+      }
+      deliveries.add(verdict.deliveryId)
+      if (deliveries.size > MAX_REMEMBERED_DELIVERIES) {
+        const oldest = deliveries.values().next()
+        if (!oldest.done) {
+          deliveries.delete(oldest.value)
+        }
+      }
+      if (yield* q(store.markWebhookDelivery(row, new Date().toISOString()))) {
+        hub.notify()
+      }
+      const { wake: target } = verdict
+      if (target.kind === 'repository') {
+        wake(target.repositoryId, pollById(target.repositoryId))
+      } else if (target.kind === 'sync') {
+        wake('sync', syncQuietly)
+      }
+      return 202
+    })
 
   return {
     deps,
@@ -1690,6 +1970,13 @@ export const makeRook = (deps: RookDeps) => {
     connectHost,
     connectGithub,
     syncRepositories,
+    repositoryDefaults,
+    setRepositoryDefaults,
+    enableWebhook,
+    startRegistration,
+    finishRegistration,
+    receiveWebhook,
+    settleWakes,
     pulls,
     pullStatus,
     setRepositoryProgress,

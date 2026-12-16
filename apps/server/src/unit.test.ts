@@ -53,6 +53,12 @@ describe('deployment config', () => {
     expect(config.port).toBe(3000)
   })
 
+  it('polls every 30 seconds by default and never faster than every 15', () => {
+    expect(loadConfig({}).pollIntervalMs).toBe(30_000)
+    expect(loadConfig({ ROOK_POLL_INTERVAL_SECONDS: '15' }).pollIntervalMs).toBe(15_000)
+    expect(() => loadConfig({ ROOK_POLL_INTERVAL_SECONDS: '14' })).toThrow(/at least 15/)
+  })
+
   it('parses trusted proxy mode', () => {
     const config = loadConfig(proxyEnv)
     expect(config.auth).toMatchObject({

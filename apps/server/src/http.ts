@@ -1,9 +1,10 @@
 import { EventFrame, eventsPath } from '@rook/api'
-import { Cache, Effect, Layer, Schema, Stream } from 'effect'
+import { ByteSize, Cache, Effect, Layer, Schema, Stream } from 'effect'
+import { HttpIncomingMessage, HttpRouter, HttpServerResponse } from 'effect/http'
 import type { HttpServerRequest } from 'effect/http'
-import { HttpRouter, HttpServerResponse } from 'effect/http'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
+import { WEBHOOK_PATH } from './app'
 import type { Rook } from './app'
 import type { LocalAuth } from './auth'
 import type { ServerConfig } from './config'
@@ -21,6 +22,13 @@ export interface HttpDeps {
   /** SSE timings (tests shorten them). */
   readonly sse?: { keepaliveMs?: number; recheckMs?: number }
 }
+
+/** Bodiless answer for webhook deliveries: a rejection never explains itself. */
+const quiet = (status: number) =>
+  withSecurity(HttpServerResponse.empty({ status, headers: { 'cache-control': 'no-store' } }))
+
+/** GitHub caps payloads at 25 MiB, but the events Rook reads are far smaller. */
+export const MAX_WEBHOOK_BYTES = 1024 * 1024
 
 const runPromise = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
 
@@ -169,6 +177,31 @@ export const makeRoutes = (deps: HttpDeps) => {
       )
     })
 
+  // ---- webhook wake-ups ----
+  // Deliberately outside the session, proxy identity and same-origin checks: the code host is
+  // not a browser and never the proxy user. The HMAC signature over the raw body is the only
+  // credential. A valid delivery only makes polling look sooner. Nothing else is exempt.
+  const webhook = (request: HttpServerRequest.HttpServerRequest) =>
+    Effect.gen(function* () {
+      const length = Number(request.headers['content-length'] ?? '0')
+      if (!Number.isFinite(length) || length > MAX_WEBHOOK_BYTES) {
+        return quiet(413)
+      }
+      const body = yield* request.arrayBuffer.pipe(
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_WEBHOOK_BYTES)),
+        Effect.option,
+      )
+      if (body._tag === 'None') {
+        return quiet(413)
+      }
+      const headers: Record<string, string | undefined> = {}
+      for (const name of ['x-hub-signature-256', 'x-github-event', 'x-github-delivery']) {
+        headers[name] = request.headers[name]
+      }
+      const status = yield* rook.receiveWebhook({ headers, body: new Uint8Array(body.value) })
+      return quiet(status)
+    }).pipe(Effect.catch(() => Effect.succeed(quiet(500))))
+
   /** Unknown API paths and methods: gate first, so a direct peer still sees 403. */
   const apiNotFound = (request: HttpServerRequest.HttpServerRequest) =>
     Effect.map(gate(request), (access) =>
@@ -225,6 +258,7 @@ export const makeRoutes = (deps: HttpDeps) => {
   const rawRoutes = HttpRouter.addAll([
     HttpRouter.route('GET', eventsPath, events),
     HttpRouter.route('GET', '/api/avatars/:id', avatar),
+    HttpRouter.route('POST', WEBHOOK_PATH, webhook),
     HttpRouter.route('*', '/api/*', apiNotFound),
     HttpRouter.route('*', '*', staticFile),
   ])

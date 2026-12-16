@@ -4,6 +4,9 @@ export type {
   ProgressDelivery,
   ProgressReceipt,
   ProgressChannel,
+  WebhookRequest,
+  WebhookVerdict,
+  WebhookWake,
 } from './code-host'
 export * from './model-limits'
 export { groupWalkthrough, type ChangeGroup } from './walkthrough'
@@ -35,6 +38,7 @@ export type ReviewSeries = RecordOf<'ReviewSeries'>
 export type Review = RecordOf<'Review'>
 export type Provider = RecordOf<'Provider'>
 export type Status = RecordOf<'Status'>
+export type RepositoryDefaults = RecordOf<'RepositoryDefaults'>
 export type ProviderCheck = RecordOf<'ProviderCheck'>
 export type ArchivePage = RecordOf<'ArchivePage'>
 export type Snapshot = RecordOf<'Snapshot'>

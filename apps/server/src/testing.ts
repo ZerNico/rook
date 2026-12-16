@@ -16,6 +16,7 @@ import { loadConfig } from './config'
 import type { ServerConfig } from './config'
 import type { Fetcher } from './model-metadata'
 import { githubHost } from './hosts'
+import { verifyWebhook } from '@rook/github'
 import type { AppConfig } from '@rook/github'
 import type { Engines, ModelConfig, ReviewInput, ReviewOptions } from './ports'
 import { start } from './server'
@@ -98,6 +99,17 @@ export interface FakeState {
   modelRequests: Array<{ url: string; init: RequestInit }>
   /** Answer for `GET <base>/models`; by default the endpoint does not support it (404). */
   modelsImpl?: (url: string, init: RequestInit) => Response | Promise<Response>
+  /** Repository IDs whose open pull requests were listed, in call order (one per poll). */
+  pollCalls: Array<string>
+  /** Optional hook into the pull request listing, e.g. to hold a poll open. */
+  pullsImpl?: (repositoryId: string) => Promise<void>
+  /** Webhook configurations sent to the host. */
+  webhookConfigs: Array<{ url: string; secret: string }>
+  /** Answers for App manifest codes. */
+  registrations: Map<string, { appId: string; slug: string; webhookSecret?: string }>
+  repositoryCalls: number
+  /** Repositories the host lists; defaults to two synthetic ones. */
+  hostRepos?: Array<Repository>
 }
 
 export const fakeEngines = (state: FakeState): Engines => ({
@@ -142,9 +154,16 @@ export const fakeEngines = (state: FakeState): Engines => ({
         state.connectCalls.push(config)
         return { slug: state.appSlug ?? 'rook-test-app' }
       },
-      repositories: async () => [repo, { ...repo, id: '102', fullName: 'example/gadgets' }],
+      repositories: async () => {
+        state.repositoryCalls++
+        return state.hostRepos ?? [repo, { ...repo, id: '102', fullName: 'example/gadgets' }]
+      },
       reviewConfig: async (_config, _repo, baseSha) => state.reviewConfig?.(baseSha),
-      pulls: async () => state.pulls,
+      pulls: async (_config, r) => {
+        state.pollCalls.push(r.id)
+        await state.pullsImpl?.(r.id)
+        return state.pulls
+      },
       pullStatus: async (_config, _repo, number) => {
         const ended = state.ended?.get(number)
         if (ended) {
@@ -185,6 +204,22 @@ export const fakeEngines = (state: FakeState): Engines => ({
       },
       reportProgress: async () => ({ status: 'unsupported' }),
       commands: async () => state.commands,
+      configureWebhook: async (_config, hook) => {
+        state.webhookConfigs.push(hook)
+      },
+      verifyWebhook,
+      completeRegistration: async (code) => {
+        const found = state.registrations.get(code)
+        state.registrations.delete(code)
+        if (!found) {
+          throw new Error('Not Found')
+        }
+        return {
+          connection: { appId: found.appId, privateKey: FAKE_KEY },
+          slug: found.slug,
+          ...(found.webhookSecret ? { webhookSecret: found.webhookSecret } : null),
+        }
+      },
     }),
   ],
 })
@@ -199,6 +234,10 @@ export const newState = (): FakeState => ({
   connectCalls: [],
   providerTests: [],
   modelRequests: [],
+  pollCalls: [],
+  webhookConfigs: [],
+  registrations: new Map(),
+  repositoryCalls: 0,
 })
 
 /** Stub for provider metadata discovery: records the request, never touches the network. */

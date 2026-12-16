@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { KeyRoundIcon, LogOutIcon, MountainIcon, PaletteIcon, UserIcon } from 'lucide-react'
 import { PageBody, PageHeader } from '../../components/shell'
 import { ReviewLimits } from '../../components/review-limits'
+import { RepositoryDefaults } from '../../components/repository-defaults'
 import { ErrorPanel } from '../../components/route-states'
 import { Sheet, SheetRow, SheetSection } from '../../components/settings-sheet'
 import { Button } from '../../components/ui/button'
@@ -94,6 +95,13 @@ function SettingsPage() {
 
             <SheetSection title="Review limits">
               <ReviewLimits />
+            </SheetSection>
+
+            <SheetSection
+              title="New repositories"
+              description="Used once, when Rook first finds a repository. Repositories you already have keep their settings."
+            >
+              <RepositoryDefaults />
             </SheetSection>
 
             <SheetSection title={host?.label ?? 'GitHub'}>

@@ -5,7 +5,7 @@ exact commits of a pull request, a pure publication preview, and a publisher tha
 GitHub before it writes. It is server-side only (Node 24, system `git` 2.31+). `@rook/core` stays
 browser-safe; this package depends on it for types only.
 
-Everything is outbound: no webhook, no listener, no public endpoint. Reviewers never receive
+Everything is outbound except optional webhook verification: `verifyWebhook` checks a signed delivery and only says which repository to poll sooner. `configureWebhook` and `completeRegistration` set up the App's webhook and finish the App manifest flow. Reviewers never receive
 credentials, and nothing here approves, blocks, pushes or edits code.
 
 ## Exports
@@ -152,7 +152,7 @@ error or 5xx. Writes are never retried and are spaced one second apart.
   publish reconciles again.
 - Finding identity is title-based; if the model rewords a title for the same issue, it can be posted again.
 - Rate-limit state is in memory and resets on restart. Locks are in-process (single instance only).
-- GitHub.com only (hosts are fixed), REST only, no webhooks, GraphQL or thread resolution.
+- GitHub.com only (hosts are fixed), REST only. Webhooks only wake polling. No GraphQL or thread resolution.
 - Tested on macOS with Apple Git 2.54 only; Linux amd64/arm64 and Windows are untested.
 
 ## Live progress

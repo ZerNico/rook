@@ -1,14 +1,17 @@
 import { connectedHost } from '../../lib/code-host'
-import { useState } from 'react'
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import type { Repository } from '@rook/core'
 import {
   BookMarkedIcon,
   CircleCheckIcon,
+  ExternalLinkIcon,
   GitPullRequestIcon,
+  PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  ZapIcon,
 } from 'lucide-react'
 import { PageBody, PageHeader } from '../../components/shell'
 import { GithubConnectForm, RegisterHelp } from '../../components/github-connect'
@@ -23,6 +26,8 @@ import {
   progressSummary,
 } from '../../components/progress-controls'
 import { SelectField } from '../../components/select-field'
+import { MODES, SUMMARIES, SUMMARY_NOTES } from '../../components/repository-options'
+import type { Mode, Summary } from '../../components/repository-options'
 import {
   RowBadge,
   Sheet,
@@ -42,18 +47,36 @@ import {
 } from '../../components/ui/select'
 import { Spinner } from '../../components/ui/spinner'
 import { errorMessage } from '../../lib/api'
+import { FormError } from '../../components/form'
 import {
   statusQuery,
+  useEnableWebhook,
+  useFinishRegistration,
   usePatchRepository,
   useSetDescriptionSummary,
   useSetRepositoryProgress,
   useSyncRepositories,
 } from '../../lib/queries'
+import { useOnReturn } from '../../lib/return-sync'
+import { searchString } from '../../lib/search'
 import { useSnapshot } from '../../lib/use-snapshot'
 
+/** GitHub returns from App registration with a one-time code and Rook's state. */
+interface RegistrationReturn {
+  code?: string
+  state?: string
+}
+
 export const Route = createFileRoute('/_app/repositories')({
+  validateSearch: (s: unknown): RegistrationReturn => ({
+    code: searchString(s, 'code')?.slice(0, 100),
+    state: searchString(s, 'state')?.slice(0, 100),
+  }),
   component: RepositoriesPage,
 })
+
+/** GitHub's App settings page for a personal App. Organization Apps live under the org. */
+const appSettingsUrl = (slug: string) => `https://github.com/settings/apps/${slug}`
 
 function RepositoriesPage() {
   const [manage, setManage] = useState<'credentials' | 'register'>()
@@ -62,6 +85,13 @@ function RepositoriesPage() {
   const sync = useSyncRepositories()
   const [query, setQuery] = useState('')
   const host = connectedHost(status.data)
+  const registration = useRegistrationReturn(() => sync.mutate())
+  // Sync once when the user comes back from installing the App on more repositories.
+  const syncOnReturn = useOnReturn(() => {
+    if (!sync.isPending) {
+      sync.mutate()
+    }
+  })
   const repos = snapshot.data?.repositories ?? []
   const needle = query.trim().toLowerCase()
   const shown = needle ? repos.filter((r) => r.fullName.toLowerCase().includes(needle)) : repos
@@ -73,19 +103,49 @@ function RepositoriesPage() {
         description="Choose which repositories to review and where to post."
         actions={
           host && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => sync.mutate()}
-              disabled={sync.isPending}
-            >
-              {sync.isPending ? <Spinner /> : <RefreshCwIcon data-icon="inline-start" />}
-              Sync from {host.label}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {host.github && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={syncOnReturn}
+                  render={
+                    <a
+                      href={`https://github.com/apps/${host.slug}/installations/new`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                    />
+                  }
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  Add repositories
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => sync.mutate()}
+                disabled={sync.isPending}
+              >
+                {sync.isPending ? <Spinner /> : <RefreshCwIcon data-icon="inline-start" />}
+                Sync from {host.label}
+              </Button>
+            </div>
           )
         }
       />
       <PageBody>
+        {registration.pending && (
+          <p role="status" className="mb-4 flex items-center gap-2 text-[0.86rem]">
+            <Spinner />
+            Connecting your new GitHub App…
+          </p>
+        )}
+        {registration.error && (
+          <div className="mb-4">
+            <FormError>{registration.error}</FormError>
+          </div>
+        )}
         {status.isPending ? (
           <Skeleton className="h-40 w-full rounded-[13px]" />
         ) : status.isError ? (
@@ -116,9 +176,9 @@ function RepositoriesPage() {
             ) : snapshot.isError && !snapshot.data ? (
               <ErrorPanel error={snapshot.error} onRetry={() => void snapshot.refetch()} />
             ) : repos.length === 0 ? (
-              <SheetEmpty icon={BookMarkedIcon} title="No repositories found">
+              <SheetEmpty icon={BookMarkedIcon} title="No repositories yet">
                 {host.github
-                  ? 'Install your GitHub App on at least one repository, then sync.'
+                  ? 'Choose Add repositories to install your GitHub App on the repositories you want reviewed. Rook syncs when you come back.'
                   : 'Grant access to a repository, then sync.'}
               </SheetEmpty>
             ) : (
@@ -156,7 +216,15 @@ function RepositoriesPage() {
                 ) : (
                   <Sheet aria-label="Repositories">
                     {shown.map((r) => (
-                      <RepoRow key={r.id} repo={r} />
+                      <RepoRow
+                        key={r.id}
+                        repo={r}
+                        checksDenied={
+                          status.data?.host?.checksDenied && host.github
+                            ? appSettingsUrl(host.slug)
+                            : undefined
+                        }
+                      />
                     ))}
                   </Sheet>
                 )}
@@ -179,6 +247,21 @@ function RepositoriesPage() {
                       size="sm"
                       variant="outline"
                       className="h-10 sm:h-9"
+                      render={
+                        <a
+                          href={appSettingsUrl(host.slug)}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        />
+                      }
+                    >
+                      App settings
+                      <ExternalLinkIcon data-icon="inline-end" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-10 sm:h-9"
                       onClick={() => setManage('credentials')}
                     >
                       Replace credentials
@@ -194,6 +277,9 @@ function RepositoriesPage() {
                   </div>
                 )}
               </SheetCard>
+              {host.github && (
+                <InstantUpdates slug={host.slug} webhook={status.data?.host?.webhook} />
+              )}
               <Dialog
                 open={Boolean(manage)}
                 onOpenChange={(open) => {
@@ -228,27 +314,6 @@ function RepositoriesPage() {
   )
 }
 
-type Mode = 'manual' | 'private' | 'publish'
-type Summary = 'comment' | 'description' | 'disabled'
-
-const MODES: Array<{ value: Mode; label: string }> = [
-  { value: 'manual', label: 'Manual only' },
-  { value: 'private', label: 'Automatic · Private' },
-  { value: 'publish', label: 'Automatic · Publish to GitHub' },
-]
-
-const SUMMARIES: Array<{ value: Summary; label: string }> = [
-  { value: 'comment', label: 'Walkthrough comment' },
-  { value: 'description', label: 'PR description' },
-  { value: 'disabled', label: 'Disabled' },
-]
-
-const SUMMARY_NOTES: Record<Summary, string> = {
-  comment: 'Rook keeps one comment up to date.',
-  description: 'Rook edits only its own section of the description.',
-  disabled: 'No summary. Inline comments still post.',
-}
-
 /**
  * What the review mode covers. Turning Automatic on stamps a start time: pull requests already
  * open are skipped, newer ones and their pushes are followed. Enabled repositories without a start
@@ -268,7 +333,7 @@ function modeNote(repo: Repository, mode: Mode): string {
   return `Reviews pull requests opened${when ? ` since ${when}` : ' after this was turned on'}, and each new push. Older ones are skipped.`
 }
 
-function RepoRow({ repo }: { repo: Repository }) {
+function RepoRow({ repo, checksDenied }: { repo: Repository; checksDenied?: string }) {
   const patch = usePatchRepository()
   const descriptionPatch = useSetDescriptionSummary()
   const progressPatch = useSetRepositoryProgress()
@@ -450,6 +515,7 @@ function RepoRow({ repo }: { repo: Repository }) {
         </div>
         <ProgressControls
           repo={repo}
+          checksDenied={checksDenied}
           publishing={mode === 'publish'}
           pending={progressPatch.isPending}
           onChange={(next) => {
@@ -542,5 +608,110 @@ function RepoRow({ repo }: { repo: Repository }) {
         </p>
       </ConfirmDialog>
     </li>
+  )
+}
+
+/**
+ * Finish GitHub's App manifest flow: exchange the one-time code once, then drop it from the
+ * address bar so a reload or a shared link can't replay it.
+ */
+function useRegistrationReturn(onConnected: () => void) {
+  const { code, state } = Route.useSearch()
+  const navigate = useNavigate()
+  const finish = useFinishRegistration()
+  const started = useRef(false)
+  useEffect(() => {
+    if (!code || !state || started.current) {
+      return
+    }
+    started.current = true
+    void navigate({ to: '/repositories', search: {}, replace: true })
+    finish.mutate({ code, state }, { onSuccess: onConnected })
+  }, [code, state, navigate, finish, onConnected])
+  return {
+    pending: finish.isPending,
+    error: finish.isError ? errorMessage(finish.error) : undefined,
+  }
+}
+
+/**
+ * Webhook wake-ups. Rook can point the App's webhook here, but GitHub's API can't switch it on or
+ * pick events, so the last two steps happen on GitHub.
+ */
+function InstantUpdates({
+  slug,
+  webhook,
+}: {
+  slug: string
+  webhook?: { url: string; lastDeliveryAt?: string }
+}) {
+  const enable = useEnableWebhook()
+  const last = webhook?.lastDeliveryAt ? new Date(webhook.lastDeliveryAt) : undefined
+  const lastLabel =
+    last && !Number.isNaN(last.getTime())
+      ? last.toLocaleString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        })
+      : undefined
+  return (
+    <SheetCard className="mt-3">
+      <section aria-labelledby="instant-updates" className="space-y-3 text-sm">
+        <div className="flex flex-wrap items-start gap-3">
+          <ZapIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div className="min-w-0 flex-1 basis-56">
+            <h3 id="instant-updates" className="font-medium">
+              Instant updates
+            </h3>
+            <p className="mt-0.5 text-[0.84rem] leading-snug text-muted-foreground">
+              {webhook
+                ? lastLabel
+                  ? `Instant updates are working. Last update from GitHub ${lastLabel}.`
+                  : 'Waiting for the first update from GitHub. Finish the steps below.'
+                : 'Rook checks GitHub every 30 seconds. With instant updates, GitHub tells Rook about pushes and comments right away. Open Rook at the HTTPS address GitHub should use before you turn this on.'}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant={webhook ? 'ghost' : 'outline'}
+            className="h-10 sm:h-9"
+            disabled={enable.isPending}
+            onClick={() => enable.mutate()}
+          >
+            {enable.isPending && <Spinner />}
+            {webhook ? 'Set up again' : 'Turn on instant updates'}
+          </Button>
+        </div>
+        {enable.isError && <FormError>{errorMessage(enable.error)}</FormError>}
+        {webhook && !lastLabel && (
+          <ol className="m-0 list-decimal space-y-1 pl-5 text-[0.84rem] leading-snug text-muted-foreground">
+            <li>
+              Open your{' '}
+              <a
+                className="text-primary hover:underline"
+                href={appSettingsUrl(slug)}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                App settings on GitHub
+              </a>
+              . Under Webhook, tick Active and save.
+            </li>
+            <li>
+              Under Permissions and events, subscribe to Pull request and Issue comment, then save.
+              GitHub may ask for read access to Issues first.
+            </li>
+            <li>Rook shows the time of the first update here once it arrives.</li>
+          </ol>
+        )}
+        {webhook && (
+          <p className="text-[0.8rem] text-muted-foreground [overflow-wrap:anywhere]">
+            Webhook address <span className="font-mono text-foreground">{webhook.url}</span>
+          </p>
+        )}
+      </section>
+    </SheetCard>
   )
 }

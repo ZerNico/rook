@@ -4,13 +4,15 @@ import { GitHubClient, defaultClientOptions } from './client'
 import type { ClientOptions } from './client'
 import { runGit as defaultRunGit } from './git'
 import type { GitRunner } from './git'
-import { octokitTransport } from './transport'
+import { anonymousTransport, octokitTransport } from './transport'
 import type { Transport, TransportFactory } from './transport'
 import { assertAppConfig } from './validate'
 import type { AppConfig, Rec } from './validate'
 
 export interface Deps {
   transportFactory: TransportFactory
+  /** Unauthenticated requests (App manifest conversion). Tests replace this. */
+  anonymousTransport: () => Pick<Transport, 'request'>
   runGit: GitRunner
   now: () => number
   sleep: (ms: number) => Promise<void>
@@ -29,6 +31,7 @@ export interface Deps {
 export function defaultDeps(): Deps {
   return {
     transportFactory: octokitTransport,
+    anonymousTransport: () => anonymousTransport(),
     runGit: defaultRunGit,
     now: () => Date.now(),
     sleep: defaultClientOptions.sleep,

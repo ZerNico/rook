@@ -117,6 +117,64 @@ async function stubReviewSettings(page: Page) {
   )
 }
 
+test('repository onboarding fits a phone in both color schemes', async ({ page }) => {
+  await page.route('**/api/status', (route) =>
+    route.fulfill({
+      json: {
+        auth: 'authenticated',
+        mode: 'local',
+        username: 'operator',
+        host: {
+          provider: 'github',
+          origin: 'https://github.com',
+          account: '4242',
+          slug: 'rook-synthetic-app',
+          checksDenied: true,
+          webhook: { url: 'https://rook.example.test/api/github/webhook' },
+        },
+      },
+    }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        cursor: 0,
+        providers: [],
+        reviews: [],
+        repositories: [
+          { id: '1', fullName: 'acme/widgets', installationId: 1, enabled: true, publish: true },
+        ],
+      },
+    }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/repository-defaults', (route) =>
+    route.fulfill({ json: { mode: 'manual', summary: 'description' } }),
+  )
+  await stubReviewSettings(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.goto(`${baseUrl}/repositories`)
+    await expect(page.getByRole('link', { name: 'Add repositories' })).toHaveAttribute(
+      'href',
+      'https://github.com/apps/rook-synthetic-app/installations/new',
+    )
+    await expect(page.getByText(/didn’t let Rook create a status check/)).toBeVisible()
+    await expect(page.getByText(/Waiting for the first update from GitHub/)).toBeVisible()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true)
+    await page.goto(`${baseUrl}/settings`)
+    await expect(page.getByRole('combobox', { name: 'Review mode' })).toBeVisible()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true)
+  }
+})
+
 test('setup can be skipped, reopened and dismissed without starting a review', async ({ page }) => {
   const writes: Array<string> = []
   page.on('request', (r) => {
@@ -1663,6 +1721,11 @@ test('bootstrap, authenticate and synchronize provider settings across tabs', as
   await expect(page.getByText('Saved.', { exact: true })).toBeVisible()
   await expect(peer.getByLabel('Wall time', { exact: true })).toHaveValue('120')
   await peer.close()
+  await page.getByRole('combobox', { name: 'Review mode' }).click()
+  await page.getByRole('option', { name: 'Automatic · Private' }).click()
+  await expect
+    .poll(async () => (await api.get(`${url}/repository-defaults`)).text())
+    .toBe('{"mode":"private","summary":"description"}')
   expect((await api.post(`${url}/logout`, { data: {}, headers })).ok()).toBe(true)
   expect((await api.get(`${url}/snapshot`)).status()).toBe(401)
 })

@@ -1,5 +1,13 @@
-import { createHash } from 'node:crypto'
-import type { CodeHost, Repository, PullRequest, PullStatus } from '@rook/core'
+import { createHash, randomBytes } from 'node:crypto'
+import { appManifest } from '@rook/github'
+import type {
+  CodeHost,
+  Repository,
+  PullRequest,
+  PullStatus,
+  WebhookRequest,
+  WebhookVerdict,
+} from '@rook/core'
 
 /** An operator installs a driver for an exact, trusted instance. User input never
  * supplies a destination to fetch, or selects another server for existing keys. */
@@ -11,10 +19,28 @@ export interface HostIdentity {
 export interface HostConfig extends HostIdentity {
   credential: string
 }
-export interface HostDriver extends CodeHost<HostConfig> {
+export interface HostDriver extends Omit<
+  CodeHost<HostConfig>,
+  'verifyWebhook' | 'completeRegistration'
+> {
   provider: string
   origin: string
   validate: (config: HostConfig) => string | undefined
+  /** Repository IDs in an accepted verdict are scoped to `host`, like every other ID. */
+  verifyWebhook?: (host: HostIdentity, request: WebhookRequest, secret: string) => WebhookVerdict
+  completeRegistration?: (
+    code: string,
+  ) => Promise<{ account: string; credential: string; slug: string; webhookSecret?: string }>
+  /** A browser form that registers a new connection on the host and returns with a code. */
+  registrationForm?: (options: RegistrationOptions) => { url: string; manifest: string }
+}
+
+export interface RegistrationOptions {
+  origin: string
+  redirectUrl: string
+  hookUrl?: string
+  posting: boolean
+  state: string
 }
 export const githubInstance = { provider: 'github', origin: 'https://github.com' }
 export const sameInstance = (
@@ -50,6 +76,8 @@ export function defineHost<C>(
   definition: Pick<HostDriver, 'provider' | 'origin' | 'validate'>,
   native: CodeHost<C>,
   credentials: (input: HostConfig) => C,
+  /** The inverse of `credentials`, for registrations that return a new connection. */
+  connection?: (native: C) => { account: string; credential: string },
 ): HostDriver {
   const config = (input: HostConfig) => {
     if (!sameInstance(definition, input)) {
@@ -95,11 +123,64 @@ export function defineHost<C>(
         ...command,
         id: prefix(c) + command.id,
       })),
+    ...(native.configureWebhook && {
+      configureWebhook: async (c: HostConfig, hook: { url: string; secret: string }) => {
+        if (!native.configureWebhook) {
+          throw new Error('Webhooks are not supported')
+        }
+        return native.configureWebhook(config(c), hook)
+      },
+    }),
+    ...(native.verifyWebhook && {
+      verifyWebhook: (host: HostIdentity, request: WebhookRequest, secret: string) => {
+        if (!native.verifyWebhook || !sameInstance(definition, host)) {
+          return { status: 'unauthorized' } as const
+        }
+        const verdict = native.verifyWebhook(request, secret)
+        if (verdict.status !== 'accepted' || verdict.wake.kind !== 'repository') {
+          return verdict
+        }
+        const id = prefix(host) + verdict.wake.repositoryId
+        return {
+          ...verdict,
+          wake: ownsRepository(host, id)
+            ? ({ kind: 'repository', repositoryId: id } as const)
+            : ({ kind: 'ignore' } as const),
+        }
+      },
+    }),
+    ...(native.completeRegistration &&
+      connection && {
+        completeRegistration: async (code: string) => {
+          if (!native.completeRegistration) {
+            throw new Error('Registration is not supported')
+          }
+          const done = await native.completeRegistration(code)
+          return {
+            ...connection(done.connection),
+            slug: done.slug,
+            ...(done.webhookSecret ? { webhookSecret: done.webhookSecret } : null),
+          }
+        },
+      }),
   }
 }
 
+/** GitHub's App manifest flow: POST `manifest` to `url`; GitHub returns `code` and `state`. */
+const githubRegistration = (options: RegistrationOptions) => ({
+  url: `https://github.com/settings/apps/new?state=${encodeURIComponent(options.state)}`,
+  manifest: JSON.stringify(
+    appManifest({
+      redirectUrl: options.redirectUrl,
+      ...(options.hookUrl ? { hookUrl: options.hookUrl } : null),
+      posting: options.posting,
+      name: `Rook ${randomBytes(3).toString('hex')}`,
+    }),
+  ),
+})
+
 export function githubHost(native: CodeHost<{ appId: string; privateKey: string }>) {
-  return defineHost(
+  const driver = defineHost(
     {
       ...githubInstance,
       validate: ({ account, credential }) => {
@@ -119,5 +200,7 @@ export function githubHost(native: CodeHost<{ appId: string; privateKey: string 
     },
     native,
     (c) => ({ appId: c.account, privateKey: c.credential }),
+    (c) => ({ account: c.appId, credential: c.privateKey }),
   )
+  return { ...driver, registrationForm: githubRegistration }
 }

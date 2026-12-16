@@ -11,6 +11,7 @@ import type {
   Phase,
   Provider,
   Repository,
+  RepositoryDefaults,
   Review,
 } from '@rook/core'
 import {
@@ -68,6 +69,74 @@ export interface EventRow {
 const defaultProviderKey = 'settings.defaultProvider'
 const providerPriority = sql`CASE WHEN ${providersTable.id} = (SELECT value FROM meta WHERE key = ${defaultProviderKey}) THEN 0 ELSE 1 END`
 export const REVIEW_SETTINGS_KEY = 'settings.review'
+/** Meta key for the settings given to newly discovered repositories. */
+export const REPOSITORY_DEFAULTS_KEY = 'settings.repositoryDefaults'
+/** Meta key for webhook wake-ups of the active connection: JSON `HostWebhook`. */
+const WEBHOOK_KEY = 'host.webhook'
+/** Meta key naming the connection whose status check was refused for lack of permission. */
+const CHECKS_DENIED_KEY = 'host.checksDenied'
+
+export const DEFAULT_REPOSITORY_SETTINGS: RepositoryDefaults = {
+  mode: 'manual',
+  summary: 'description',
+}
+
+/** Malformed or missing values fall back to manual, which never starts paid or public work. */
+export const parseRepositoryDefaults = (json: string | undefined): RepositoryDefaults => {
+  try {
+    const value: unknown = json ? JSON.parse(json) : undefined
+    if (value && typeof value === 'object' && 'mode' in value && 'summary' in value) {
+      const { mode, summary } = value
+      if (
+        (mode === 'manual' || mode === 'private' || mode === 'publish') &&
+        (summary === 'description' || summary === 'comment' || summary === 'disabled')
+      ) {
+        return { mode, summary }
+      }
+    }
+  } catch {
+    // fall through
+  }
+  return DEFAULT_REPOSITORY_SETTINGS
+}
+
+/** Sealed with the connection identity as associated data. The secret never leaves the server. */
+export interface HostWebhook {
+  readonly connection: string
+  readonly url: string
+  readonly secretSealed: string
+  readonly deliveredAt?: string
+}
+
+const parseWebhook = (json: string | undefined): HostWebhook | undefined => {
+  try {
+    const value: unknown = json ? JSON.parse(json) : undefined
+    if (
+      value &&
+      typeof value === 'object' &&
+      'connection' in value &&
+      'url' in value &&
+      'secretSealed' in value &&
+      typeof value.connection === 'string' &&
+      typeof value.url === 'string' &&
+      typeof value.secretSealed === 'string'
+    ) {
+      const deliveredAt =
+        'deliveredAt' in value && typeof value.deliveredAt === 'string'
+          ? value.deliveredAt
+          : undefined
+      return {
+        connection: value.connection,
+        url: value.url,
+        secretSealed: value.secretSealed,
+        ...(deliveredAt ? { deliveredAt } : null),
+      }
+    }
+  } catch {
+    // fall through
+  }
+  return undefined
+}
 
 const now = () => new Date().toISOString()
 
@@ -501,6 +570,106 @@ export const makeStore = Effect.gen(function* () {
         .values({ key, value })
         .onConflictDoUpdate({ target: metaTable.key, set: { value } }),
 
+    repositoryDefaults: db
+      .select()
+      .from(metaTable)
+      .where(eq(metaTable.key, REPOSITORY_DEFAULTS_KEY))
+      .pipe(Effect.map((rows) => parseRepositoryDefaults(rows[0]?.value))),
+    saveRepositoryDefaults: (defaults: RepositoryDefaults) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const value = JSON.stringify({ mode: defaults.mode, summary: defaults.summary })
+          yield* tx
+            .insert(metaTable)
+            .values({ key: REPOSITORY_DEFAULTS_KEY, value })
+            .onConflictDoUpdate({ target: metaTable.key, set: { value } })
+          yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          return parseRepositoryDefaults(value)
+        }),
+      ),
+
+    /** Webhook settings, only while they belong to the active connection. */
+    hostWebhook: (host: HostIdentity) =>
+      db
+        .select()
+        .from(metaTable)
+        .where(eq(metaTable.key, WEBHOOK_KEY))
+        .pipe(
+          Effect.map((rows) => {
+            const hook = parseWebhook(rows[0]?.value)
+            return hook && hook.connection === connectionKey(host) ? hook : undefined
+          }),
+        ),
+    /** Replace the webhook secret of the active connection. A stale request changes nothing. */
+    saveHostWebhook: (host: HostIdentity, url: string, secretSealed: string) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const [current] = yield* tx.select().from(hostTable).limit(1)
+          if (!current || connectionKey(current) !== connectionKey(host)) {
+            return false
+          }
+          const value = JSON.stringify({ connection: connectionKey(host), url, secretSealed })
+          yield* tx
+            .insert(metaTable)
+            .values({ key: WEBHOOK_KEY, value })
+            .onConflictDoUpdate({ target: metaTable.key, set: { value } })
+          yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          return true
+        }),
+      ),
+    /** Record an authenticated delivery. True when it is the first since setup. */
+    markWebhookDelivery: (host: HostIdentity, at: string) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const [row] = yield* tx.select().from(metaTable).where(eq(metaTable.key, WEBHOOK_KEY))
+          const hook = parseWebhook(row?.value)
+          if (!hook || hook.connection !== connectionKey(host)) {
+            return false
+          }
+          yield* tx
+            .update(metaTable)
+            .set({ value: JSON.stringify({ ...hook, deliveredAt: at }) })
+            .where(eq(metaTable.key, WEBHOOK_KEY))
+          if (!hook.deliveredAt) {
+            yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at })
+          }
+          return !hook.deliveredAt
+        }),
+      ),
+
+    checksDenied: (host: HostIdentity) =>
+      db
+        .select()
+        .from(metaTable)
+        .where(eq(metaTable.key, CHECKS_DENIED_KEY))
+        .pipe(Effect.map((rows) => rows[0]?.value === connectionKey(host))),
+    /** Remember (or forget) that the host refused a status check. True when this changed. */
+    setChecksDenied: (host: HostIdentity, denied: boolean) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const key = connectionKey(host)
+          const [current] = yield* tx.select().from(hostTable).limit(1)
+          const [row] = yield* tx
+            .select()
+            .from(metaTable)
+            .where(eq(metaTable.key, CHECKS_DENIED_KEY))
+          const was = row?.value === key
+          if (was === denied || !current || connectionKey(current) !== key) {
+            return false
+          }
+          if (denied) {
+            yield* tx
+              .insert(metaTable)
+              .values({ key: CHECKS_DENIED_KEY, value: key })
+              .onConflictDoUpdate({ target: metaTable.key, set: { value: key } })
+          } else {
+            yield* tx.delete(metaTable).where(eq(metaTable.key, CHECKS_DENIED_KEY))
+          }
+          yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
+          return true
+        }),
+      ),
+
     /** Replace the UI-set review limits and invalidate snapshots in one transaction. */
     saveReviewSettings: (json: string) =>
       db.transaction((tx) =>
@@ -690,7 +859,12 @@ export const makeStore = Effect.gen(function* () {
           return Boolean(changed)
         }),
       ),
-    saveHost: (host: HostIdentity, slug: string, credentialSealed: string) =>
+    saveHost: (
+      host: HostIdentity,
+      slug: string,
+      credentialSealed: string,
+      webhook?: { url: string; secretSealed: string },
+    ) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
           const [old] = yield* tx.select().from(hostTable).limit(1)
@@ -700,6 +874,16 @@ export const makeStore = Effect.gen(function* () {
               .update(repositoriesTable)
               .set({ active: false, enabled: false, publish: false, descriptionSummary: false })
             yield* tx.delete(deliveryTable)
+            yield* tx.delete(metaTable).where(eq(metaTable.key, WEBHOOK_KEY))
+          }
+          // New credentials may come with new permissions. The next check delivery finds out.
+          yield* tx.delete(metaTable).where(eq(metaTable.key, CHECKS_DENIED_KEY))
+          if (webhook) {
+            const value = JSON.stringify({ connection: connectionKey(host), ...webhook })
+            yield* tx
+              .insert(metaTable)
+              .values({ key: WEBHOOK_KEY, value })
+              .onConflictDoUpdate({ target: metaTable.key, set: { value } })
           }
           const values = {
             id: 1,
@@ -746,6 +930,14 @@ export const makeStore = Effect.gen(function* () {
             return false
           }
           const ids = repos.map((r) => r.id)
+          const [stored] = yield* tx
+            .select()
+            .from(metaTable)
+            .where(eq(metaTable.key, REPOSITORY_DEFAULTS_KEY))
+          const defaults = parseRepositoryDefaults(stored?.value)
+          const automatic = defaults.mode !== 'manual'
+          // Like turning Automatic on by hand: only pull requests and commands after discovery.
+          const discoveredAt = now()
           for (const repo of repos) {
             yield* tx
               .insert(repositoriesTable)
@@ -753,10 +945,13 @@ export const makeStore = Effect.gen(function* () {
                 id: repo.id,
                 fullName: repo.fullName,
                 installationId: repo.installationId ?? 0,
-                enabled: false,
-                publish: false,
-                // First discovery only. Never change placement on resync or upgrade.
-                descriptionSummary: true,
+                // First discovery only. Resync and upgrades never change these.
+                enabled: automatic,
+                publish: defaults.mode === 'publish',
+                automaticSince: automatic ? discoveredAt : null,
+                commandsSince: automatic ? discoveredAt : null,
+                descriptionSummary: defaults.summary === 'description',
+                summaryDisabled: defaults.summary === 'disabled',
                 active: true,
               })
               .onConflictDoUpdate({

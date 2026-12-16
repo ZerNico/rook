@@ -17,6 +17,7 @@ import {
   Provider,
   ProviderCheck,
   Repository,
+  RepositoryDefaults,
   PullRequest,
   PullStatus,
 } from '@rook/core/schemas'
@@ -66,6 +67,12 @@ export const ConnectHost = S.Struct({
   credential: str(16_384),
 })
 export type ConnectHost = typeof ConnectHost.Type
+export const StartRegistration = S.Struct({
+  posting: S.Boolean.annotate({ message: 'must be a boolean' }),
+})
+export type StartRegistration = typeof StartRegistration.Type
+export const FinishRegistration = S.Struct({ code: str(100), state: str(100) })
+export type FinishRegistration = typeof FinishRegistration.Type
 export const ConnectGithub = S.Struct({ appId: str(20), privateKey: str(16_384) })
 export type ConnectGithub = typeof ConnectGithub.Type
 const flag = S.Boolean.annotate({ message: 'must be a boolean' })
@@ -209,6 +216,32 @@ const api = Group.make('rook').add(
     success: S.mutable(S.Array(Repository)),
     error,
   }),
+  Endpoint.get('getRepositoryDefaults', '/api/repository-defaults', {
+    success: RepositoryDefaults,
+    error,
+  }),
+  Endpoint.put('setRepositoryDefaults', '/api/repository-defaults', {
+    payload: RepositoryDefaults,
+    success: RepositoryDefaults,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  // Generates or rotates the webhook secret and points the host's webhook at this origin.
+  Endpoint.post('enableHostWebhook', '/api/host/webhook', {
+    payload: empty,
+    success: S.Struct({ url: S.String }),
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  // GitHub App manifest flow: the browser POSTs `manifest` to `url`, GitHub returns code + state.
+  Endpoint.post('startGithubRegistration', '/api/github/registration', {
+    payload: StartRegistration,
+    success: S.Struct({ url: S.String, manifest: S.String, webhook: S.Boolean }),
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.post('finishGithubRegistration', '/api/github/registration/complete', {
+    payload: FinishRegistration,
+    success: S.Struct({ slug: S.String }),
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
   Endpoint.post('connectGithub', '/api/github', {
     payload: ConnectGithub,
     success: S.Struct({ slug: S.String }),

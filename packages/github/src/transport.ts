@@ -159,3 +159,22 @@ export function octokitTransport(config: AppConfig, baseUrl?: string): Transport
     },
   }
 }
+
+/** Requests without credentials, for the one-time App manifest conversion. */
+export function anonymousTransport(baseUrl?: string): Pick<Transport, 'request'> {
+  const kit = new Octokit({ userAgent: USER_AGENT, baseUrl })
+  return {
+    async request(_scope, route, params, headers, signal) {
+      try {
+        const res = await kit.request(route, {
+          ...params,
+          headers,
+          request: { signal: timeoutSignal(signal) },
+        })
+        return { status: res.status, headers: normalizeHeaders(res.headers), data: res.data }
+      } catch (error) {
+        throw toHttpError(error)
+      }
+    },
+  }
+}

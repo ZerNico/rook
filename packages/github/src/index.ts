@@ -15,6 +15,8 @@ export {
 } from './errors'
 export { isReviewCommand } from './commands'
 export { CHECK_NAME } from './progress'
+export { appManifest, verifyWebhook } from './webhook'
+export type { ManifestOptions } from './webhook'
 
 const github = createGitHub()
 

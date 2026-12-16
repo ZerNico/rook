@@ -35,8 +35,11 @@ export function ProgressControls({
   publishing,
   pending,
   onChange,
+  checksDenied,
 }: {
   repo: Repository
+  /** App settings link, when GitHub refused a status check for lack of permission. */
+  checksDenied?: string
   publishing: boolean
   pending: boolean
   onChange: (next: Choices) => void
@@ -76,6 +79,20 @@ export function ProgressControls({
         The status check needs the Checks permission on your GitHub App. The comment works without
         it.
       </p>
+      {checksDenied && choices.progressChecks && (
+        <p role="note" className="max-w-prose text-[0.8rem] leading-snug text-warning">
+          GitHub didn’t let Rook create a status check. Give the GitHub App the Checks permission
+          (Read and write), then approve the change on its installation.{' '}
+          <a
+            className="font-medium underline underline-offset-2"
+            href={`${checksDenied}/permissions`}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            Open App permissions
+          </a>
+        </p>
+      )}
     </div>
   )
 }

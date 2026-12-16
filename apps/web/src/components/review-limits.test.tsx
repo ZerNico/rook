@@ -56,6 +56,9 @@ function setup(server: Server) {
     if (url === '/api/settings' && method === 'GET') {
       return jsonResponse(server.settings)
     }
+    if (url === '/api/repository-defaults') {
+      return jsonResponse({ mode: 'manual', summary: 'description' })
+    }
     if (url === '/api/settings' && method === 'PATCH') {
       const body = requestBody(init, SettingsPatch) ?? {}
       server.patches.push(body)
@@ -360,6 +363,9 @@ describe('Review limits', () => {
       }
       if (url === '/api/settings') {
         return fail ? jsonResponse({ error: 'Settings unavailable' }, 503) : jsonResponse(base())
+      }
+      if (url === '/api/repository-defaults') {
+        return jsonResponse({ mode: 'manual', summary: 'description' })
       }
       return jsonResponse({ error: 'unmocked' }, 500)
     })

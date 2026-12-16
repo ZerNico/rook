@@ -102,6 +102,9 @@ export class FakeGitHub implements Transport {
   reviewComments: Array<Record<string, unknown>> = []
   checkRuns: Array<Record<string, unknown>> = []
   roles = new Map<string, string>()
+  hookConfig: Record<string, unknown> | undefined
+  /** Answer for `POST /app-manifests/{code}/conversions`, keyed by code. */
+  manifests = new Map<string, Record<string, unknown>>()
   remaining: number | undefined
   tokens = {
     minted: [] as Array<{ installationId: number; repositoryId: number }>,
@@ -302,6 +305,18 @@ export class FakeGitHub implements Transport {
         Object.assign(run, fields)
         return ok(run)
       }
+      case 'PATCH /app/hook/config':
+        this.hookConfig = { ...params }
+        return ok({ url: params.url, content_type: params.content_type, insecure_ssl: '0' })
+      case 'POST /app-manifests/{code}/conversions': {
+        const found = this.manifests.get(String(params.code))
+        if (!found) {
+          throw new HttpError(404, 'Not Found')
+        }
+        // A code works once.
+        this.manifests.delete(String(params.code))
+        return { status: 201, headers: {}, data: found }
+      }
       default:
         throw new HttpError(404, `fake: unhandled route ${route}`)
     }
@@ -402,6 +417,7 @@ export function setup(
   const sleeps: Array<number> = []
   const api = createGitHub({
     transportFactory: () => fake,
+    anonymousTransport: () => fake,
     sleep: async (ms) => {
       sleeps.push(ms)
     },

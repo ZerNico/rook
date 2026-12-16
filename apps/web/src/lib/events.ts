@@ -37,6 +37,7 @@ export function createInvalidator(qc: QueryClient, delayMs = 150) {
     if (snapshot) {
       // A bare snapshot event is how instance changes (settings, providers) reach other tabs.
       void qc.invalidateQueries({ queryKey: keys.settings })
+      void qc.invalidateQueries({ queryKey: keys.repositoryDefaults })
       void qc.invalidateQueries({ queryKey: keys.status })
     }
     for (const id of reviews) {

@@ -216,10 +216,24 @@ export const Status = S.Struct({
   auth: S.Literals(['setup', 'anonymous', 'authenticated']),
   username: optionalString,
   host: S.optionalKey(
-    S.Struct({ provider: S.String, origin: S.String, account: S.String, slug: S.String }),
+    S.Struct({
+      provider: S.String,
+      origin: S.String,
+      account: S.String,
+      slug: S.String,
+      /** Webhook wake-ups are set up. The shared secret never leaves the server. */
+      webhook: S.optionalKey(S.Struct({ url: S.String, lastDeliveryAt: optionalString })),
+      /** The host refused a status check for lack of permission. Cleared by a later success. */
+      checksDenied: S.optionalKey(S.Boolean),
+    }),
   ),
   github: S.optionalKey(S.Struct({ appId: S.String, slug: S.String })),
   mode: S.Literals(['local', 'trusted-proxy']),
+})
+// Applied once, when a repository is first discovered. Resync never changes existing settings.
+export const RepositoryDefaults = S.Struct({
+  mode: S.Literals(['manual', 'private', 'publish']),
+  summary: S.Literals(['description', 'comment', 'disabled']),
 })
 export const ProviderCheck = S.Struct({ name: S.String, ok: S.Boolean, detail: optionalString })
 // Narrow projection for searching all saved reviews, not just the inbox window.

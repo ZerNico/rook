@@ -1,6 +1,6 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
-import type { Review, Snapshot, Status } from '@rook/core'
+import type { RepositoryDefaults, Review, Snapshot, Status } from '@rook/core'
 import type {
   ConnectHost,
   CreatePreview,
@@ -14,6 +14,7 @@ import { ApiError, rook } from './api'
 export const keys = {
   status: ['status'] as const,
   settings: ['settings'] as const,
+  repositoryDefaults: ['repository-defaults'] as const,
   snapshot: ['snapshot'] as const,
   review: (id: string) => ['review', id] as const,
   series: (id: string) => ['series', id] as const,
@@ -84,6 +85,50 @@ export function useSaveSettings() {
     onSuccess: (settings) => qc.setQueryData(keys.settings, settings),
     // A rejected field (for example one that became locked) means our copy is out of date.
     onError: () => qc.invalidateQueries({ queryKey: keys.settings }),
+  })
+}
+
+export const repositoryDefaultsQuery = queryOptions({
+  queryKey: keys.repositoryDefaults,
+  queryFn: ({ signal }) => rook((c) => c.rook.getRepositoryDefaults(), signal),
+  retry: retryTransient,
+})
+
+export function useSaveRepositoryDefaults() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (defaults: RepositoryDefaults) =>
+      rook((c) => c.rook.setRepositoryDefaults({ payload: defaults })),
+    onSuccess: (defaults) => qc.setQueryData(keys.repositoryDefaults, defaults),
+    onError: () => qc.invalidateQueries({ queryKey: keys.repositoryDefaults }),
+  })
+}
+
+/** Generates a new webhook secret and points the App's webhook at this server. */
+export function useEnableWebhook() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => rook((c) => c.rook.enableHostWebhook({ payload: {} })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.status }),
+  })
+}
+
+export function useStartRegistration() {
+  return useMutation({
+    mutationFn: (posting: boolean) =>
+      rook((c) => c.rook.startGithubRegistration({ payload: { posting } })),
+  })
+}
+
+export function useFinishRegistration() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { code: string; state: string }) =>
+      rook((c) => c.rook.finishGithubRegistration({ payload: input })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.status })
+      void qc.invalidateQueries({ queryKey: keys.snapshot })
+    },
   })
 }
 

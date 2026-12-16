@@ -1,17 +1,26 @@
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ExternalLinkIcon, FileKeyIcon } from 'lucide-react'
+import { FileKeyIcon } from 'lucide-react'
 import { AreaField, FormError, SubmitButton, TextField } from './form'
 import { Button } from './ui/button'
+import { Spinner } from './ui/spinner'
 import { errorMessage } from '../lib/api'
-import { useConnectHost, useSyncRepositories } from '../lib/queries'
+import { useConnectHost, useStartRegistration, useSyncRepositories } from '../lib/queries'
 
-const BASE =
-  'https://github.com/settings/apps/new?public=false&webhook_active=false&metadata=read&contents=read'
-// Webhooks stay off: Rook polls outbound only. Homepage is required by GitHub, so it is left to you.
-export const REGISTER_READ_ONLY = `${BASE}&pull_requests=read`
-// Checks: write is for optional progress status checks; comments still post without it.
-export const REGISTER_WITH_POSTING = `${BASE}&pull_requests=write&checks=write`
+/** Hand the manifest to GitHub with a top-level form POST. GitHub returns here with a code. */
+export function submitManifest({ url, manifest }: { url: string; manifest: string }) {
+  const form = document.createElement('form')
+  form.method = 'post'
+  form.action = url
+  form.hidden = true
+  const field = document.createElement('input')
+  field.type = 'hidden'
+  field.name = 'manifest'
+  field.value = manifest
+  form.append(field)
+  document.body.append(form)
+  form.submit()
+}
 
 export function looksLikePrivateKey(value: string) {
   return /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+-----END [A-Z ]*PRIVATE KEY-----/.test(value)
@@ -140,32 +149,52 @@ export function GithubConnectForm({ onDone }: { onDone?: () => void }) {
 }
 
 export function RegisterHelp() {
+  const register = useStartRegistration()
+  const create = (posting: boolean) =>
+    register.mutate(posting, {
+      onSuccess: (form) => submitManifest(form),
+    })
   return (
     <ol className="m-0 grid list-none gap-4 p-0 text-[0.86rem] leading-snug [counter-reset:step]">
-      <Step title="Register an App on GitHub">
+      <Step title="Create the App on GitHub">
         <p className="text-muted-foreground">
-          Rook doesn’t use webhooks, so your server doesn’t need a public URL. A read-only App is
-          enough for private reviews. Pick posting if you want Rook to comment on pull requests. It
-          also asks for the Checks permission, which lets Rook show a status check. To add these to
-          an App you already have, change its permissions on GitHub and accept the update.
+          Rook fills in the App for you. GitHub asks you to confirm its name, then sends you back
+          here and Rook connects it. A read-only App is enough for private reviews. Pick posting if
+          you want Rook to comment on pull requests. It also asks for the Checks permission, which
+          lets Rook show a status check.
         </p>
-        <ul className="m-0 mt-2 flex list-none flex-wrap gap-2 p-0">
-          <li>
-            <ExternalButton href={REGISTER_READ_ONLY}>Register read-only App</ExternalButton>
-          </li>
-          <li>
-            <ExternalButton href={REGISTER_WITH_POSTING}>Register with posting</ExternalButton>
-          </li>
-        </ul>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={register.isPending}
+            onClick={() => create(false)}
+          >
+            {register.isPending && register.variables === false && <Spinner />}
+            Create read-only App
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={register.isPending}
+            onClick={() => create(true)}
+          >
+            {register.isPending && register.variables === true && <Spinner />}
+            Create with posting
+          </Button>
+        </div>
+        <FormError>{register.isError ? errorMessage(register.error) : undefined}</FormError>
       </Step>
-      <Step title="Generate a private key and install the App">
+      <Step title="Install the App">
         <p className="text-muted-foreground">
-          On the App’s page, generate a private key. Then install the App on the repositories you
-          want reviewed.
+          Back in Rook, choose Add repositories and pick the repositories you want reviewed.
         </p>
       </Step>
-      <Step title="Paste the App ID and key">
-        <p className="text-muted-foreground">Rook connects and loads your repositories.</p>
+      <Step title="Or connect an App you already have">
+        <p className="text-muted-foreground">
+          Paste its App ID and a private key generated on its settings page. To add permissions to
+          an App you already have, change them on GitHub and accept the update.
+        </p>
       </Step>
     </ol>
   )
@@ -183,18 +212,5 @@ function Step({ title, children }: { title: string; children: React.ReactNode })
         <div className="mt-0.5">{children}</div>
       </div>
     </li>
-  )
-}
-
-function ExternalButton({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      render={<a href={href} target="_blank" rel="noreferrer noopener" />}
-    >
-      {children}
-      <ExternalLinkIcon data-icon="inline-end" />
-    </Button>
   )
 }

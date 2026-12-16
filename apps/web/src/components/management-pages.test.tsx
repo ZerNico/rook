@@ -110,6 +110,9 @@ function mount(path: string, world: Partial<World> = {}) {
       if (url === '/api/settings') {
         return jsonResponse(settings)
       }
+      if (url === '/api/repository-defaults' && method === 'GET') {
+        return jsonResponse({ mode: 'manual', summary: 'description' })
+      }
       const makeDefault = /^\/api\/providers\/([^/]+)\/default$/.exec(url)
       if (method === 'POST' && makeDefault) {
         const id = decodeURIComponent(makeDefault[1] ?? '')
@@ -231,20 +234,15 @@ describe('Repositories', () => {
     })
     expect(await screen.findByRole('heading', { name: 'Connect a GitHub App' })).toBeTruthy()
     expect(screen.getByLabelText('App ID')).toBeTruthy()
-    // Registration is three steps, ending at the form.
+    // Registration is three steps, ending at the form for an App you already have.
     const steps = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
     expect(steps).toEqual([
-      'Register an App on GitHub',
-      'Generate a private key and install the App',
-      'Paste the App ID and key',
+      'Create the App on GitHub',
+      'Install the App',
+      'Or connect an App you already have',
     ])
-    const readOnly = screen.getByRole('link', { name: /Register read-only App/ })
-    // Only the write-capable registration asks for posting and the optional Checks permission.
-    expect(readOnly.getAttribute('href')).toContain('pull_requests=read')
-    expect(readOnly.getAttribute('href')).not.toMatch(/write/)
-    const posting = screen.getByRole('link', { name: /Register with posting/ })
-    expect(posting.getAttribute('href')).toContain('pull_requests=write')
-    expect(posting.getAttribute('href')).toContain('checks=write')
+    expect(screen.getByRole('button', { name: 'Create read-only App' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Create with posting' })).toBeTruthy()
     expect(screen.getByText(/asks for the Checks permission/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /sync from github/i })).toBeNull()
     expect(screen.queryByLabelText('Filter repositories')).toBeNull()

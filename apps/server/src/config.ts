@@ -242,7 +242,7 @@ export const loadConfig = (
   })
 
   const pollSeconds =
-    env.ROOK_POLL_INTERVAL_SECONDS === undefined ? 60 : Number(env.ROOK_POLL_INTERVAL_SECONDS)
+    env.ROOK_POLL_INTERVAL_SECONDS === undefined ? 30 : Number(env.ROOK_POLL_INTERVAL_SECONDS)
   if (!Number.isFinite(pollSeconds) || pollSeconds < 15) {
     throw new ConfigError('ROOK_POLL_INTERVAL_SECONDS must be at least 15')
   }

@@ -250,6 +250,28 @@ const handlers = (deps: ApiDeps) => {
       syncHostRepositories: () => typed(rook.syncRepositories),
       connectGithub: ({ payload }) => typed(rook.connectGithub(payload.appId, payload.privateKey)),
       syncRepositories: () => typed(rook.syncRepositories),
+      getRepositoryDefaults: () => typed(rook.repositoryDefaults),
+      setRepositoryDefaults: ({ payload }) => typed(rook.setRepositoryDefaults(payload)),
+      // The Origin header already passed the same-origin check in the access middleware.
+      enableHostWebhook: ({ request }) => typed(rook.enableWebhook(request.headers.origin)),
+      startGithubRegistration: ({ payload, request }) =>
+        Effect.gen(function* () {
+          const { identity } = yield* Access
+          if (!identity) {
+            return yield* Effect.fail(apiFailure(401, 'Sign in required'))
+          }
+          return yield* typed(
+            rook.startRegistration(identity, request.headers.origin, payload.posting),
+          )
+        }),
+      finishGithubRegistration: ({ payload }) =>
+        Effect.gen(function* () {
+          const { identity } = yield* Access
+          if (!identity) {
+            return yield* Effect.fail(apiFailure(401, 'Sign in required'))
+          }
+          return yield* typed(rook.finishRegistration(identity, payload.code, payload.state))
+        }),
       pulls: ({ params }) => typed(rook.pulls(params.id)),
       setDescriptionSummary: ({ params, payload }) =>
         typed(

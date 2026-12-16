@@ -37,6 +37,26 @@ export type ProgressReceipt =
   /** Only a definitive refusal of this POST permits releasing its creation intent. */
   | { status: 'retry'; createRefused?: boolean; retryAfterMs?: number }
 
+/** What an authenticated delivery may do: wake polling sooner. It never carries a decision. */
+export type WebhookWake =
+  | { kind: 'ping' }
+  | { kind: 'ignore' }
+  /** Repository refreshes its access list. */
+  | { kind: 'sync' }
+  /** Poll this repository now. The ID is the host's own repository ID. */
+  | { kind: 'repository'; repositoryId: string }
+
+export type WebhookVerdict =
+  | { status: 'unauthorized' }
+  | { status: 'malformed' }
+  | { status: 'accepted'; deliveryId: string; event: string; wake: WebhookWake }
+
+/** A raw delivery. Headers are lower-case; the body is the exact bytes that were signed. */
+export interface WebhookRequest {
+  headers: Readonly<Record<string, string | undefined>>
+  body: Uint8Array
+}
+
 /** Server-side port. Provider credentials and API-specific clients are not wire types. */
 export interface CodeHost<Connection> {
   connect(config: Connection, fresh?: boolean): Promise<{ slug: string }>
@@ -83,4 +103,12 @@ export interface CodeHost<Connection> {
     progress: HostProgress,
     delivery: ProgressDelivery,
   ): Promise<ProgressReceipt>
+  /** Point the host's webhook at `url`, signed with `secret`. Optional: polling still works. */
+  configureWebhook?(config: Connection, hook: { url: string; secret: string }): Promise<void>
+  /** Authenticate a delivery in constant time before reading anything from it. */
+  verifyWebhook?(request: WebhookRequest, secret: string): WebhookVerdict
+  /** Finish a host-side registration flow (for example a GitHub App manifest). */
+  completeRegistration?(
+    code: string,
+  ): Promise<{ connection: Connection; slug: string; webhookSecret?: string }>
 }

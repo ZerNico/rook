@@ -2,7 +2,7 @@
 
 Self-hosted GitHub pull request reviews, using the model endpoint you choose.
 
-Run one container with a persistent volume. Rook polls GitHub through a GitHub App, so there’s no public webhook, separate worker, database service or hosted Rook account. The reviewer can inspect related files and search the repository without executing the pull request. **Start privately** and check the exact GitHub preview before allowing Rook to post.
+Run one container with a persistent volume. Rook polls GitHub through a GitHub App every 30 seconds, so it works without a public webhook, separate worker, database service or hosted Rook account. An optional webhook makes it react within seconds when Rook has a public HTTPS address. The reviewer can inspect related files and search the repository without executing the pull request. **Start privately** and check the exact GitHub preview before allowing Rook to post.
 
 ![The review inbox with a verified finding and code evidence in dark mode](docs/screenshots/review.png)
 
@@ -59,10 +59,10 @@ The [CLI](apps/cli/README.md) can inspect a local change without inference using
 
 _Both screenshots use synthetic data._
 
-1. Register a **private GitHub App** you control, disable webhooks and install on selected repositories. Start with Metadata read, Contents read and Pull requests read. Use the App ID and generated private key, not a personal token. Choose a neutral homepage URL, not a private dashboard URL.
+1. In **Repositories**, choose **Create read-only App** (or **Create with posting**). Rook sends GitHub a private App manifest with Metadata read, Contents read and Pull requests read (write with posting, plus Checks write). Confirm the name on GitHub. GitHub sends you back and Rook stores the App ID, private key and webhook secret encrypted. Then choose **Add repositories** and install the App on selected repositories. Rook syncs when you come back. You can still register an App yourself and paste its App ID and private key, not a personal token.
 2. Add an OpenAI-compatible Chat Completions base URL (include `/v1` where required), model identifier and provider credential. Inside a container, `localhost` means the container itself. The endpoint must be reachable **from Rook**, not just your browser. Provider tests can incur inference charges.
 3. **Optional:** Select **New review**, choose an open pull request and model, then **Start review**. Check the revision, exclusions, summary, proposed comments and skipped coverage. Starting a private review sends selected code to the chosen model, not to GitHub.
-4. No manual review is required for automation. In **Repositories**, choose **Automatic · Private** for each repository you want to monitor. To publish complete reviews there, grant Pull requests write and confirm **Automatic · Publish to GitHub** for that repository. **Manual only** clears posting too. GitHub App permission changes may require installation approval. Keep forks and untrusted contributions manual. No workflow runner or build of the reviewed code is necessary.
+4. No manual review is required for automation. In **Repositories**, choose **Automatic · Private** for each repository you want to monitor. **Settings → New repositories** chooses the review mode and summary placement Rook gives a repository the first time it finds one. Out of the box that is **Manual only** and **PR description**. An automatic default follows only pull requests opened after the repository was found. Existing repositories keep their settings. To publish complete reviews there, grant Pull requests write and confirm **Automatic · Publish to GitHub** for that repository. **Manual only** clears posting too. GitHub App permission changes may require installation approval. Keep forks and untrusted contributions manual. No workflow runner or build of the reviewed code is necessary.
 
 ### Who can start a review?
 
@@ -105,6 +105,17 @@ The publisher checks the live head and base, updates the bot's existing summary 
 On publication, Rook appends a signed summary section to the description, or updates its own intact section. The walkthrough, coverage and review outcome stay in a bot comment. GitHub preview shows the two separately. Turning the option off leaves existing descriptions alone.
 
 Trusted CodeRabbit settings can restrict this behavior. In V2, `reviews.high_level_summary: false` omits the public summary and `reviews.high_level_summary_in_walkthrough: true` keeps it in the comment. In V3 use `reviews.output.summary.placement: description`, `walkthrough` or `off`. **YAML alone cannot authorize PR edits.** A description request falls back to the comment when **Walkthrough comment** is selected. Settings apply to new reviews; saved reviews retain the policy captured when they ran.
+
+### Instant updates (optional webhook)
+
+Polling every 30 seconds stays the source of truth and the fallback. With a webhook, GitHub tells Rook about a push or comment right away and the check appears within seconds. A delivery only makes Rook look at that repository sooner. Rook still reads pull request state, commands and permissions through the GitHub API and ignores what the payload says.
+
+- **New App:** an App created from Rook at a public HTTPS address already has its webhook, secret and events set up.
+- **Existing App:** open Rook at its public HTTPS address, go to **Repositories → Instant updates** and choose **Turn on instant updates**. Rook generates a secret and points the App’s webhook at `https://<your-rook>/api/github/webhook`. GitHub’s API can’t switch the webhook on or pick events, so then open the App settings on GitHub, tick **Active** under Webhook, and subscribe to **Pull request** and **Issue comment** (GitHub may ask for Issues read first). Rook shows the time of the first delivery once it arrives.
+
+Deliveries are verified with `X-Hub-Signature-256` against a secret only Rook and GitHub know. Unsigned, wrongly signed and oversized deliveries get a bare 401 or 413. Loopback and plain HTTP addresses are refused because GitHub can’t deliver to them.
+
+**Behind an authentication proxy (Authelia, Homebox and similar):** GitHub can’t sign in, so let `POST /api/github/webhook` through the proxy without authentication. Bypass only that exact path. Rook authenticates it by its signature and nothing else bypasses the proxy identity check. Rook also accepts the delivery when it comes straight from GitHub instead of through the proxy.
 
 ### New pushes and retries
 

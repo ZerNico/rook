@@ -203,6 +203,10 @@ export function progressPump<E>(
       ).pipe(Effect.result)
       const receipt: ProgressReceipt =
         result._tag === 'Success' ? result.success : { status: 'retry' }
+      // Tell the operator why no check appears. Only the connection identity is stored.
+      if (channel === 'check' && (receipt.status === 'unsupported' || receipt.status === 'sent')) {
+        yield* store.setChecksDenied(config, receipt.status === 'unsupported')
+      }
       if (obsolete) {
         yield* store.deferProgress(id, channel, { dueAt: 0, failures: 0 })
         return
