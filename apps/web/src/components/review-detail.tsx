@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react'
-import { ReviewWorkspace, defaultTab } from './review-workspace'
+import { DETAIL_PAD, ReviewWorkspace, defaultTab } from './review-workspace'
 import type { ReviewSearch } from '../lib/search'
 import type { WorkspaceTab } from './review-workspace'
 import { EmptyPanel, ErrorPanel } from './route-states'
@@ -17,7 +17,8 @@ import { statusQuery, usePublishReview, useReviewAction } from '../lib/queries'
 import { isActive } from '../lib/review'
 import { DESK_QUERY } from './review-desk'
 import { ReviewHistory } from './review-history'
-import { reviewHistory } from '../lib/series'
+import { newerRun, reviewHistory } from '../lib/series'
+import { NewerReviewNotice } from './newer-review-notice'
 import { usePullStatus } from '../lib/use-pull-status'
 import { useSnapshot } from '../lib/use-snapshot'
 import { usePublication, useReview, useSeriesReview } from '../lib/use-review'
@@ -61,6 +62,38 @@ export function ReviewDetail({ id, search }: { id: string; search: ReviewSearch 
     () => (review ? reviewHistory(review, snapshot) : undefined),
     [review, snapshot],
   )
+
+  // Someone who saw this run in flight is following it. Only they are moved along when it hands
+  // over to another run. A back link, history entry or run opened already settled never redirects.
+  const settled = review !== undefined && review.id === id && !query.isPlaceholderData
+  const [watchedId, setWatchedId] = useState<string>()
+  if (settled && isActive(review.phase) && watchedId !== id) {
+    setWatchedId(id)
+  }
+  const watching = watchedId === id
+  // A newer run of the same pull request. A finished run stays put and points to it; a run that
+  // was superseded while the reader watched it gives way to it.
+  const newer = useMemo(() => (review ? newerRun(review, snapshot) : undefined), [review, snapshot])
+  const replaced = watching && settled && review.phase === 'superseded' && newer !== undefined
+  // Moving to another run keeps the inbox query, the open tab and focus mode. Run-specific
+  // anchors (file, line, finding, issue, pass scope) stay behind.
+  const { q, f, tab: openTab, archive: archiveId, term, focus: focusMode } = search
+  const carried = useMemo(
+    () => ({ q, f, tab: openTab, archive: archiveId, term, focus: focusMode }),
+    [q, f, openTab, archiveId, term, focusMode],
+  )
+  const replacedBy = replaced ? newer.id : undefined
+  useEffect(() => {
+    if (replacedBy) {
+      // Replace, so Back does not land on the run that was stopped.
+      void navigate({
+        to: '/reviews/$id',
+        params: { id: replacedBy },
+        search: carried,
+        replace: true,
+      })
+    }
+  }, [replacedBy, navigate, carried])
 
   const title = review?.pr.title
   useEffect(() => {
@@ -254,6 +287,13 @@ export function ReviewDetail({ id, search }: { id: string; search: ReviewSearch 
       seriesView={seriesView}
       focused={focused}
       onToggleFocus={toggleFocus}
+      notice={
+        <NewerReviewNotice
+          newer={replaced ? undefined : newer}
+          search={carried}
+          className={DETAIL_PAD}
+        />
+      }
       leading={
         archive ? (
           <Link

@@ -143,6 +143,11 @@ export function severitySummary(r: Pick<Review, 'result'>): string {
 export interface ReviewListProps {
   reviews: Array<Review>
   selectedId?: string
+  /**
+   * The open review is an older run of the selected row. The row then shows a lighter highlight,
+   * since it stands for, and opens, the pull request's newest run instead.
+   */
+  olderRunOpen?: boolean
   now: number
   /** How many runs stand behind a row, by review id. Said to assistive technology only; the review history lists them. */
   runs?: ReadonlyMap<string, number>
@@ -155,7 +160,7 @@ export interface ReviewListProps {
   renderItem: (
     review: Review,
     content: ReactNode,
-    state: { selected: boolean; className: string },
+    state: { selected: boolean; holdsOpenRun: boolean; className: string },
   ) => ReactNode
   searchRef?: Ref<HTMLInputElement>
   loading?: boolean
@@ -314,7 +319,8 @@ export function ReviewList(props: ReviewListProps) {
                     <Row
                       key={r.id}
                       review={r}
-                      selected={r.id === selectedId}
+                      selected={r.id === selectedId && !props.olderRunOpen}
+                      holdsOpenRun={r.id === selectedId && props.olderRunOpen === true}
                       runs={props.runs?.get(r.id) ?? 1}
                       now={now}
                       renderAuthor={props.renderAuthor}
@@ -338,6 +344,7 @@ export function ReviewList(props: ReviewListProps) {
 function Row({
   review: r,
   selected,
+  holdsOpenRun,
   runs,
   now,
   renderAuthor,
@@ -345,6 +352,7 @@ function Row({
 }: {
   review: Review
   selected: boolean
+  holdsOpenRun: boolean
   runs: number
   now: number
   renderAuthor?: ReviewListProps['renderAuthor']
@@ -436,6 +444,7 @@ function Row({
             </span>
           )}
           {notice && NOTICE_LABEL[notice]}
+          {holdsOpenRun && <span> · Another run of this pull request is open</span>}
         </span>
       </span>
     </>
@@ -444,10 +453,14 @@ function Row({
     <li data-review-id={r.id} className="border-b border-hair">
       {renderItem(r, content, {
         selected,
+        holdsOpenRun,
         className: cn(
           'relative flex w-full min-w-0 items-center gap-3 px-3 py-4 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @[370px]:px-[19px] @[370px]:py-[18px]',
           selected &&
             'bg-accent-soft before:absolute before:inset-y-3 before:left-0 before:w-[3px] before:rounded-r before:bg-primary hover:bg-accent-soft',
+          // Lighter than selected: the row holds the open run but opens a newer one.
+          holdsOpenRun &&
+            'bg-accent-soft/45 before:absolute before:inset-y-3 before:left-0 before:w-[3px] before:rounded-r before:bg-primary/35',
         ),
       })}
     </li>

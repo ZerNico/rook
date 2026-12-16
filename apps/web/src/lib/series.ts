@@ -169,6 +169,47 @@ export function reviewHistory(
   }
 }
 
+/** Whether `later` continues the series of `earlier`, following loaded pass links either way. */
+function continues(earlier: Review, later: Review, byId: ReadonlyMap<string, Review>): boolean {
+  const reaches = (from: Review, to: string, step: (r: Review) => string | undefined) => {
+    const seen = new Set<string>()
+    for (let id = step(from); id !== undefined && !seen.has(id);) {
+      if (id === to) {
+        return true
+      }
+      seen.add(id)
+      const next = byId.get(id)
+      id = next ? step(next) : undefined
+    }
+    return false
+  }
+  return (
+    reaches(later, earlier.id, (r) => r.series?.previousId) ||
+    reaches(earlier, later.id, (r) => r.series?.nextId)
+  )
+}
+
+/**
+ * The run the pull request's inbox row now stands for, when it was filed after the viewed run.
+ * A later pass of the viewed run's own series is not a newer review; the pass links cover it.
+ */
+export function newerRun(
+  current: Review,
+  snapshot: ReadonlyArray<Review> | undefined,
+): Review | undefined {
+  const key = pullRequestKey(current)
+  const others = (snapshot ?? []).filter((r) => r.id !== current.id && pullRequestKey(r) === key)
+  if (!others.length) {
+    return undefined
+  }
+  const { latest, records } = toGroup([current, ...others])
+  if (latest.id === current.id || records.indexOf(latest) > records.indexOf(current)) {
+    return undefined
+  }
+  const byId = new Map(records.map((r) => [r.id, r]))
+  return continues(current, latest, byId) ? undefined : latest
+}
+
 /** One attempt at a revision: a standalone run, or a whole series of passes. */
 export interface HistoryAttempt {
   /** The newest record of the attempt: the run itself, or the series' latest loaded pass. */

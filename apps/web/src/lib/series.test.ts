@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { Review } from '@rook/core'
 import { at, makeReview } from '../test/factories'
-import { buildInbox, historyRevisions, inboxReviews, reviewHistory, SNAPSHOT_LIMIT } from './series'
+import {
+  buildInbox,
+  historyRevisions,
+  inboxReviews,
+  newerRun,
+  reviewHistory,
+  SNAPSHOT_LIMIT,
+} from './series'
 import { postingState } from './review'
 
 const run = (id: string, seconds: number, overrides: Partial<Review> = {}) =>
@@ -104,6 +111,56 @@ describe('inboxReviews', () => {
     const only = run('only', 1)
     expect(inboxReviews([only])).toEqual([only])
     expect(inboxReviews([])).toEqual([])
+  })
+})
+
+const push = (sha: string) => ({ pr: { ...makeReview().pr, headSha: sha.repeat(40) } })
+
+describe('newerRun', () => {
+  const old = run('old', 10, { phase: 'completed', ...push('a') })
+
+  it('finds the run the row now stands for when it was filed after the open one', () => {
+    const fresh = run('fresh', 20, { phase: 'investigating', ...push('b') })
+    expect(newerRun(old, [fresh, old])?.id).toBe('fresh')
+    const done = run('done', 30, { phase: 'failed', ...push('b') })
+    expect(newerRun(old, [done, fresh, old])?.id).toBe('fresh')
+    expect(newerRun(old, [done, old])?.id).toBe('done')
+  })
+
+  it('finds nothing for the newest run, an empty snapshot or another pull request', () => {
+    const fresh = run('fresh', 20, push('b'))
+    expect(newerRun(fresh, [fresh, old])).toBeUndefined()
+    expect(newerRun(old, undefined)).toBeUndefined()
+    expect(newerRun(old, [old, run('elsewhere', 40, other(9))])).toBeUndefined()
+  })
+
+  it('does not point a running run to an older run that is still active', () => {
+    const live = run('live', 20, { phase: 'investigating' })
+    const older = run('older', 10, { phase: 'queued' })
+    expect(newerRun(older, [live, older])?.id).toBe('live')
+    expect(newerRun(live, [live, older])).toBeUndefined()
+  })
+
+  it('treats a later pass of the same series as a pass, not a newer review', () => {
+    const first = run('first', 10, {
+      phase: 'incomplete',
+      series: { ...passOf(1), nextId: 'second' },
+    })
+    const second = run('second', 20, {
+      phase: 'investigating',
+      series: { ...passOf(2), previousId: 'first', nextId: 'third' },
+    })
+    const third = run('third', 30, {
+      phase: 'queued',
+      series: { ...passOf(3), previousId: 'second' },
+    })
+    expect(newerRun(first, [third, second, first])).toBeUndefined()
+    // Linked only from the earlier side still counts.
+    const unlinked = { ...third, series: passOf(3) }
+    expect(newerRun(second, [unlinked, second, first])).toBeUndefined()
+    // A new push after the series is a newer review.
+    const pushed = run('pushed', 40, { phase: 'queued', ...push('c') })
+    expect(newerRun(first, [pushed, third, second, first])?.id).toBe('pushed')
   })
 })
 

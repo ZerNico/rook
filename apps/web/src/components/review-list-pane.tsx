@@ -114,7 +114,18 @@ export function useInboxNavigation(previewFirst: boolean) {
     explicit,
     focused: Boolean(explicit) && focus === 1,
     onboarding: !explicit && (data ? reviews.length === 0 : isError),
-    pane: { reviews, runs, selectedId, query: q ?? '', filter, isPending, rootRef, searchRef },
+    pane: {
+      reviews,
+      runs,
+      selectedId,
+      // The row stands for the newest run; opening an older one gives it a lighter highlight.
+      olderRunOpen: explicit !== undefined && selectedId !== undefined && selectedId !== explicit,
+      query: q ?? '',
+      filter,
+      isPending,
+      rootRef,
+      searchRef,
+    },
   }
 }
 
@@ -131,6 +142,7 @@ export function ReviewListPane({
   reviews,
   runs,
   selectedId,
+  olderRunOpen,
   query,
   filter,
   isPending,
@@ -157,6 +169,7 @@ export function ReviewListPane({
         runs={runs}
         renderAuthor={(review) => <InboxAuthor review={review} />}
         selectedId={selectedId}
+        olderRunOpen={olderRunOpen}
         now={now}
         query={query}
         onQueryChange={(value) => setSearch({ q: value })}
@@ -179,7 +192,7 @@ export function ReviewListPane({
             params={{ id: review.id }}
             search={(p) => ({ q: p.q, f: p.f })}
             className={state.className}
-            aria-current={state.selected ? 'page' : undefined}
+            aria-current={state.selected ? 'page' : state.holdsOpenRun ? 'true' : undefined}
           >
             {content}
           </Link>

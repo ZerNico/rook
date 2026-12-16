@@ -41,16 +41,25 @@ function TestPane() {
   const { pane } = useInboxNavigation(false)
   return <ReviewListPane {...pane} />
 }
-function mountPane(path: string, reviews = snapshot.reviews, unlisted: Array<Review> = []) {
+let client: QueryClient
+
+function mountPane(
+  path: string,
+  reviews: Array<Review> | (() => Array<Review>) = snapshot.reviews,
+  unlisted: Array<Review> = [],
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       // A run the snapshot no longer carries is still readable by its own id.
       const single = unlisted.find((r) => requestUrl(input) === `/api/reviews/${r.id}`)
-      return jsonResponse(single ?? { ...snapshot, reviews })
+      return jsonResponse(
+        single ?? { ...snapshot, reviews: typeof reviews === 'function' ? reviews() : reviews },
+      )
     }),
   )
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client = qc
   // The pane reads the shell's search params from the '/_app' layout route.
   const root = createRootRoute()
   const shell = createRoute({
@@ -218,15 +227,58 @@ describe('ReviewListPane', () => {
       expect(screen.getByRole('status').className).toContain('sr-only')
     })
 
-    it('highlights the same row, and adds none, when an older run is open', async () => {
+    it('gives the row a lighter highlight, and adds none, when an older run is open', async () => {
       mountPane('/reviews/r5a', attempts)
       await screen.findByText('Detail open')
       const list = await screen.findByRole('list', { name: 'Reviews' })
       await waitFor(() => expect(within(list).getAllByRole('link')).toHaveLength(2))
-      const current = within(list).getAllByRole('link', { current: 'page' })
-      expect(current).toHaveLength(1)
-      expect(current[0]?.getAttribute('href')).toContain('/reviews/r5c')
+      // The row stands for the newest run, so it is not "this page". It holds the open run.
+      expect(within(list).queryAllByRole('link', { current: 'page' })).toHaveLength(0)
+      const holder = within(list).getAllByRole('link', { current: true })
+      expect(holder).toHaveLength(1)
+      expect(holder[0]?.getAttribute('href')).toContain('/reviews/r5c')
+      expect(holder[0]?.className).toContain('bg-accent-soft/45')
+      expect(holder[0]?.className).not.toMatch(/(^|\s)bg-accent-soft(\s|$)/)
+      expect(within(holder[0]).getByText(/Another run of this pull request is open/)).toBeTruthy()
       expect(within(list).queryByRole('link', { name: /Incomplete/ })).toBeNull()
+    })
+
+    it('opens the newest run from the row that holds an older one', async () => {
+      const router = mountPane('/reviews/r5a?q=Retried', attempts)
+      await screen.findByText('Detail open')
+      const list = await screen.findByRole('list', { name: 'Reviews' })
+      const holder = await waitFor(() => within(list).getByRole('link', { current: true }))
+      fireEvent.click(holder)
+      await waitFor(() => expect(router.state.location.pathname).toBe('/reviews/r5c'))
+      expect(router.state.location.search).toMatchObject({ q: 'Retried' })
+      // Now the open run is the one the row stands for: the full selected state.
+      const selected = await waitFor(() => within(list).getByRole('link', { current: 'page' }))
+      expect(selected.getAttribute('href')).toContain('/reviews/r5c')
+      expect(selected.className).toMatch(/(^|\s)bg-accent-soft(\s|$)/)
+      expect(within(list).queryAllByRole('link', { current: true })).toHaveLength(0)
+    })
+
+    it('moves the lighter highlight to the new row when a newer run arrives in a live snapshot', async () => {
+      const older = attempts.slice(1)
+      let reviews = older
+      const router = mountPane('/reviews/r5b', () => reviews)
+      await screen.findByText('Detail open')
+      const list = await screen.findByRole('list', { name: 'Reviews' })
+      await waitFor(() =>
+        expect(within(list).getByRole('link', { current: 'page' }).getAttribute('href')).toContain(
+          '/reviews/r5b',
+        ),
+      )
+      const fresh = reviewFor('r5d', 'Retried change', { phase: 'investigating', ...when(400) })
+      reviews = [fresh, ...older]
+      // What the event stream does when a review changes: refetch the snapshot.
+      await client.invalidateQueries()
+      await waitFor(() =>
+        expect(within(list).getByRole('link', { current: true }).getAttribute('href')).toContain(
+          '/reviews/r5d',
+        ),
+      )
+      expect(router.state.location.pathname).toBe('/reviews/r5b')
     })
 
     it('steps from an older run to the neighbouring pull request, in both directions', async () => {
@@ -257,7 +309,7 @@ describe('ReviewListPane', () => {
       const list = await screen.findByRole('list', { name: 'Reviews' })
       await waitFor(() =>
         expect(
-          within(list).getAllByRole('link', { current: 'page' })[0]?.getAttribute('href'),
+          within(list).getAllByRole('link', { current: true })[0]?.getAttribute('href'),
         ).toContain('/reviews/r5c'),
       )
       expect(within(list).getAllByRole('link')).toHaveLength(2)

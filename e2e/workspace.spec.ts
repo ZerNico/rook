@@ -754,7 +754,8 @@ test('the inbox keeps one row per pull request and the history picker reaches ev
   await expect(picker).toHaveCount(0)
   await expect(page.getByText('Published', { exact: true }).first()).toBeVisible()
   await expect(rows).toHaveCount(others.length + 1)
-  await expect(inbox.locator('a[aria-current="page"]')).toHaveAttribute(
+  await expect(inbox.locator('a[aria-current="page"]')).toHaveCount(0)
+  await expect(inbox.locator('a[aria-current="true"]')).toHaveAttribute(
     'href',
     /\/reviews\/hist-latest/,
   )
@@ -764,7 +765,7 @@ test('the inbox keeps one row per pull request and the history picker reaches ev
   await items.filter({ hasText: 'Pass 1' }).click()
   await expect(page).toHaveURL(/\/reviews\/hist-first/)
   await expect(rows).toHaveCount(others.length + 1)
-  await expect(inbox.locator('a[aria-current="page"]')).toHaveAttribute(
+  await expect(inbox.locator('a[aria-current="true"]')).toHaveAttribute(
     'href',
     /\/reviews\/hist-latest/,
   )
@@ -785,6 +786,49 @@ test('the inbox keeps one row per pull request and the history picker reaches ev
   await expect(page).toHaveURL(new RegExp(new URL(neighbour ?? '', baseUrl).pathname))
   await page.keyboard.press(direction[1] ?? 'k')
   await expect(page).toHaveURL(/\/reviews\/hist-latest/)
+})
+
+test('an older run points to the newer review, and its row opens the newest run', async ({
+  page,
+}) => {
+  const { runs, others } = historyRuns(Date.now())
+  await mockInbox(page, [...runs, ...others])
+  await page.goto(`${baseUrl}/reviews/hist-posted?tab=diff`)
+  const inbox = page.getByRole('list', { name: 'Reviews' })
+  const notice = page.locator('[data-newer-review]')
+  await expect(notice).toHaveText(/There is a newer review for the push at bbbbbbb\./)
+  await expect(page.getByRole('status').filter({ has: notice })).toHaveAttribute(
+    'aria-live',
+    'polite',
+  )
+  // The row holds the open run with a lighter highlight, and is not the current page.
+  const holder = inbox.locator('a[aria-current="true"]')
+  await expect(holder).toHaveAttribute('href', /\/reviews\/hist-latest/)
+  await expect(inbox.locator('a[aria-current="page"]')).toHaveCount(0)
+  await expect(page).toHaveURL(/\/reviews\/hist-posted/)
+
+  // Keyboard: the link is reachable and opens the newest run on the same tab.
+  const open = notice.getByRole('link', { name: /Open it/ })
+  await open.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/reviews\/hist-latest\?.*tab=diff/)
+  await expect(notice).toHaveCount(0)
+  await expect(inbox.locator('a[aria-current="page"]')).toHaveAttribute(
+    'href',
+    /\/reviews\/hist-latest/,
+  )
+
+  // Clicking the row from an older run opens the newest run too.
+  await page.goBack()
+  await expect(page).toHaveURL(/\/reviews\/hist-posted/)
+  await holder.click()
+  await expect(page).toHaveURL(/\/reviews\/hist-latest/)
+
+  // On a phone the line wraps inside the panel instead of widening the page.
+  await page.goto(`${baseUrl}/reviews/hist-posted`)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(notice).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
 test('search, filters, the palette and direct links see one entry per pull request', async ({
@@ -872,7 +916,7 @@ test('the history picker stays usable on a phone and never says older runs were 
   // On a desktop width the same run highlights the pull request's row without adding one.
   await page.setViewportSize({ width: 1280, height: 800 })
   const inbox = page.getByRole('list', { name: 'Reviews' })
-  await expect(inbox.locator('a[aria-current="page"]')).toHaveAttribute(
+  await expect(inbox.locator('a[aria-current="true"]')).toHaveAttribute(
     'href',
     /\/reviews\/hist-latest/,
   )

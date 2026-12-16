@@ -98,6 +98,8 @@ export interface ReviewWorkspaceProps {
   onToggleFocus?: () => void
   /** Whether focus mode is on; drives the toggle's pressed state. */
   focused?: boolean
+  /** A slim line above the header, such as a pointer to a newer run, supplied by the route. */
+  notice?: ReactNode
 }
 
 export function defaultTab(review: Pick<Review, 'phase'>, wide: boolean): WorkspaceTab {
@@ -106,6 +108,8 @@ export function defaultTab(review: Pick<Review, 'phase'>, wide: boolean): Worksp
 
 /** Horizontal padding shared by the header, tab row and tab panels; tracks the panel width. */
 const PAD = 'px-4 @md/detail:px-5 @3xl/detail:px-7 @5xl/detail:px-9'
+/** For lines the route puts above the header, so they align with it. */
+export const DETAIL_PAD = PAD
 
 export function ReviewWorkspace(props: ReviewWorkspaceProps) {
   const { review, now, onViewInDiff, actions } = props
@@ -158,6 +162,7 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
     ))
   return (
     <div className="@container/detail flex h-full min-h-0 min-w-0 flex-col">
+      {props.notice}
       <ReviewHeader
         key={review.id}
         tab={tab}
