@@ -771,6 +771,53 @@ describe('automatic polling and publication', () => {
     expect(await numbers()).toEqual([5, 6, 7, 9, 10])
   })
 
+  it('skips automatic reviews when the description says @rook ignore, but still obeys commands', async () => {
+    const { client, running, state } = await ready()
+    await client.patch('/api/repositories/101', { enabled: true, publish: false })
+    const ignore = 'Release notes.\n\n@rook ignore\n'
+    state.pulls = [
+      { ...pr(5, 2), description: ignore },
+      { ...pr(6, 3), description: '```\n@coderabbitai ignore\n```' },
+    ]
+    const poll = () => Effect.runPromise(running.rook.pollOnce)
+    const numbers = async () =>
+      ((await client.get('/api/snapshot')).json.reviews as Array<{ pr: { number: number } }>)
+        .map((r) => r.pr.number)
+        .sort((a, b) => a - b)
+    await poll()
+    expect(await numbers()).toEqual([6])
+    // The description never reaches stored reviews or the browser.
+    const listed = (await client.get('/api/repositories/101/pulls')).json
+    expect(JSON.stringify(listed)).not.toContain('Release notes')
+    expect(JSON.stringify((await client.get('/api/snapshot')).json)).not.toContain('ignore')
+    // An explicit command still runs on the ignored pull request.
+    state.commands = [{ id: 'explicit', number: 5, createdAt: new Date().toISOString() }]
+    await poll()
+    expect(await numbers()).toEqual([5, 6])
+    // Removing the line resumes automatic reviews on the next push.
+    state.commands = []
+    state.pulls = [{ ...pr(5, 7), description: 'Release notes.' }]
+    await poll()
+    expect(await numbers()).toEqual([5, 5, 6])
+  })
+
+  it('reviews automatically with automatic reviews off only when the description has the keyword', async () => {
+    const { client, running, state } = await ready()
+    state.reviewConfig = async () =>
+      'reviews:\n  auto_review:\n    enabled: false\n    description_keyword: "/review-please"'
+    await client.patch('/api/repositories/101', { enabled: true, publish: false })
+    state.pulls = [
+      { ...pr(5, 2), description: 'Needs a look. /review-please' },
+      { ...pr(6, 3), description: 'Needs a look. /REVIEW-PLEASE' },
+      pr(7, 4),
+    ]
+    await Effect.runPromise(running.rook.pollOnce)
+    const reviews = (await client.get('/api/snapshot')).json.reviews as Array<{
+      pr: { number: number }
+    }>
+    expect(reviews.map((r) => r.pr.number)).toEqual([5])
+  })
+
   it('fails closed on unavailable policy and does not enqueue from a stale poll', async () => {
     const { client, running, state } = await ready()
     const path = '/api/repositories/101'

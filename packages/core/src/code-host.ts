@@ -2,6 +2,12 @@ import type { Phase, Publication, PullRequest, PullStatus, Repository, Review } 
 
 export type ProgressChannel = 'check' | 'comment'
 
+/**
+ * An open pull request as listed by the host, with its description (untrusted author text) for
+ * the automatic review gate. The description is never stored, sent to the browser or reviewed.
+ */
+export type OpenPullRequest = PullRequest & { description?: string }
+
 /** A public projection, not a review, transcript, or arbitrary Markdown. */
 export interface HostProgress {
   runId: string
@@ -63,7 +69,7 @@ export interface CodeHost<Connection> {
   repositories(config: Connection): Promise<Array<Repository>>
   /** Read root CodeRabbit configuration only at the trusted target commit. */
   reviewConfig?(config: Connection, repo: Repository, baseSha: string): Promise<string | undefined>
-  pulls(config: Connection, repo: Repository): Promise<Array<PullRequest>>
+  pulls(config: Connection, repo: Repository): Promise<Array<OpenPullRequest>>
   pullStatus(config: Connection, repo: Repository, number: number): Promise<PullStatus>
   withSnapshot<T>(
     config: Connection,

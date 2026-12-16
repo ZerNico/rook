@@ -3,6 +3,7 @@ import { isGithubLogin, modelLimitsError, webhookReachable } from '@rook/core'
 import type {
   AutoContinue,
   ModelLimits,
+  OpenPullRequest,
   Phase,
   Progress,
   Provider,
@@ -66,6 +67,12 @@ export type Identity = { username: string }
 export type Logger = (level: 'info' | 'warn' | 'error', message: string) => void
 
 const MAX_ERROR = 500
+
+/** The description only gates automatic reviews. Never store it or send it to the browser. */
+const withoutDescription = (pr: OpenPullRequest): PullRequest => {
+  const { description: _description, ...rest } = pr
+  return rest
+}
 
 /** Error text safe to store and show: bounded, with known secrets removed. */
 export const safeMessage = (
@@ -767,9 +774,10 @@ export const makeRook = (deps: RookDeps) => {
     Effect.gen(function* () {
       const config = yield* requireHost
       const repo = yield* requireRepository(repositoryId)
-      return yield* hostRequest('pulls', () => config.driver.pulls(config, repo), [
+      const open = yield* hostRequest('pulls', () => config.driver.pulls(config, repo), [
         config.credential,
       ])
+      return open.map(withoutDescription)
     })
 
   const setDescriptionSummary = (id: string, enabled: boolean, disabled = false) =>
@@ -1650,7 +1658,7 @@ export const makeRook = (deps: RookDeps) => {
   const eligiblePulls = async (
     config: HostConfig & { driver: HostDriver },
     repo: Repository,
-    open: Array<PullRequest>,
+    open: Array<OpenPullRequest>,
   ) => {
     const eligible: Array<PullRequest> = []
     const override = repo.baseBranches ? branchMatcher(repo.baseBranches) : undefined
@@ -1695,7 +1703,7 @@ export const makeRook = (deps: RookDeps) => {
         }
       }
       if (allows(pr, override)) {
-        eligible.push(pr)
+        eligible.push(withoutDescription(pr))
       }
     }
     return eligible
@@ -1805,7 +1813,9 @@ export const makeRook = (deps: RookDeps) => {
         if (!fresh) {
           continue
         }
-        const pr = open.find((p) => p.number === request.number)
+        const listed = open.find((p) => p.number === request.number)
+        // An explicit command still works when the description asks to skip automatic reviews.
+        const pr = listed && withoutDescription(listed)
         // A comment cannot substitute for explicit consent to send fork code.
         if (!pr || pr.fork || pr.draft) {
           continue

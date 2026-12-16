@@ -110,6 +110,7 @@ describe('pulls', () => {
         number: 1,
         title: 'T'.repeat(500),
         labels: [{ name: 'ready' }, { name: 'urgent' }],
+        body: '@rook ignore',
       }),
       pullPayload({ number: 2, head: { ref: 'x', sha: 'c'.repeat(40), repo: { id: 4242 } } }),
       pullPayload({
@@ -128,6 +129,9 @@ describe('pulls', () => {
     ])
     expect(prs[0].title).toHaveLength(300)
     expect(prs[0].labels).toEqual(['ready', 'urgent'])
+    // The description is passed on for the automatic review gate, and absent when empty.
+    expect(prs[0].description).toBe('@rook ignore')
+    expect(prs[1]).not.toHaveProperty('description')
     expect(prs[0]).toMatchObject({
       base: 'main',
       head: 'feature',

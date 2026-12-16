@@ -331,6 +331,20 @@ describe('review', () => {
     expect(provider.requests.length).toBeGreaterThan(0)
   })
 
+  it('runs an automatic review the poller started for a description keyword', async () => {
+    const { provider, input } = await setup(planned({}), {
+      base: {
+        ...regression.base,
+        '.coderabbit.yaml':
+          'reviews:\n  auto_review:\n    enabled: false\n    description_keyword: "@review-me"\n',
+      },
+      changes: [regression.change],
+    })
+    const result = await runEffect(review({ ...input, automatic: true }))
+    expect(result.complete).toBe(true)
+    expect(provider.requests.length).toBeGreaterThan(0)
+  })
+
   it('reviews commit ids in a bare repository', async () => {
     const { repo, model, provider } = await setup(planned({}))
     const bare = bareClone(repo)

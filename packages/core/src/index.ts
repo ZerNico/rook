@@ -1,6 +1,7 @@
 export type {
   CodeHost,
   HostProgress,
+  OpenPullRequest,
   ProgressDelivery,
   ProgressReceipt,
   ProgressChannel,

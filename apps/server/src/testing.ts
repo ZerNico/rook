@@ -2,6 +2,7 @@
 /* eslint-disable typescript/no-explicit-any, typescript/no-unsafe-assignment -- the test client exposes parsed JSON responses for assertions */
 import type {
   Progress,
+  OpenPullRequest,
   PullRequest,
   Repository,
   Review,
@@ -76,7 +77,7 @@ export const result = (complete = true): ReviewResult => ({
 
 export interface FakeState {
   reviewConfig?: (baseSha: string) => Promise<string | undefined>
-  pulls: Array<PullRequest>
+  pulls: Array<OpenPullRequest>
   /** Pull requests no longer open: their final state for pullStatus. */
   ended?: Map<number, 'merged' | 'closed'>
   commands: Array<{ id: string; number: number; createdAt: string }>

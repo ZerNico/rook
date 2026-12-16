@@ -337,6 +337,35 @@ function hasKeyword(title: string, word: string) {
   return false
 }
 
+const FENCE = /^ {0,3}(`{3,}|~{3,})/
+const IGNORE_COMMAND = /^@(?:rook|coderabbitai)\s+ignore$/i
+
+/**
+ * Whether a pull request description asks to skip automatic reviews: `@rook ignore` or
+ * `@coderabbitai ignore` alone on a line, outside fenced or indented code. Case-insensitive like
+ * other commands. Removing the line lets automatic reviews run again.
+ */
+export function ignoredByDescription(description: string | undefined): boolean {
+  let fence: string | undefined
+  for (const line of (description ?? '').split(/\r\n?|\n/)) {
+    const marker = FENCE.exec(line)?.[1]
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) {
+        fence = undefined
+      }
+      continue
+    }
+    if (marker) {
+      fence = marker
+      continue
+    }
+    if (!/^(?: {4}|\t)/.test(line) && IGNORE_COMMAND.test(line.trim())) {
+      return true
+    }
+  }
+  return false
+}
+
 /** Preflight before enqueueing. Only the pinned target supplies these rules.
  * Nothing in YAML can turn on a repository, publishing, forks or drafts. */
 export function automaticRules(text?: string) {
@@ -360,12 +389,19 @@ export function automaticRules(text?: string) {
   const branches = branchMatcher(get(config, branchKey))
   const enabled = get(config, `${autoKey}.enabled`)
   const disabled = enabled !== undefined && enabled !== true && enabled !== 'true'
+  // CodeRabbit: with automatic reviews off, a PR whose description contains this keyword
+  // (case-sensitive) is still reviewed automatically.
+  const trigger = get(config, `${autoKey}.description_keyword`)
+  const keyword = typeof trigger === 'string' && trigger.trim() ? trigger.trim() : undefined
   return (
-    pr: Pick<PullRequest, 'base' | 'defaultBranch' | 'author' | 'labels' | 'title'>,
+    pr: Pick<PullRequest, 'base' | 'defaultBranch' | 'author' | 'labels' | 'title'> & {
+      description?: string | undefined
+    },
     override?: (base: string) => boolean,
   ) => {
     if (
-      disabled ||
+      (disabled && !(keyword && pr.description?.includes(keyword))) ||
+      ignoredByDescription(pr.description) ||
       !pr.defaultBranch ||
       (pr.base !== pr.defaultBranch && !(override ?? branches)?.(pr.base))
     ) {
@@ -498,6 +534,7 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
   setting('language', 'language')
   setting('profile', v3 ? 'reviews.behavior.profile' : 'reviews.profile', ['chill', 'assertive'])
   setting('autoReview', 'reviews.auto_review.enabled')
+  setting('descriptionKeyword', 'reviews.auto_review.description_keyword')
   setting('drafts', 'reviews.auto_review.drafts')
   for (const key of v3 ? [labelKey] : [labelKey, userKey, titleKey]) {
     handled.add(key)

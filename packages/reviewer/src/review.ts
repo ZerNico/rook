@@ -705,9 +705,12 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
         ),
       )
     }
+    // The poller only starts an automatic run with automatic reviews off when the description
+    // carries the configured keyword.
     if (
       input.automatic &&
-      snap.policy.settings.findLast((s) => s.key === 'autoReview')?.value === 'false'
+      snap.policy.settings.findLast((s) => s.key === 'autoReview')?.value === 'false' &&
+      !snap.policy.settings.findLast((s) => s.key === 'descriptionKeyword')?.value.trim()
     ) {
       const message =
         'The target branch turns off automatic reviews. Request a review manually to run one.'

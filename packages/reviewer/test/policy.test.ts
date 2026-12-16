@@ -7,6 +7,7 @@ import {
   exclusionReason,
   explainPolicyLines,
   guidanceFor,
+  ignoredByDescription,
   policyFiles,
 } from '../src/policy'
 import { summaryInstructions } from '../src/prompts'
@@ -96,6 +97,57 @@ describe('CodeRabbit adapter', () => {
     expect(ignored({ ...pr, author: 'Bob', title: 'wip: ticket' })).toBe(false)
     expect(ignored({ ...pr, author: 'Bob', title: 'title[skip]' })).toBe(false)
   })
+
+  it('skips automatic reviews when the description says @rook ignore, outside code', () => {
+    const pr = { base: 'main', defaultBranch: 'main', author: 'bob', title: 'Change' }
+    const rules = automaticRules()
+    for (const description of [
+      'Fixes the login.\n\n@rook ignore',
+      '@coderabbitai ignore\r\nmore text',
+      '  @CodeRabbitAI   IGNORE  ',
+    ]) {
+      expect(ignoredByDescription(description)).toBe(true)
+      expect(rules({ ...pr, description })).toBe(false)
+    }
+    for (const description of [
+      undefined,
+      '',
+      'Please do not @rook ignore this.',
+      '@rook ignored',
+      '```\n@rook ignore\n```',
+      '~~~~md\n@coderabbitai ignore\n~~~\n~~~~',
+      '    @rook ignore',
+      '@octocat ignore',
+    ]) {
+      expect(ignoredByDescription(description)).toBe(false)
+      expect(rules({ ...pr, description })).toBe(true)
+    }
+    // A closing fence ends the code block, so a later command counts again.
+    expect(ignoredByDescription('```\ncode\n```\n@rook ignore')).toBe(true)
+  })
+
+  it.each([2, 3])(
+    'reviews a PR with automatic reviews off when the description has the keyword (V%i)',
+    (version) => {
+      const config = `version: ${version}\nreviews:\n  auto_review:\n    enabled: false\n    description_keyword: "@review-me"`
+      const pr = { base: 'main', defaultBranch: 'main', author: 'bob', title: 'Change' }
+      const rules = automaticRules(config)
+      expect(rules(pr)).toBe(false)
+      expect(rules({ ...pr, description: 'Context.\n\nPlease @review-me now' })).toBe(true)
+      // Case-sensitive, and the ignore command still wins.
+      expect(rules({ ...pr, description: '@REVIEW-ME' })).toBe(false)
+      expect(rules({ ...pr, description: '@review-me\n@rook ignore' })).toBe(false)
+      // Without the switch turned off the keyword changes nothing.
+      expect(
+        automaticRules(`version: ${version}\nreviews:\n  auto_review:\n    description_keyword: x`)(
+          pr,
+        ),
+      ).toBe(true)
+      const policy = buildPolicy(new Map([['.coderabbit.yaml', config]]))
+      expect(policy.warnings).toEqual([])
+      expect(policy.settings.find((s) => s.key === 'descriptionKeyword')?.value).toBe('@review-me')
+    },
+  )
 
   it('treats equivalent V2 and V3 configurations the same way', () => {
     const p2 = buildPolicy(new Map([['.coderabbit.yaml', v2]]))

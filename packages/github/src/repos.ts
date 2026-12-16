@@ -1,4 +1,4 @@
-import type { PullRequest, PullStatus, Repository } from '@rook/core'
+import type { OpenPullRequest, PullRequest, PullStatus, Repository } from '@rook/core'
 import { field } from './client'
 import type { AppRecord, Context } from './context'
 import { GitHubError } from './errors'
@@ -186,7 +186,7 @@ export async function pulls(
   ctx: Context,
   config: AppConfig,
   repo: Repository,
-): Promise<Array<PullRequest>> {
+): Promise<Array<OpenPullRequest>> {
   const checked = checkRepository(repo)
   const { client } = ctx.session(config)
   const items = await client.paginate(
@@ -195,7 +195,7 @@ export async function pulls(
     { owner: checked.owner, repo: checked.name, state: 'open', sort: 'updated', direction: 'desc' },
     { maxPages: MAX_PULL_PAGES, cache: true },
   )
-  const out: Array<PullRequest> = []
+  const out: Array<OpenPullRequest> = []
   for (const item of items) {
     if (!isRec(item)) {
       throw new GitHubError('invalid_response', 'Unexpected GitHub response: pull request')
@@ -203,7 +203,9 @@ export async function pulls(
     const pr = pullFromPayload(item, checked.repositoryId, repo.fullName)
     // Never hand out SHAs we would later refuse to fetch.
     if (/^[0-9a-f]{40}$/.test(pr.headSha) && /^[0-9a-f]{40}$/.test(pr.baseSha)) {
-      out.push(pr)
+      // GitHub caps descriptions at 65,536 characters. Only the automatic review gate reads it.
+      const description = typeof item.body === 'string' ? item.body.slice(0, 65_536) : undefined
+      out.push(description ? { ...pr, description } : pr)
     }
   }
   return out
