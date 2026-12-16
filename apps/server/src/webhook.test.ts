@@ -4,7 +4,7 @@ import { Effect, Schema } from 'effect'
 import { createHmac } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Repository as RepositorySchema, Snapshot } from '@rook/core/schemas'
 import {
   Client,
@@ -641,5 +641,42 @@ describe('status check permission', () => {
     // New credentials clear it.
     await client.post('/api/github', { appId: '12345', privateKey: FAKE_KEY })
     expect((await client.get('/api/status')).json.host.checksDenied).toBeUndefined()
+  })
+  it('clears a refused check once the host reports the permission, without another review', async () => {
+    const state = newState()
+    const { client, running } = await connected(state)
+    await client.post('/api/host/sync')
+    await client.patch('/api/repositories/101', { enabled: true, publish: true })
+    const driver = running.rook.deps.engines.hosts[0]
+    const connect = driver.connect
+    let asked = 0
+    let granted = false
+    driver.connect = async (config, fresh) => {
+      // Only the page's recheck asks GitHub fresh here. Polling reads the memoized App.
+      asked += fresh ? 1 : 0
+      return { ...(await connect(config, fresh)), checks: fresh ? granted : false }
+    }
+    driver.reportProgress = async (_config, _repo, channel) =>
+      channel === 'check' ? { status: 'unsupported' } : { status: 'sent', remoteId: '61' }
+    await Effect.runPromise(running.rook.pollOnce)
+    await Effect.runPromise(running.rook.flushProgress(0))
+
+    // Still refused: the warning stays, and GitHub is asked at most once a minute.
+    expect((await client.get('/api/status')).json.host.checksDenied).toBe(true)
+    await vi.waitFor(() => expect(asked).toBe(1))
+    granted = true
+    expect((await client.get('/api/status')).json.host.checksDenied).toBe(true)
+    expect(asked).toBe(1)
+
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+    try {
+      await client.get('/api/status')
+      await vi.waitFor(() => expect(asked).toBe(2))
+    } finally {
+      vi.useRealTimers()
+    }
+    await vi.waitFor(async () =>
+      expect((await client.get('/api/status')).json.host.checksDenied).toBeUndefined(),
+    )
   })
 })

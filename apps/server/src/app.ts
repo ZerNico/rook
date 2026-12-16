@@ -159,6 +159,7 @@ export const autoContinueAfter = (input: {
 }
 /** Where a code host delivers webhook wake-ups. Outside session auth, inside HMAC checks. */
 export const WEBHOOK_PATH = '/api/github/webhook'
+const CHECKS_RECHECK_MS = 60_000
 const MAX_REMEMBERED_DELIVERIES = 1024
 const REGISTRATION_TTL_MS = 60 * 60_000
 
@@ -397,6 +398,9 @@ export const makeRook = (deps: RookDeps) => {
       const app = yield* q(store.hostConnection)
       const hook = app ? yield* q(store.hostWebhook(app)) : undefined
       const checksDenied = app ? yield* q(store.checksDenied(app)) : false
+      if (checksDenied) {
+        recheckChecks()
+      }
       return {
         auth: 'authenticated',
         username: who.username,
@@ -720,11 +724,19 @@ export const makeRook = (deps: RookDeps) => {
     connectHost({ ...githubInstance, account: appId, credential: privateKey })
   const refreshHostIdentity = (config: HostConfig & { driver: HostDriver }, fresh: boolean) =>
     Effect.gen(function* () {
-      const { slug } = yield* hostRequest(
+      const { slug, checks } = yield* hostRequest(
         'host identity',
         () => config.driver.connect(config, fresh),
         [config.credential],
       )
+      // A granted permission clears the warning without waiting for the next status check.
+      if (
+        checks === true &&
+        (yield* q(store.checksDenied(config))) &&
+        (yield* q(store.setChecksDenied(config, false)))
+      ) {
+        hub.notify()
+      }
       const app = yield* q(store.hostConnection)
       if (
         app &&
@@ -735,6 +747,21 @@ export const makeRook = (deps: RookDeps) => {
         hub.notify()
       }
     })
+  /** Ask the host again, at most once a minute, whether a refused permission was granted since. */
+  let checksRecheckedAt = 0
+  const recheckChecks = () => {
+    if (Date.now() - checksRecheckedAt < CHECKS_RECHECK_MS || hub.closed.aborted) {
+      return
+    }
+    checksRecheckedAt = Date.now()
+    const task = Effect.gen(function* () {
+      const config = yield* hostConfig
+      if (config) {
+        yield* refreshHostIdentity(config, true)
+      }
+    }).pipe(Effect.catchCause(() => Effect.void))
+    void Effect.runPromise(task, { signal: hub.closed }).catch(() => undefined)
+  }
   const syncRepositories = Effect.gen(function* () {
     const config = yield* requireHost
     yield* refreshHostIdentity(config, true)

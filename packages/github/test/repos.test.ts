@@ -4,7 +4,7 @@ import { FakeGitHub, CONFIG, REPO, SLUG, pullPayload, setup, rejection } from '.
 describe('connect', () => {
   it('returns the app slug', async () => {
     const { api } = setup()
-    await expect(api.connect(CONFIG)).resolves.toEqual({ slug: SLUG })
+    await expect(api.connect(CONFIG)).resolves.toMatchObject({ slug: SLUG })
   })
 
   it('refuses an app with write access beyond pull requests', async () => {
@@ -22,7 +22,7 @@ describe('connect', () => {
   it('accepts checks write for live progress but never checks admin', async () => {
     const fake = new FakeGitHub()
     fake.app = { id: 1, slug: SLUG, permissions: { pull_requests: 'write', checks: 'write' } }
-    await expect(setup(fake).api.connect(CONFIG)).resolves.toEqual({ slug: SLUG })
+    await expect(setup(fake).api.connect(CONFIG)).resolves.toEqual({ slug: SLUG, checks: true })
     const admin = new FakeGitHub()
     admin.app = { id: 1, slug: SLUG, permissions: { pull_requests: 'write', checks: 'admin' } }
     expect((await rejection(setup(admin).api.connect(CONFIG))).message).toMatch(/checks/)

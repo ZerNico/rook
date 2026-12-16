@@ -58,7 +58,7 @@ export async function connect(
   ctx: Context,
   config: AppConfig,
   fresh = true,
-): Promise<{ slug: string }> {
+): Promise<{ slug: string; checks: boolean }> {
   const info = await appInfo(ctx, config, fresh)
   const excessive = Object.entries(info.permissions)
     .filter(
@@ -76,7 +76,7 @@ export async function connect(
       `The GitHub App has more access than Rook needs (write: ${excessive.join(', ')}). Remove it, or create a dedicated app.`,
     )
   }
-  return { slug: info.slug }
+  return { slug: info.slug, checks: info.permissions.checks === 'write' }
 }
 
 export async function repositories(ctx: Context, config: AppConfig): Promise<Array<Repository>> {

@@ -65,7 +65,8 @@ export interface WebhookRequest {
 
 /** Server-side port. Provider credentials and API-specific clients are not wire types. */
 export interface CodeHost<Connection> {
-  connect(config: Connection, fresh?: boolean): Promise<{ slug: string }>
+  /** `checks` says whether the host currently lets Rook write status checks, when it knows. */
+  connect(config: Connection, fresh?: boolean): Promise<{ slug: string; checks?: boolean }>
   repositories(config: Connection): Promise<Array<Repository>>
   /** Read root CodeRabbit configuration only at the trusted target commit. */
   reviewConfig?(config: Connection, repo: Repository, baseSha: string): Promise<string | undefined>
