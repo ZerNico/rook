@@ -183,6 +183,89 @@ test('repository onboarding fits a phone in both color schemes', async ({ page }
   }
 })
 
+test('providers stay quiet until tested and fit a phone in both color schemes', async ({
+  page,
+}) => {
+  const providers: Array<Provider> = [
+    {
+      id: 'p1',
+      name: 'Hosted',
+      model: 'review-model',
+      baseUrl: 'https://llm.example.invalid/v1',
+      hasKey: true,
+    },
+    {
+      id: 'p2',
+      name: 'Local',
+      model: 'local-model',
+      baseUrl: 'http://localhost:11434/v1',
+      hasKey: false,
+    },
+  ]
+  await page.route('**/api/status', (route) =>
+    route.fulfill({ json: { auth: 'authenticated', username: 'operator', mode: 'local' } }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({ json: { cursor: 0, reviews: [], repositories: [], providers } }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  let tested = 0
+  await page.route('**/api/providers/p2/test', (route) => {
+    tested += 1
+    return route.fulfill({
+      json: [
+        { name: 'Connected', ok: true },
+        { name: 'Tool calls', ok: true },
+      ],
+    })
+  })
+  for (const width of [320, 390]) {
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.setViewportSize({ width, height: 760 })
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.goto(`${baseUrl}/providers`)
+      const list = page.getByRole('list', { name: 'Providers' })
+      await expect(list.getByText('Default for reviews')).toHaveCount(1)
+      await expect(list).not.toContainText(/key|Test passed|Test failed|Connected/i)
+      await expect(page.getByRole('button', { name: 'Test Local' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Edit Local' })).toBeVisible()
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true)
+    }
+  }
+  // Keyboard: open the overflow menu and close it again without acting.
+  await page.getByRole('button', { name: 'More actions for Local' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Make default' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menuitem')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Test Local' }).click()
+  await page.getByRole('button', { name: 'Run test' }).click()
+  await expect(page.getByText('Passed every check just now.')).toBeVisible()
+  await page.getByRole('button', { name: 'Close', exact: true }).first().click()
+  const local = page.getByRole('listitem').filter({ hasText: 'Local' })
+  await expect(local).toContainText('Test passed just now')
+  await expect(page.getByRole('listitem').filter({ hasText: 'Hosted' })).not.toContainText(
+    /Test (passed|failed)/,
+  )
+  expect(tested).toBe(1)
+
+  await page.getByRole('button', { name: 'Add provider' }).click()
+  await page.getByRole('button', { name: 'Ollama' }).click()
+  const editor = page.getByRole('dialog')
+  await expect(editor.getByLabel('Endpoint', { exact: true })).toHaveValue(
+    'http://localhost:11434/v1',
+  )
+  await expect(editor.getByLabel('Name', { exact: true })).toHaveValue('Ollama')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  )
+})
+
 /** One field of a stubbed JSON request body, if it is a string or a boolean. */
 function sent(route: Route, key: string): string | boolean | undefined {
   const body: unknown = route.request().postDataJSON()
@@ -1866,21 +1949,25 @@ test('bootstrap, authenticate and synchronize provider settings across tabs', as
   expect(await (await api.get(`${url}/snapshot`)).text()).not.toContain(apiKey)
   await page.reload()
   await expect(page.getByText(provider.name, { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('32,768 context · default', { exact: true })).toBeVisible()
+  // A saved provider is not called connected or broken until a test runs.
+  await expect(page.getByText(/Test (passed|failed)/)).toHaveCount(0)
   await page.getByRole('button', { name: `Edit ${provider.name}` }).click()
+  await expect(page.getByTestId('effective-limits')).toContainText('Window 32,768 · default')
   await page.getByRole('tab', { name: 'Model limits' }).click()
   await page.getByLabel('Context window (tokens)').fill('65,536')
   await page.getByLabel('Max output (tokens)').fill('8192')
   await expect(page.getByText('Manual', { exact: true }).first()).toBeVisible()
   await page.getByRole('button', { name: 'Save changes', exact: true }).click()
-  await expect(page.getByText('65,536 context · manual', { exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.reload()
   await page.getByRole('button', { name: `Edit ${provider.name}` }).click()
+  await expect(page.getByTestId('effective-limits')).toContainText('Window 65,536 · manual')
   await page.getByRole('tab', { name: 'Model limits' }).click()
   await expect(page.getByLabel('Context window (tokens)')).toHaveValue('65536')
   await expect(page.getByLabel('Max output (tokens)')).toHaveValue('8192')
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await page.getByRole('button', { name: `Delete ${provider.name}` }).click()
+  await page.getByRole('button', { name: `More actions for ${provider.name}` }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
   const deletion = page.waitForResponse((r) => r.request().method() === 'DELETE')
   await page.getByRole('button', { name: 'Delete', exact: true }).click()
   expect((await deletion).status()).toBe(200)

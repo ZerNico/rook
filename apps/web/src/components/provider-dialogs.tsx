@@ -25,7 +25,11 @@ import {
   providerLimits,
 } from '../lib/model-limits'
 import type { EffectiveLimits } from '../lib/model-limits'
+import { recordProviderTest } from '../lib/provider-tests'
 import { useSaveProvider, useTestProvider } from '../lib/queries'
+import { presetFor } from '../lib/setup'
+import type { PresetId } from '../lib/setup'
+import { ENDPOINT_PRESETS, EndpointPresets } from './endpoint-presets'
 
 function originOf(url: string): string | undefined {
   try {
@@ -67,6 +71,9 @@ export function ProviderDialog({
   const [model, setModel] = useState(existing?.model ?? '')
   const [apiKey, setApiKey] = useState('')
   const [draft, setDraft] = useState(() => draftOf(existing))
+  const [other, setOther] = useState(false)
+  const preset = presetFor(baseUrl)
+  const presetId: PresetId | undefined = preset?.id ?? (other || baseUrl ? 'other' : undefined)
   // Collapsed until asked for: the summary line below already shows what Rook will use.
   const [open, setOpen] = useState(false)
   const urlError = validateUrl(baseUrl)
@@ -100,6 +107,20 @@ export function ProviderDialog({
     }
     setBaseUrl(nextUrl)
     setModel(nextModel)
+  }
+
+  // A preset fills the endpoint, and the name while it is empty or still another preset's name.
+  const choosePreset = (id: PresetId) => {
+    const next = ENDPOINT_PRESETS.find((p) => p.id === id)
+    setOther(id === 'other')
+    editProfile(next?.url ?? '', model)
+    if (
+      id !== 'other' &&
+      next &&
+      (!name.trim() || ENDPOINT_PRESETS.some((p) => p.label === name))
+    ) {
+      setName(next.label)
+    }
   }
 
   const submit = (e: FormEvent) => {
@@ -165,6 +186,7 @@ export function ProviderDialog({
               value="connection"
               className="min-h-0 space-y-3.5 overflow-y-auto px-4 pb-4"
             >
+              {!existing && <EndpointPresets selected={presetId} onChoose={choosePreset} />}
               <TextField
                 label="Name"
                 value={name}
@@ -194,6 +216,7 @@ export function ProviderDialog({
                 label="Model"
                 value={model}
                 onChange={(e) => editProfile(baseUrl, e.target.value)}
+                placeholder={preset?.model || undefined}
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -212,7 +235,7 @@ export function ProviderDialog({
                     ? 'The host changed, so Rook won’t reuse the saved key. Enter a new one if this endpoint needs it.'
                     : existing?.hasKey
                       ? 'Leave blank to keep the saved key.'
-                      : 'Optional. Rook stores it encrypted.'
+                      : 'Optional. Local endpoints often need none. Rook stores keys encrypted on this server.'
                 }
               />
               {!open && !limitsInvalid && (
@@ -228,8 +251,8 @@ export function ProviderDialog({
               <div className="space-y-3">
                 <p className="text-[0.8rem] leading-snug text-muted-foreground">
                   Leave a field blank to use the value shown. That’s what the endpoint reports, or
-                  Rook’s default if it doesn’t say. These are separate from the token limit in
-                  Settings.
+                  Rook’s default if it doesn’t say. These apply to one request. The token budget in
+                  Settings applies to a whole pass.
                 </p>
                 {changed && hadProfile && (
                   <p role="status" className="text-[0.8rem] leading-snug text-warning">
@@ -327,6 +350,7 @@ export function TestDialog({
 }) {
   const test = useTestProvider()
   const [results, setResults] = useState<Array<ProviderCheck> | undefined>()
+  const passed = results?.every((c) => c.ok)
 
   const close = () => {
     test.reset()
@@ -345,11 +369,17 @@ export function TestDialog({
           <span className="font-mono text-foreground">
             {provider ? hostOf(provider.baseUrl) : ''}
           </span>{' '}
-          to check that it connects, can call tools and returns structured output. No code from your
-          repositories is sent. This may use a little paid quota. Rook may also ask the endpoint for
-          its model limits.
+          and asks for its model limits. No repository code is sent. This may use a little paid
+          quota.
         </DialogDescription>
-        {results && <CheckList results={results} />}
+        {results && (
+          <section aria-label="Test results" aria-live="polite" className="space-y-2">
+            <p className="text-[0.86rem] font-medium">
+              {passed ? 'Passed every check just now.' : 'Some checks failed just now.'}
+            </p>
+            <CheckList results={results} />
+          </section>
+        )}
         {results && provider && (
           <p
             className="text-[0.8rem] leading-snug text-muted-foreground"
@@ -365,7 +395,15 @@ export function TestDialog({
           </Button>
           <Button
             disabled={test.isPending || !provider}
-            onClick={() => provider && test.mutate(provider.id, { onSuccess: setResults })}
+            onClick={() =>
+              provider &&
+              test.mutate(provider.id, {
+                onSuccess: (checks) => {
+                  recordProviderTest(provider, checks)
+                  setResults(checks)
+                },
+              })
+            }
           >
             {test.isPending && <Spinner />}
             {results ? 'Run again' : 'Run test'}

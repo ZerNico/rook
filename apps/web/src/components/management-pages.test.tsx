@@ -7,6 +7,7 @@ import { Schema } from 'effect'
 import { RepositoryFlags } from '@rook/api'
 import type { Provider, Repository, ReviewSettings, Snapshot, Status } from '@rook/core'
 import { createAppRouter } from '../router'
+import { clearProviderTests, recordProviderTest } from '../lib/provider-tests'
 import {
   FakeEventSource,
   installBrowserStubs,
@@ -236,6 +237,7 @@ beforeEach(() => {
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
   window.localStorage.clear()
+  clearProviderTests()
 })
 afterEach(() => {
   cleanup()
@@ -876,8 +878,11 @@ describe('Repositories: summary placement', () => {
   })
 })
 
+const firstProviderRow = () =>
+  within(screen.getByRole('list', { name: 'Providers' })).getAllByRole('listitem')[0]
+
 describe('Providers', () => {
-  it('lists each provider with its model limits, values and sources, and marks the default', async () => {
+  it('shows one row per provider with model and host, and marks the default', async () => {
     mount('/providers', {
       providers: [
         provider({ id: 'p1', name: 'Main' }),
@@ -893,25 +898,59 @@ describe('Providers', () => {
     const list = await screen.findByRole('list', { name: 'Providers' })
     const rows = within(list).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
-    expect(within(rows[0]).getByText('Default')).toBeTruthy()
-    expect(within(rows[1]).queryByText('Default')).toBeNull()
-    // Model, host and context are the whole summary; input and output details live in the editor.
+    expect(within(rows[0]).getByText('Default for reviews')).toBeTruthy()
+    expect(within(rows[1]).queryByText('Default for reviews')).toBeNull()
     expect(rows[0].textContent).toContain('m-large')
     expect(rows[0].textContent).toContain('llm.example.com')
-    expect(rows[0].textContent).toContain('32,768 context · default')
     expect(rows[1].textContent).toContain('localhost:11434')
-    expect(rows[1].textContent).toContain('65,536 context · manual')
+    // Model limits live in the editor, not in the list.
     for (const row of rows) {
-      expect(row.textContent).not.toMatch(/Output reserve|Input|Key saved/)
+      expect(row.textContent).not.toMatch(/context|Output reserve|Input/)
     }
-    expect(within(rows[0]).queryByText('No key')).toBeNull()
-    expect(within(rows[1]).getByText('No key')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Edit Main' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Delete Local' })).toBeTruthy()
-    expect(within(rows[0]).getByRole('button', { name: 'Test' })).toBeTruthy()
-    // Only a provider that is not the default can be promoted.
-    expect(within(rows[0]).queryByRole('button', { name: /^Make .* the default$/ })).toBeNull()
-    expect(within(rows[1]).getByRole('button', { name: 'Make Local the default' })).toBeTruthy()
+    // A provider without a key is normal for local endpoints, and nothing is called connected
+    // before a test has run.
+    expect(rows[1].textContent).not.toMatch(/key|error|fail/i)
+    expect(list.textContent).not.toMatch(/Connected|Test passed|Test failed/)
+    // Test and Edit are visible. Make default and Delete wait in the overflow menu.
+    expect(within(rows[0]).getByRole('button', { name: 'Test Main' })).toBeTruthy()
+    expect(within(rows[0]).getByRole('button', { name: 'Edit Main' })).toBeTruthy()
+    expect(within(rows[1]).getByRole('button', { name: 'More actions for Local' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Make default/ })).toBeNull()
+  })
+
+  it('offers Make default only for a provider that is not the default', async () => {
+    mount('/providers', {
+      providers: [provider({ id: 'p1', name: 'Main' }), provider({ id: 'p2', name: 'Local' })],
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions for Main' }))
+    // jsdom has no top layer, so open menu items count as hidden.
+    expect(await screen.findByRole('menuitem', { name: 'Delete', hidden: true })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Make default', hidden: true })).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('menuitem', { name: 'Delete', hidden: true })).toBeNull(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Local' }))
+    expect(await screen.findByRole('menuitem', { name: 'Make default', hidden: true })).toBeTruthy()
+  })
+
+  it('shows a test result with its time, and only for the endpoint and model it tested', async () => {
+    const world = mount('/providers', {
+      providers: [provider({ id: 'p1', name: 'Main' })],
+    })
+    await screen.findByRole('list', { name: 'Providers' })
+    recordProviderTest(world.providers[0], [{ name: 'Connected', ok: true }])
+    await waitFor(() => expect(firstProviderRow().textContent).toContain('Test passed just now'))
+    expect(firstProviderRow().querySelector('time')?.getAttribute('datetime')).toBeTruthy()
+    recordProviderTest(world.providers[0], [
+      { name: 'Connected', ok: true },
+      { name: 'Tool calls', ok: false },
+    ])
+    await waitFor(() => expect(firstProviderRow().textContent).toContain('Test failed just now'))
+    // A result for another model does not describe this one.
+    recordProviderTest({ ...world.providers[0], model: 'other-model' }, [{ name: 'x', ok: true }])
+    await waitFor(() => expect(firstProviderRow().textContent).not.toMatch(/Test (passed|failed)/))
   })
 
   it('confirms the destination for code before another provider becomes the default', async () => {
@@ -926,7 +965,8 @@ describe('Providers', () => {
         }),
       ],
     })
-    fireEvent.click(await screen.findByRole('button', { name: 'Make Local the default' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions for Local' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default', hidden: true }))
     expect(await screen.findByText('Make Local the default?')).toBeTruthy()
     const dialog = screen.getByRole('dialog', { hidden: true })
     const text = dialog.textContent ?? ''
@@ -939,14 +979,15 @@ describe('Providers', () => {
     await waitFor(() => expect(screen.queryByText('Make Local the default?')).toBeNull())
     expect(world.defaulted).toEqual([])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Make Local the default' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Local' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default', hidden: true }))
     fireEvent.click(await screen.findByRole('button', { name: 'Make default', hidden: true }))
     await waitFor(() => expect(world.defaulted).toEqual(['p2']))
-    // The snapshot is refetched: Local now leads the list and carries the Default chip.
+    // The snapshot is refetched: Local now leads the list and carries the default badge.
     await waitFor(() => {
       const rows = within(screen.getByRole('list', { name: 'Providers' })).getAllByRole('listitem')
       expect(rows[0].textContent).toContain('Local')
-      expect(within(rows[0]).getByText('Default')).toBeTruthy()
+      expect(within(rows[0]).getByText('Default for reviews')).toBeTruthy()
     })
     await waitFor(() => expect(screen.queryByText('Make Local the default?')).toBeNull())
   })

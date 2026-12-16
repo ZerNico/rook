@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import type { Provider } from '@rook/core'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@ui-sdk/react/menu'
 import {
-  CheckIcon,
+  CircleCheckIcon,
+  CircleXIcon,
   CpuIcon,
+  EllipsisIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
@@ -18,27 +21,125 @@ import { Chip, Sheet, SheetEmpty, SheetRow } from '../../components/settings-she
 import { Button } from '../../components/ui/button'
 import { Skeleton } from '../../components/ui/skeleton'
 import { errorMessage } from '../../lib/api'
-import { formatCount, hostOf } from '../../lib/format'
-import { SOURCE_LABEL, providerLimits } from '../../lib/model-limits'
+import { useNow } from '../../lib/clock'
+import { fullTime, hostOf, relativeTime } from '../../lib/format'
+import { testPassed, useProviderTest } from '../../lib/provider-tests'
 import { useDeleteProvider, useSetDefaultProvider } from '../../lib/queries'
 import { useSnapshot } from '../../lib/use-snapshot'
+import { cn } from '../../lib/utils'
 
 export const Route = createFileRoute('/_app/providers')({
   component: ProvidersPage,
 })
 
-/** Model, endpoint host and context window: what tells two providers apart at a glance. */
-function ProviderSummary({ provider }: { provider: Provider }) {
-  const limits = providerLimits(provider)
+const menuItem =
+  'flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none focus:bg-accent data-highlighted:bg-accent hover:bg-accent [&_svg]:size-3.5 [&_svg]:text-muted-foreground'
+
+/**
+ * The result of a test run in this tab, with its time. Nothing at all before a test: a saved
+ * provider is not shown as connected or broken until Rook has actually tried it.
+ */
+function TestResult({ provider }: { provider: Provider }) {
+  const test = useProviderTest(provider)
+  // Ticks while a result is shown, so its age stays current.
+  const now = useNow(Boolean(test))
+  if (!test) {
+    return null
+  }
+  const ok = testPassed(test)
+  const Icon = ok ? CircleCheckIcon : CircleXIcon
   return (
-    <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-      <span className="font-mono">{provider.model}</span>
-      <span className="font-mono">{hostOf(provider.baseUrl)}</span>
-      <span className="tnum">
-        {formatCount(limits.contextWindowTokens)} context · {SOURCE_LABEL[limits.source]}
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 text-[0.78rem] font-medium',
+        ok ? 'text-success' : 'text-destructive',
+      )}
+    >
+      <Icon aria-hidden className="size-3.5" />
+      <span>
+        {ok ? 'Test passed' : 'Test failed'}{' '}
+        <time dateTime={test.at} title={fullTime(test.at)} className="font-normal">
+          {relativeTime(test.at, now)}
+        </time>
       </span>
-      {!provider.hasKey && <span>No key</span>}
-    </p>
+    </span>
+  )
+}
+
+function ProviderRow({
+  provider,
+  isDefault,
+  onTest,
+  onEdit,
+  onPromote,
+  onDelete,
+}: {
+  provider: Provider
+  isDefault: boolean
+  onTest: () => void
+  onEdit: () => void
+  onPromote: () => void
+  onDelete: () => void
+}) {
+  const host = hostOf(provider.baseUrl)
+  return (
+    <SheetRow
+      icon={CpuIcon}
+      title={provider.name}
+      badge={
+        <>
+          {isDefault && <Chip tone="accent">Default for reviews</Chip>}
+          <TestResult provider={provider} />
+        </>
+      }
+      description={
+        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span className="font-mono [overflow-wrap:anywhere]">{provider.model}</span>
+          <span aria-hidden>·</span>
+          <span className="font-mono [overflow-wrap:anywhere]">{host}</span>
+        </p>
+      }
+    >
+      <Button variant="outline" size="sm" aria-label={`Test ${provider.name}`} onClick={onTest}>
+        <PlayIcon data-icon="inline-start" />
+        Test
+      </Button>
+      <Button variant="outline" size="sm" aria-label={`Edit ${provider.name}`} onClick={onEdit}>
+        <PencilIcon data-icon="inline-start" />
+        Edit
+      </Button>
+      <Menu>
+        <MenuTrigger
+          aria-label={`More actions for ${provider.name}`}
+          className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:size-9"
+        >
+          <EllipsisIcon aria-hidden className="size-4" />
+        </MenuTrigger>
+        <MenuContent
+          align="end"
+          sideOffset={6}
+          className="z-50 w-52 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none"
+        >
+          {!isDefault && (
+            <>
+              <MenuItem value="default" className={menuItem} onSelect={onPromote}>
+                <StarIcon aria-hidden />
+                Make default
+              </MenuItem>
+              <MenuSeparator className="my-1 h-px bg-border" />
+            </>
+          )}
+          <MenuItem
+            value="delete"
+            className={cn(menuItem, 'text-destructive [&_svg]:text-destructive')}
+            onSelect={onDelete}
+          >
+            <Trash2Icon aria-hidden />
+            Delete
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    </SheetRow>
   )
 }
 
@@ -60,7 +161,7 @@ function ProvidersPage() {
         title="Providers"
         description="The OpenAI-compatible models Rook reviews with. Your code only goes to endpoints you add here."
         actions={
-          <Button onClick={() => setEditing('new')}>
+          <Button className="max-sm:h-11 max-sm:w-full" onClick={() => setEditing('new')}>
             <PlusIcon data-icon="inline-start" />
             Add provider
           </Button>
@@ -76,64 +177,28 @@ function ProvidersPage() {
             Add an OpenAI-compatible endpoint to start reviewing.
           </SheetEmpty>
         ) : (
-          <Sheet aria-label="Providers">
-            {providers.map((p, i) => (
-              <SheetRow
-                key={p.id}
-                icon={CpuIcon}
-                title={p.name}
-                badge={
-                  i === 0 && (
-                    <Chip tone="accent">
-                      <CheckIcon aria-hidden />
-                      Default
-                    </Chip>
-                  )
-                }
-                description={<ProviderSummary provider={p} />}
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {i > 0 && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Make ${p.name} the default`}
-                      onClick={() => setPromoting(p)}
-                    >
-                      <StarIcon data-icon="inline-start" />
-                      Make default
-                    </Button>
-                  )}
-                  <Button variant="outline" size="sm" onClick={() => setTesting(p.id)}>
-                    <PlayIcon data-icon="inline-start" />
-                    Test
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Edit ${p.name}`}
-                    onClick={() => setEditing(p)}
-                  >
-                    <PencilIcon aria-hidden className="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Delete ${p.name}`}
-                    className="hover:text-destructive"
-                    onClick={() => setDeleting(p)}
-                  >
-                    <Trash2Icon aria-hidden className="size-4" />
-                  </Button>
-                </div>
-              </SheetRow>
-            ))}
-          </Sheet>
-        )}
-        {providers.length > 1 && (
-          <p className="mt-3 text-[0.8rem] text-muted-foreground">
-            Automatic reviews use the default provider.
-          </p>
+          <>
+            <Sheet aria-label="Providers">
+              {providers.map((p, i) => (
+                <ProviderRow
+                  key={p.id}
+                  provider={p}
+                  isDefault={i === 0}
+                  onTest={() => setTesting(p.id)}
+                  onEdit={() => setEditing(p)}
+                  onPromote={() => setPromoting(p)}
+                  onDelete={() => setDeleting(p)}
+                />
+              ))}
+            </Sheet>
+            <p className="mt-3 text-[0.84rem] leading-snug text-muted-foreground">
+              {providers.length > 1
+                ? 'Automatic reviews use the default provider. When you start a review yourself, you can pick any of them. '
+                : ''}
+              Rook sends selected code only to the provider that runs a review. A test sends short
+              sample prompts, never your code.
+            </p>
+          </>
         )}
       </PageBody>
 

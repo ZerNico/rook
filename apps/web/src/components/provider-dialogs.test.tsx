@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Schema } from 'effect'
 import type { Provider } from '@rook/core'
 import { ProviderDialog, TestDialog } from './provider-dialogs'
+import { clearProviderTests, useProviderTest } from '../lib/provider-tests'
 import { installBrowserStubs, jsonResponse, requestBody, requestUrl } from '../test/dom'
 
 const saved: Provider = {
@@ -54,6 +55,41 @@ beforeEach(() => installBrowserStubs({ desktop: true }))
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  clearProviderTests()
+})
+
+describe('ProviderDialog connection', () => {
+  it('fills the endpoint and name from the setup presets when adding a provider', () => {
+    stub()
+    wrap(<ProviderDialog target="new" onClose={vi.fn()} />)
+    const presets = screen.getByRole('group', { name: 'Endpoint presets', hidden: true })
+    expect(presets.textContent).toBe('OpenAIOpenRouterOllamaOther')
+    fireEvent.click(role('button', 'Ollama'))
+    expect(field('Endpoint').value).toBe('http://localhost:11434/v1')
+    expect(field('Name').value).toBe('Ollama')
+    expect(role('button', 'Ollama').getAttribute('aria-pressed')).toBe('true')
+    // Another preset replaces a preset name, never one the operator typed.
+    fireEvent.click(role('button', 'OpenAI'))
+    expect(field('Name').value).toBe('OpenAI')
+    expect(field('Model').placeholder).toBe('gpt-5')
+    type('Name', 'Team gateway')
+    fireEvent.click(role('button', 'OpenRouter'))
+    expect(field('Name').value).toBe('Team gateway')
+    fireEvent.click(role('button', 'Other'))
+    expect(field('Endpoint').value).toBe('')
+  })
+
+  it('keeps presets out of the editor for a saved provider', () => {
+    stub()
+    wrap(<ProviderDialog target={saved} onClose={vi.fn()} />)
+    expect(screen.queryByRole('group', { name: 'Endpoint presets', hidden: true })).toBeNull()
+  })
+
+  it('treats a missing API key as normal', () => {
+    stub()
+    wrap(<ProviderDialog target="new" onClose={vi.fn()} />)
+    expect(screen.getByText(/Optional. Local endpoints often need none./)).toBeTruthy()
+  })
 })
 
 describe('ProviderDialog model limits', () => {
@@ -259,6 +295,7 @@ describe('TestDialog', () => {
     const refetched = vi.spyOn(qc, 'invalidateQueries')
     fireEvent.click(role('button', 'Run test'))
     expect(await screen.findByText('Connectivity')).toBeTruthy()
+    expect(screen.getByText('Passed every check just now.')).toBeTruthy()
     await waitFor(() => expect(refetched).toHaveBeenCalledWith({ queryKey: ['snapshot'] }))
     expect(calls.map((c) => `${c.method} ${c.url}`)).toContain('POST /api/providers/p1/test')
     expect(calls.every((c) => c.url.startsWith('/api/'))).toBe(true)
@@ -278,5 +315,33 @@ describe('TestDialog', () => {
       ),
     )
     expect(screen.getByTestId('tested-limits').textContent).toMatch(/Window 131,072 · detected/)
+  })
+
+  it('remembers the result for this provider so the list can show it with its time', async () => {
+    stub({
+      'POST /api/providers/p1/test': () =>
+        jsonResponse([
+          { name: 'Connectivity', ok: true },
+          { name: 'Tool calls', ok: false, detail: 'No tool call returned' },
+        ]),
+      'GET /api/snapshot': () =>
+        jsonResponse({ cursor: 1, reviews: [], repositories: [], providers: [] }),
+    })
+    let seen: ReturnType<typeof useProviderTest>
+    function Probe() {
+      seen = useProviderTest(saved)
+      return null
+    }
+    wrap(
+      <>
+        <TestDialog provider={saved} onClose={vi.fn()} />
+        <Probe />
+      </>,
+    )
+    expect(seen).toBeUndefined()
+    fireEvent.click(role('button', 'Run test'))
+    expect(await screen.findByText('Some checks failed just now.')).toBeTruthy()
+    expect(seen?.checks).toHaveLength(2)
+    expect(Number.isNaN(Date.parse(seen?.at ?? ''))).toBe(false)
   })
 })
