@@ -72,7 +72,9 @@ jobs:
           context: .
           outputs: type=image,name=${{ steps.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
-          sbom: true
+          # Same SBOM scanner BuildKit uses by default, from Google's Docker Hub
+          # mirror and pinned by digest.
+          attests: type=sbom,generator=mirror.gcr.io/docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
           build-args: |
             ROOK_BUILD_REPOSITORY=${{ github.repository }}
             ROOK_BUILD_REVISION=${{ inputs.revision }}
