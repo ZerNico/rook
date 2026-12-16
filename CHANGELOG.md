@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.6.0](https://github.com/ZerNico/rook/compare/v0.5.0...v0.6.0) (2026-12-16)
+
+
+### Features
+
+* create GitHub Apps for organizations and return to setup ([0bd6c0f](https://github.com/ZerNico/rook/commit/0bd6c0f82c8332cde094faff537da24312fdc59b))
+* **web:** add a guided first-run setup ([de98116](https://github.com/ZerNico/rook/commit/de981161cfd037ca60f0a3189c3b5fe4d9b00516))
+
+
+### Bug Fixes
+
+* pull build images from public mirrors pinned by digest ([131647c](https://github.com/ZerNico/rook/commit/131647cde9f7769a8fc2b5d2246e9234bd78247c))
+* pull the SBOM scanner from the mirror too ([d505bce](https://github.com/ZerNico/rook/commit/d505bcef88202462da097cc47af9c9afda0be479))
+* send the webhook configuration as the request body ([13ed914](https://github.com/ZerNico/rook/commit/13ed914c26597b9b14680817d0e742610e2b1590))
+
 ## [0.5.0](https://github.com/ZerNico/rook/compare/v0.4.2...v0.5.0) (2026-12-16)
 
 
