@@ -11,6 +11,7 @@ export type {
 export * from './model-limits'
 export * from './github-app'
 export { groupWalkthrough, type ChangeGroup } from './walkthrough'
+export * from './release-notes'
 
 // Derive the domain DTOs without making the CLI load runtime codecs.
 // A few consumers build records incrementally, so their top-level keys stay mutable.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { codeSpan, fenced, inlineText } from '../src/markdown'
+import { codeSpan, fenced, inlineText, summaryText } from '../src/markdown'
 
 describe('untrusted markdown', () => {
   it('neutralizes mentions, issue references and team mentions', () => {
@@ -70,5 +70,32 @@ describe('untrusted markdown', () => {
   it('renders paths as one safe code span', () => {
     expect(codeSpan('src/a`b.ts\nx', 100)).toBe('`` src/a`b.ts x ``')
     expect(codeSpan('   ', 100)).toBe('')
+  })
+})
+
+describe('summary markdown', () => {
+  it('keeps grouped release notes as a list and escapes every item', () => {
+    const raw = [
+      'Updated areas:',
+      '',
+      '* **Bug Fixes**',
+      '  * Retries ping @alice <b>now</b>.',
+      '',
+      '* **Chores**',
+      '  * Node base image is now pulled from the public ECR mirror.',
+      '',
+      'This review is incomplete. Some files were not reviewed because of size limits.',
+    ].join('\n')
+    const out = summaryText(raw, 1200)
+    expect(out).toContain('* **Bug Fixes**\n  * Retries ping @​alice &lt;b&gt;now&lt;/b&gt;.')
+    expect(out).toContain(
+      '\n\n* **Chores**\n  * Node base image is now pulled from the public ECR mirror.\n\nThis review',
+    )
+    expect(out.startsWith('Updated areas:\n\n* **Bug Fixes**')).toBe(true)
+  })
+
+  it('escapes a prose summary and lists that Rook did not render', () => {
+    expect(summaryText('A plain sentence.', 1200)).toBe('A plain sentence.')
+    expect(summaryText('* **Anything**\n  * x', 1200)).toBe('\\* **Anything**\n\\* x')
   })
 })

@@ -429,6 +429,55 @@ describe('review', () => {
   })
 })
 
+describe('high-level summary', () => {
+  const final = {
+    summary: 'findUser now returns null for unknown ids.',
+    notes: [
+      { kind: 'chore', text: 'Node base image is now pulled from the public ECR mirror.' },
+      { kind: 'fix', text: 'Browsers no longer download a GeoIP database on proxied launches.' },
+    ],
+    walkthrough: [],
+    candidates: [],
+  }
+
+  it('renders the model notes as grouped release notes and asks for them', async () => {
+    const { provider, input } = await setup(planned({ final }))
+    const result = await runEffect(review(input))
+    expect(result.summary).toBe(
+      [
+        '* **Bug Fixes**',
+        '  * Browsers no longer download a GeoIP database on proxied launches.',
+        '',
+        '* **Chores**',
+        '  * Node base image is now pulled from the public ECR mirror.',
+      ].join('\n'),
+    )
+    const formats = provider.requests.flatMap((r) => (r.response_format ? [r.response_format] : []))
+    expect(JSON.stringify(formats)).toContain('"notes"')
+    expect(String(provider.requests[0].messages[0].content)).toContain('"notes": [{"kind"')
+  })
+
+  it('keeps the prose summary for a model that sends no notes', async () => {
+    const { input } = await setup(planned({ final: { ...final, notes: null } }))
+    expect((await runEffect(review(input))).summary).toBe(final.summary)
+  })
+
+  it.each([
+    'reviews:\n  high_level_summary_instructions: Write one sentence for managers.\n',
+    'version: 3\nreviews:\n  output:\n    summary:\n      instructions: Write one sentence for managers.\n',
+  ])('follows trusted summary instructions instead of grouping: %s', async (yaml) => {
+    const { provider, input } = await setup(planned({ final }), {
+      base: { ...regression.base, '.coderabbit.yaml': yaml },
+      changes: [regression.change],
+    })
+    const result = await runEffect(review(input))
+    expect(result.summary).toBe(final.summary)
+    expect(String(provider.requests[0].messages[1].content)).toContain(
+      'Rook shows your summary text instead of grouped release notes',
+    )
+  })
+})
+
 describe('policy during review', () => {
   it('loads instructions from the trusted base, not from the reviewed change', async () => {
     const { provider, input } = await setup(planned({}), {

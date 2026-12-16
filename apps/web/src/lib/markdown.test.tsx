@@ -87,6 +87,50 @@ describe('Markdown', () => {
 })
 
 describe('parseBlocks', () => {
+  it('keeps grouped release notes as one list with nested items', () => {
+    const src = [
+      '* **Bug Fixes**',
+      '  * Browsers no longer download a GeoIP database on proxied launches.',
+      '  * Retries stop after the third attempt.',
+      '',
+      '* **Chores**',
+      '  * Node base image is now pulled from the public ECR mirror.',
+      '',
+      'This review is incomplete. 1 of 2 groups could not be reviewed.',
+    ].join('\n')
+    expect(parseBlocks(src)).toEqual([
+      {
+        type: 'ul',
+        items: [
+          {
+            text: '**Bug Fixes**',
+            children: [
+              'Browsers no longer download a GeoIP database on proxied launches.',
+              'Retries stop after the third attempt.',
+            ],
+          },
+          {
+            text: '**Chores**',
+            children: ['Node base image is now pulled from the public ECR mirror.'],
+          },
+        ],
+      },
+      { type: 'p', text: 'This review is incomplete. 1 of 2 groups could not be reviewed.' },
+    ])
+    const { container } = render(<Markdown source={src} />)
+    expect(container.querySelectorAll('ul ul li')).toHaveLength(3)
+    expect(container.querySelector('li strong')?.textContent).toBe('Bug Fixes')
+  })
+
+  it('keeps separate lists apart when a paragraph comes between them', () => {
+    const blocks = parseBlocks('- a\n\nText\n\n- b\n  continued')
+    expect(blocks).toEqual([
+      { type: 'ul', items: [{ text: 'a', children: [] }] },
+      { type: 'p', text: 'Text' },
+      { type: 'ul', items: [{ text: 'b continued', children: [] }] },
+    ])
+  })
+
   it('keeps nested details intact', () => {
     const blocks = parseBlocks('<details>\n<summary>A</summary>\n\ntext\n\n</details>')
     expect(blocks).toHaveLength(1)

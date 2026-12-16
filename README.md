@@ -108,6 +108,8 @@ The publisher checks the live head and base, updates the bot's existing summary 
 
 On publication, Rook appends a signed summary section to the description, or updates its own intact section. To choose the spot, put `@rook summary` (or CodeRabbit’s `@coderabbitai summary`, or your `high_level_summary_placeholder`) on its own line. Rook replaces that line once and updates the section in place afterwards. The walkthrough, coverage and review outcome stay in a bot comment. GitHub preview shows the two separately. Turning the option off leaves existing descriptions alone.
 
+The summary reads like CodeRabbit's release notes: short user-facing lines grouped under New Features, Bug Fixes, Refactor, Documentation, Tests and Chores, in that order and only when a group has items. Rook merges the notes from every review group, removes near duplicates and keeps at most 12. If the review is incomplete, the reason follows the list. When the trusted `.coderabbit.yaml` sets `reviews.high_level_summary_instructions` (V2) or `reviews.output.summary.instructions` (V3), Rook writes the summary as those instructions ask instead of grouping it.
+
 Trusted CodeRabbit settings can restrict this behavior. In V2, `reviews.high_level_summary: false` omits the public summary and `reviews.high_level_summary_in_walkthrough: true` keeps it in the comment. In V3 use `reviews.output.summary.placement: description`, `walkthrough` or `off`. **YAML alone cannot authorize PR edits.** A description request falls back to the comment when **Walkthrough comment** is selected. Settings apply to new reviews; saved reviews retain the policy captured when they ran.
 
 ### Instant updates (optional webhook)

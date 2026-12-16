@@ -105,6 +105,7 @@ export function mergeRecovery<P extends ReviewGroup>(
   const final = old
     ? {
         summary: [old.final.summary, answer.final.summary].filter(Boolean).join('\n'),
+        notes: [...(old.final.notes ?? []), ...(answer.final.notes ?? [])],
         walkthrough: [...old.final.walkthrough, ...answer.final.walkthrough],
         candidates: [...old.final.candidates, ...answer.final.candidates],
       }

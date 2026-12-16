@@ -3,7 +3,7 @@ import { groupWalkthrough, hasCompleteCoverage } from '@rook/core'
 import type { Finding, Publication, Review } from '@rook/core'
 import { parseUnifiedDiff } from './diff'
 import type { DiffIndex } from './diff'
-import { codeSpan, fenced, inlineText, truncate } from './markdown'
+import { codeSpan, fenced, inlineText, summaryText, truncate } from './markdown'
 
 export const SUMMARY_MARKER = '<!-- rook:summary:v1 -->'
 // Markers are only recognized where our own templates put them (summary and review markers
@@ -325,7 +325,7 @@ export function render(
 
   // Target-branch YAML may disable the summary or keep it in the walkthrough.
   // It can never authorize an edit to the author's description by itself.
-  const text = inlineText(result.summary, 1200)
+  const text = summaryText(result.summary, 1200)
   const summary = result.summaryPlacement === 'off' ? '' : text
   // Older results without a recorded placeholder keep the defaults, but never revive an off summary.
   const placeholders = [

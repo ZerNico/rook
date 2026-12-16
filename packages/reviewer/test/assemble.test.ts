@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { completion, coverageOf, selectCandidates, summaryOf, walkthroughOf } from '../src/assemble'
+import {
+  completion,
+  coverageOf,
+  followUpSummary,
+  selectCandidates,
+  summaryOf,
+  walkthroughOf,
+} from '../src/assemble'
 import type { DiffLine, FileDiff } from '../src/diff'
 import type { Candidate } from '../src/prompts'
 
@@ -178,14 +185,83 @@ describe('completion', () => {
   })
 })
 
+const prose = (synthesis: string | undefined, parts: Array<string>, incomplete: Array<string>) =>
+  summaryOf({
+    synthesis: synthesis === undefined ? undefined : { summary: synthesis },
+    parts: parts.map((summary) => ({ summary })),
+    incomplete,
+    grouped: true,
+  })
+
 describe('summaryOf', () => {
-  it('prefers a non-empty synthesis, else joins part summaries, then notes', () => {
-    expect(summaryOf(' S ', ['a'], [])).toBe('S')
-    expect(summaryOf('  ', [' a ', '', 'b'], ['n1', 'n2'])).toBe(
+  it('falls back to prose without notes: synthesis, else the parts, then incompleteness', () => {
+    expect(prose(' S ', ['a'], [])).toBe('S')
+    expect(prose('  ', [' a ', '', 'b'], ['n1', 'n2'])).toBe(
       'a\n\nb\n\nThis review is incomplete. n1 n2',
     )
-    expect(summaryOf(undefined, [''], ['n'])).toBe('This review is incomplete. n')
-    expect(summaryOf(undefined, ['x'.repeat(5000)], [])).toHaveLength(4000)
+    expect(prose(undefined, [''], ['n'])).toBe('This review is incomplete. n')
+    expect(prose(undefined, ['x'.repeat(5000)], [])).toHaveLength(4000)
+    expect(
+      summaryOf({ parts: [{ summary: 'Prose.', notes: [] }], incomplete: [], grouped: true }),
+    ).toBe('Prose.')
+  })
+
+  it('merges notes from the synthesis and every part into grouped release notes', () => {
+    const summary = summaryOf({
+      synthesis: {
+        summary: 'Whole change.',
+        notes: [
+          { kind: 'chore', text: 'Node base image is now pulled from the public ECR mirror.' },
+        ],
+      },
+      parts: [
+        {
+          summary: 'Part one.',
+          notes: [
+            {
+              kind: 'fix',
+              text: 'Browsers no longer download a GeoIP database on proxied launches.',
+            },
+            { kind: 'chore', text: 'node base image is now pulled from the public ECR mirror' },
+          ],
+        },
+        { summary: 'Part two, from an older answer without notes.' },
+      ],
+      incomplete: ['Some files were not reviewed because of size limits.'],
+      grouped: true,
+    })
+    expect(summary).toBe(
+      [
+        '* **Bug Fixes**',
+        '  * Browsers no longer download a GeoIP database on proxied launches.',
+        '',
+        '* **Chores**',
+        '  * Node base image is now pulled from the public ECR mirror.',
+        '',
+        'This review is incomplete. Some files were not reviewed because of size limits.',
+      ].join('\n'),
+    )
+  })
+
+  it('keeps the model summary when trusted instructions set the format', () => {
+    expect(
+      summaryOf({
+        synthesis: { summary: 'Written as the repository asked.', notes: [] },
+        parts: [{ summary: 'Part.', notes: [{ kind: 'feature', text: 'Adds export.' }] }],
+        incomplete: [],
+        grouped: false,
+      }),
+    ).toBe('Written as the repository asked.')
+  })
+})
+
+describe('followUpSummary', () => {
+  it('puts the label on its own line before a list and inline before prose', () => {
+    const list = '* **New Features**\n  * Adds export.\n\nThis review is incomplete. n'
+    expect(followUpSummary(list, 'Earlier text.')).toBe(
+      `Updated areas:\n\n${list}\n\nAlso in this pull request: Earlier text.`,
+    )
+    expect(followUpSummary('Prose.', '')).toBe('Updated areas: Prose.')
   })
 })
 

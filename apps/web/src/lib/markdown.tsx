@@ -14,12 +14,20 @@ export type Block =
   | { type: 'p'; text: string }
   | { type: 'h'; level: number; text: string }
   | { type: 'code'; lang: string; text: string }
-  | { type: 'ul' | 'ol'; items: Array<string> }
+  | { type: 'ul' | 'ol'; items: Array<ListItem> }
   | { type: 'quote'; text: string }
   | { type: 'hr' }
   | { type: 'details'; summary: string; body: Array<Block>; open: boolean }
   | { type: 'walkthrough'; rows: Array<[string, string]> }
   | { type: 'footer'; text: string }
+
+/** A list item with at most one level of plain bullets below it. */
+export interface ListItem {
+  text: string
+  children: Array<string>
+}
+
+const indentOf = (line: string) => line.length - line.trimStart().length
 
 const FENCE = /^\s*(```+|~~~+)\s*([\w+-]*)\s*$/
 
@@ -156,16 +164,38 @@ function parseLines(lines: Array<string>, nesting = 0): Array<Block> {
     const ol = /^\s*\d+[.)]\s+(.*)$/.exec(line)
     if (ul || ol) {
       const type = ul ? 'ul' : 'ol'
-      const re = ul ? /^\s*[-*+]\s+(.*)$/ : /^\s*\d+[.)]\s+(.*)$/
-      const items: Array<string> = []
+      const re = ul ? /^(\s*)[-*+]\s+(.*)$/ : /^(\s*)\d+[.)]\s+(.*)$/
+      const base = indentOf(line)
+      const items: Array<ListItem> = []
       while (i < lines.length) {
         const m = re.exec(lines[i])
-        if (m) {
-          items.push(m[1])
+        const nested = /^(\s*)[-*+]\s+(.*)$/.exec(lines[i])
+        if (m && m[1].length <= base + 1) {
+          items.push({ text: m[2], children: [] })
+          i += 1
+        } else if (nested && nested[1].length >= base + 2 && items.length) {
+          // One level of bullets under an item, as in Rook's grouped release notes.
+          items.at(-1)?.children.push(nested[2])
           i += 1
         } else if (/^\s{2,}\S/.test(lines[i]) && items.length) {
-          items[items.length - 1] += ` ${lines[i].trim()}`
+          const last = items.at(-1)
+          if (last?.children.length) {
+            last.children[last.children.length - 1] += ` ${lines[i].trim()}`
+          } else if (last) {
+            last.text += ` ${lines[i].trim()}`
+          }
           i += 1
+        } else if (isBlank(lines[i]) && items.length) {
+          // A blank line between items keeps one (loose) list, like GitHub.
+          let next = i
+          while (next < lines.length && isBlank(lines[next])) {
+            next += 1
+          }
+          const after = next < lines.length ? re.exec(lines[next]) : null
+          if (!after || after[1].length > base + 1) {
+            break
+          }
+          i = next
         } else {
           break
         }
@@ -284,7 +314,16 @@ function BlockView({ block }: { block: Block }) {
         <Tag className={cn('space-y-1 pl-5', block.type === 'ul' ? 'list-disc' : 'list-decimal')}>
           {block.items.map((it, i) => (
             <li key={i} className="pl-0.5 marker:text-muted-foreground">
-              {renderInline(it)}
+              {renderInline(it.text)}
+              {it.children.length > 0 && (
+                <ul className="mt-1 mb-2 list-[circle] space-y-1 pl-5">
+                  {it.children.map((child, j) => (
+                    <li key={j} className="pl-0.5 marker:text-muted-foreground">
+                      {renderInline(child)}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
         </Tag>

@@ -19,6 +19,15 @@ describe('publication preview', () => {
     expect(pub.body).toContain('/rook review')
   })
 
+  it('shows grouped release notes as a Markdown list in the comment and description', () => {
+    const summary =
+      '* **Bug Fixes**\n  * Browsers no longer download a GeoIP database on proxied launches.\n\n* **Chores**\n  * Node base image is now pulled from the public ECR mirror.'
+    const comment = publication(review({ result: result({ summary }) }))
+    expect(comment.body).toContain(summary)
+    const pub = publication(review({ result: result({ summary }) }), true)
+    expect(pub.description).toBe(`## Summary by Rook\n\n${summary}`)
+  })
+
   it('anchors a supported finding to an added line and keeps the summary short', () => {
     const pub = publication(review({ result: result({ findings: [finding()] }) }))
     expect(pub.comments).toHaveLength(1)

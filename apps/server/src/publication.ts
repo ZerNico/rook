@@ -1,8 +1,8 @@
 // Publishing a saved series is a projection, never a rewrite of any pass's
 // findings, coverage, cost or private checkpoint. Only follow parent IDs.
 import { createHash } from 'node:crypto'
-import { hasCompleteCoverage } from '@rook/core'
-import type { Publication, Repository, Review, ReviewResult } from '@rook/core'
+import { hasCompleteCoverage, mergeNotes, parseNotes, renderNotes } from '@rook/core'
+import type { Publication, ReleaseNote, Repository, Review, ReviewResult } from '@rook/core'
 import type { ReviewRow } from './db/store'
 
 export const publishable = (r: Review) =>
@@ -78,6 +78,7 @@ export function seriesPublication(
   const findings: ReviewResult['findings'] = []
   const descriptions = new Map<string, string>()
   const summaries: Array<string> = []
+  const notes: Array<ReadonlyArray<ReleaseNote>> = []
   const patches: Array<string> = []
   const ids = new Set<string>()
   let previous: string | null = null
@@ -128,9 +129,15 @@ export function seriesPublication(
     for (const entry of r.walkthrough) {
       descriptions.set(entry.path, entry.description)
     }
-    // Strip the reviewer's mechanical partial-coverage suffix, not repository text.
-    const summary = r.summary.split('\n\nIncomplete review:')[0]?.trim().split('\n')[0]?.trim()
-    if (summary && !summaries.includes(summary)) {
+    // Grouped notes merge across passes. Otherwise keep the first line of the prose summary,
+    // without the reviewer's mechanical partial-coverage suffix.
+    const grouped = parseNotes(r.summary)
+    const summary = grouped
+      ? undefined
+      : r.summary.split('\n\nIncomplete review:')[0]?.trim().split('\n')[0]?.trim()
+    if (grouped) {
+      notes.push(grouped.notes)
+    } else if (summary && !summaries.includes(summary)) {
       summaries.push(summary)
     }
     if (!completePatch) {
@@ -155,9 +162,12 @@ export function seriesPublication(
     ...last.result,
     findings,
     walkthrough: Array.from(descriptions, ([path, description]) => ({ path, description })),
-    summary: summaries
-      .map((text) => (text.length > 360 ? `${text.slice(0, 357)}…` : text))
-      .join(' '),
+    summary: [
+      renderNotes(mergeNotes([], notes)),
+      summaries.map((text) => (text.length > 360 ? `${text.slice(0, 357)}…` : text)).join(' '),
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
   }
   return { ...last, result, diff: patches.join('\n') }
 }

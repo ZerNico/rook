@@ -50,7 +50,12 @@ export const planned = (plan: Plan): Script => {
     if (plan.rawFinals) {
       return { content: plan.rawFinals[Math.min(finals++, plan.rawFinals.length - 1)], ...usage }
     }
-    const final = plan.final ?? { summary: 'No issues.', walkthrough: [], candidates: [] }
+    const final = plan.final ?? {
+      summary: 'No issues.',
+      notes: [],
+      walkthrough: [],
+      candidates: [],
+    }
     if (
       JSON.stringify(req.response_format).includes('reviewedFiles') &&
       typeof final === 'object' &&

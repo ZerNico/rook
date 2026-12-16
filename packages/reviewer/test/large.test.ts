@@ -142,6 +142,32 @@ const twelve = (marked = 7) => ({
   ],
 })
 
+/** Adds release notes to each part and synthesis answer of the default script. */
+const withNotes =
+  (lose?: string) =>
+  (req: ChatRequest): ScriptReply => {
+    const kind = kindOf(req)
+    const { paths } = inventoryOf(userText(req))
+    if (kind === 'part' && lose && paths.includes(lose)) {
+      return { status: 422, body: { error: { message: 'unprocessable' } } }
+    }
+    const reply = script()(req)
+    if (kind === 'verify' || !req.response_format || typeof reply !== 'object') {
+      return reply
+    }
+    if (!('content' in reply)) {
+      return reply
+    }
+    const notes =
+      kind === 'synthesis'
+        ? [{ kind: 'feature', text: 'Every module now exports its values.' }]
+        : [
+            { kind: 'chore', text: 'Module values are regenerated.' },
+            { kind: 'tests', text: `Covers ${paths[0] ?? 'nothing'}.` },
+          ]
+    return { content: JSON.stringify({ ...JSON.parse(reply.content), notes }) }
+  }
+
 describe('large reviews', () => {
   it('reviews 320 files, a huge new file and a tiny change in a giant file in fitting parts', async () => {
     const giant =
@@ -345,6 +371,35 @@ describe('large reviews', () => {
       /This review is incomplete\. .*1 of \d+ groups could not be reviewed/,
     )
     expect(result.findings.map((f) => [f.path, f.line])).toEqual([['src/mod7.ts', 21]])
+  })
+
+  describe('grouped summary across parts', () => {
+    it('merges, de-duplicates and orders notes from the synthesis and every part', async () => {
+      const { provider, input } = await setup(withNotes(), twelve(-1), SMALL)
+      const result = await runEffect(reviewWith(input))
+      expect(result.complete).toBe(true)
+      expect(provider.requests.some((r) => kindOf(r) === 'synthesis')).toBe(true)
+      const lines = result.summary.split('\n')
+      expect(lines[0]).toBe('* **New Features**')
+      expect(lines[1]).toBe('  * Every module now exports its values.')
+      expect(lines.filter((l) => l === '* **Chores**')).toHaveLength(1)
+      expect(lines.filter((l) => l === '  * Module values are regenerated.')).toHaveLength(1)
+      expect(lines.indexOf('* **Tests**')).toBeLessThan(lines.indexOf('* **Chores**'))
+      expect(lines.filter((l) => l.startsWith('  * ')).length).toBeLessThanOrEqual(12)
+      expect(lines.filter((l) => l.startsWith('  * Covers ')).length).toBeLessThanOrEqual(5)
+      // The parts' notes reach the cross-part check.
+      const synthesis = provider.requests.find((r) => kindOf(r) === 'synthesis')!
+      expect(userText(synthesis)).toContain('- note (chore): Module values are regenerated.')
+    })
+
+    it('puts the incomplete sentence after the list', async () => {
+      const { input } = await setup(withNotes('src/mod1.ts'), twelve(-1), SMALL)
+      const result = await runEffect(reviewWith(input))
+      expect(result.complete).toBe(false)
+      expect(result.summary).toMatch(
+        /^\* \*\*Tests\*\*\n(?: {2}\* .+\n)+\n\* \*\*Chores\*\*\n {2}\* Module values are regenerated\.\n\nThis review is incomplete\. .*could not be reviewed/,
+      )
+    })
   })
 
   it('stops planning parts at the request budget and keeps room for verification', async () => {

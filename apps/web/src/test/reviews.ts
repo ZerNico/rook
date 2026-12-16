@@ -97,8 +97,13 @@ export const REGRESSION_RESULT: ReviewResult = {
     },
     stops: [],
   },
-  summary:
-    '`findAccount` now returns `null` for an unknown id instead of throwing `NotFoundError`. At least one unchanged caller still assumes an account is always returned.',
+  summary: [
+    '* **Bug Fixes**',
+    '  * Looking up an unknown account now returns `null` instead of throwing `NotFoundError`.',
+    '',
+    '* **Tests**',
+    '  * Account lookup tests cover the unknown id case.',
+  ].join('\n'),
   walkthrough: [
     {
       path: 'src/accounts/store.ts',
@@ -142,8 +147,13 @@ export const REGRESSION_RESULT: ReviewResult = {
 
 export const CLEAN_RESULT: ReviewResult = {
   coverage: SMALL_COVERAGE,
-  summary:
-    '`findAccount` now returns `null` for an unknown id. Every caller already handles that case, so no regression was found.',
+  summary: [
+    '* **Bug Fixes**',
+    '  * Looking up an unknown account now returns `null` instead of throwing.',
+    '',
+    '* **Tests**',
+    '  * Account lookup tests cover the unknown id case.',
+  ].join('\n'),
   walkthrough: REGRESSION_RESULT.walkthrough,
   findings: [],
   rejected: [

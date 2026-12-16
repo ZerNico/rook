@@ -47,7 +47,7 @@ const fixed =
         : { content: 'done' }
     }
     return req.response_format
-      ? { content: JSON.stringify({ summary: 'scripted', walkthrough: [], candidates }) }
+      ? { content: JSON.stringify({ summary: 'scripted', notes: [], walkthrough: [], candidates }) }
       : { content: 'done' }
   }
 

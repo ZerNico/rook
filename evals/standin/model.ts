@@ -64,6 +64,15 @@ const investigator =
           candidates.length > 0
             ? 'The change alters behavior that unchanged code elsewhere depends on.'
             : 'No regressions found.',
+        notes:
+          files.length > 0
+            ? [
+                {
+                  kind: 'refactor',
+                  text: 'Internal code changes with no new user-facing behavior.',
+                },
+              ]
+            : [],
         walkthrough: files.map((f) => ({ path: f.path, description: 'Modified in this change.' })),
         candidates,
       }),

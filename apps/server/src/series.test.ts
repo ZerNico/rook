@@ -962,6 +962,36 @@ const saved = async () => {
   expect(plan.confirmation).toMatch(/^[a-f0-9]{64}$/)
   return { ...ctx, id, path, payload: { confirmation: plan.confirmation as string } }
 }
+const passSummaries = (state: FakeState, summaries: [string, string]) => {
+  let pass = 0
+  state.reviewImpl = async (input, _signal, options) => {
+    pass++
+    const path = `src/file-${pass}.ts`
+    input.onContext?.({
+      diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n+change${pass}\n`,
+      policy: [],
+    })
+    options.onCheckpoint?.({ ...checkpoint(pass, pass, pass === 1), totalFiles: 2 })
+    const base = result(pass === 2)
+    return {
+      ...base,
+      summary: summaries[pass - 1] ?? '',
+      findings: [{ ...base.findings[0], path, line: 1, title: `Issue ${pass}` }],
+      walkthrough: [{ path, description: `change${pass}` }],
+      coverage: {
+        filesPlanned: 1,
+        filesCompleted: 1,
+        changedLines: 1,
+        reviewedLines: 1,
+        groupsPlanned: 1,
+        groupsCompleted: 1,
+        contextRetries: 0,
+        contextWindowTokens: 32_768,
+      },
+    }
+  }
+}
+
 describe('one-time manual GitHub publication', () => {
   it('binds a disabled summary to the approved plan and keeps the published mode after restart', async () => {
     const { dir, running, client, state, providerId } = await ready()
@@ -1118,36 +1148,10 @@ describe('one-time manual GitHub publication', () => {
   })
   it('projects both passes into the same plan for preview and publish without rewriting history', async () => {
     const { client, running, providerId, state } = await ready()
-    let pass = 0
-    state.reviewImpl = async (input, _signal, options) => {
-      pass++
-      const path = `src/file-${pass}.ts`
-      input.onContext?.({
-        diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n+change${pass}\n`,
-        policy: [],
-      })
-      options.onCheckpoint?.({ ...checkpoint(pass, pass, pass === 1), totalFiles: 2 })
-      const base = result(pass === 2)
-      return {
-        ...base,
-        summary:
-          pass === 1
-            ? 'Introduces lookup.\n\nIncomplete review: missing changes.'
-            : 'Adds a consumer.',
-        findings: [{ ...base.findings[0], path, line: 1, title: `Issue ${pass}` }],
-        walkthrough: [{ path, description: `change${pass}` }],
-        coverage: {
-          filesPlanned: 1,
-          filesCompleted: 1,
-          changedLines: 1,
-          reviewedLines: 1,
-          groupsPlanned: 1,
-          groupsCompleted: 1,
-          contextRetries: 0,
-          contextWindowTokens: 32_768,
-        },
-      }
-    }
+    passSummaries(state, [
+      'Introduces lookup.\n\nIncomplete review: missing changes.',
+      'Adds a consumer.',
+    ])
     const root = await start(client, providerId)
     await drain(running)
     const second = await client.post(`/api/reviews/${root}/continue`)
@@ -1167,5 +1171,24 @@ describe('one-time manual GitHub publication', () => {
     expect(res.json.result.findings).toHaveLength(1)
     expect(res.json.preview).toBe(false)
     expect(state.reviews).toHaveLength(2)
+  })
+
+  it('merges grouped release notes across passes and drops pass-level notes', async () => {
+    const { client, running, providerId, state } = await ready()
+    passSummaries(state, [
+      '* **Chores**\n  * Updates the lockfile.\n\nThis review is incomplete. 1 of 2 groups could not be reviewed.',
+      'Updated areas:\n\n* **New Features**\n  * Adds a consumer.\n\n* **Chores**\n  * updates the lockfile',
+    ])
+    const root = await start(client, providerId)
+    await drain(running)
+    const second = await client.post(`/api/reviews/${root}/continue`)
+    await drain(running)
+    const url = `/api/reviews/${second.json.id}`
+    const plan = (await client.get(`${url}/publication`)).json
+    const res = await client.post(`${url}/publish`, { confirmation: plan.confirmation })
+    expect(res.status).toBe(200)
+    const summary =
+      '* **New Features**\n  * Adds a consumer.\n\n* **Chores**\n  * Updates the lockfile.'
+    expect(state.published[0].result?.summary).toBe(summary)
   })
 })

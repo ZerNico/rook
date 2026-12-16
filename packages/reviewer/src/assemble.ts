@@ -1,6 +1,7 @@
 // Deterministic tail of a review: which candidates go to verification, how much of the change was
 // covered, whether the result is complete and how its summary and walkthrough read. Plain TS.
-import type { Finding, ReviewCoverage, ReviewResult, ReviewStopCode } from '@rook/core'
+import { mergeNotes, parseNotes, renderNotes } from '@rook/core'
+import type { Finding, ReleaseNote, ReviewCoverage, ReviewResult, ReviewStopCode } from '@rook/core'
 import type { FileDiff } from './diff'
 import type { Candidate } from './prompts'
 
@@ -247,19 +248,54 @@ export const completion = (o: {
   return { complete, notes }
 }
 
-/** The synthesis summary, else the part summaries, followed by any incompleteness notes. */
-export const summaryOf = (
-  synthesis: string | undefined,
-  parts: ReadonlyArray<string>,
-  notes: ReadonlyArray<string>,
-) => {
-  const summary = synthesis?.trim() || parts.flatMap((s) => s.trim() || []).join('\n\n')
+/** A summary and release notes from one conversation. Notes are absent in older answers. */
+export interface SummarySource {
+  summary: string
+  notes?: ReadonlyArray<ReleaseNote> | undefined
+}
+
+/**
+ * Grouped release notes from the synthesis first, then from every part, or the prose summary
+ * (synthesis, else the parts) when there are none or `grouped` is off because trusted
+ * instructions ask for their own format. Incompleteness notes always follow.
+ */
+export const summaryOf = (o: {
+  synthesis?: SummarySource | undefined
+  parts: ReadonlyArray<SummarySource>
+  incomplete: ReadonlyArray<string>
+  grouped: boolean
+}) => {
+  const { synthesis, parts, incomplete, grouped } = o
+  const notes = grouped
+    ? mergeNotes(
+        synthesis?.notes ?? [],
+        parts.map((p) => p.notes ?? []),
+      )
+    : []
+  const summary =
+    notes.length > 0
+      ? renderNotes(notes)
+      : (
+          synthesis?.summary.trim() || parts.flatMap((p) => p.summary.trim() || []).join('\n\n')
+        ).slice(0, 4000)
   return [
-    summary.slice(0, 4000),
-    notes.length > 0 ? `This review is incomplete. ${notes.join(' ')}` : '',
+    summary,
+    incomplete.length > 0 ? `This review is incomplete. ${incomplete.join(' ')}` : '',
   ]
     .filter(Boolean)
     .join('\n\n')
+}
+
+/**
+ * A follow-up summary: what changed since the previous review, then the earlier walkthrough
+ * descriptions of files that were not reviewed again. A list gets its label on its own line.
+ */
+export const followUpSummary = (summary: string, carried: string) => {
+  const lead =
+    parseNotes(summary)?.before === ''
+      ? `Updated areas:\n\n${summary}`
+      : `Updated areas: ${summary}`
+  return carried ? `${lead}\n\nAlso in this pull request: ${carried}` : lead
 }
 
 /** First non-empty entry per reviewed path, in order, capped at `limit` entries. */

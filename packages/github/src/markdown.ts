@@ -1,3 +1,5 @@
+import { parseNotes, renderNotes } from '@rook/core'
+
 /**
  * Helpers that turn untrusted text (model output, PR titles, file paths) into Markdown that
  * cannot ping people, link out, embed media, forge Rook's own markers or inject HTML.
@@ -127,4 +129,24 @@ export function fenced(raw: string, max: number): string {
   const longest = Math.max(0, ...backtickRuns(text).map((run) => run.length))
   const fence = '`'.repeat(Math.max(3, longest + 1))
   return `${fence}text\n${text}\n${fence}`
+}
+
+/**
+ * Escaped summary Markdown. Rook's own grouped release notes keep their list shape with every
+ * item escaped as one line of free text. Anything else is escaped like other model text.
+ */
+export function summaryText(raw: string, max: number): string {
+  const parsed = parseNotes(clean(raw))
+  if (!parsed) {
+    return inlineText(raw, max)
+  }
+  return [
+    inlineText(parsed.before, max),
+    renderNotes(
+      parsed.notes.map((note) => ({ kind: note.kind, text: inlineText(note.text, 220, false) })),
+    ),
+    inlineText(parsed.after, max),
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }

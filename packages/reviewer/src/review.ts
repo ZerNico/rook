@@ -22,6 +22,7 @@ import {
   completion,
   coverageOf,
   fileProgress,
+  followUpSummary,
   plural,
   selectCandidates,
   sentence,
@@ -1471,6 +1472,7 @@ const inference = (
         done.map((d, i) => ({
           index: i + 1,
           summary: d.final.summary.trim().slice(0, 600),
+          notes: d.final.notes,
           candidates: d.final.candidates.slice(0, 8),
         })),
         contracts,
@@ -1763,11 +1765,13 @@ const inference = (
       })
     }
     const retained = plan.previous?.walkthrough.filter((w) => reused.has(w.path)) ?? []
-    const summary = summaryOf(
-      synthesis?.summary,
-      done.map((d) => d.final.summary),
-      notes,
-    )
+    const summary = summaryOf({
+      synthesis,
+      parts: done.map((d) => d.final),
+      incomplete: notes,
+      // Trusted summary instructions ask for their own format, so keep the model's text.
+      grouped: !snap.policy.settings.some((s) => s.key === 'summaryInstructions' && s.value),
+    })
     const carried = Array.from(new Set(retained.map((w) => w.description.trim()).filter(Boolean)))
       .slice(0, 3)
       .join(' ')
@@ -1783,9 +1787,7 @@ const inference = (
       ...(placeholder ? { summaryPlaceholder: placeholder } : null),
       changeMap: plan.map,
       ...(followUp ? { followUp } : null),
-      summary: reused.size
-        ? `Updated areas: ${summary}${carried ? `\n\nAlso in this pull request: ${carried}` : ''}`
-        : summary,
+      summary: reused.size ? followUpSummary(summary, carried) : summary,
       walkthrough: walkthroughOf(
         [
           ...retained,

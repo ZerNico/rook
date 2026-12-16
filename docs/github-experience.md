@@ -24,7 +24,15 @@ Progress is best effort. Revoking access or turning off a channel stops further 
 
 ## Reading order
 
-- **Summary:** one or two sentences describing behavior, affected systems and an important compatibility or rollout implication if supported. No generic praise. Do not repeat the title or discuss how the review was conducted.
+- **Summary:** grouped release notes, the way CodeRabbit writes them. Groups appear in a fixed order (New Features, Bug Fixes, Refactor, Documentation, Tests, Chores) and only when they have items. Each item is one short sentence a user or caller would care about, without file names, defects or risks. The model only classifies notes; Rook merges them across review groups, removes near duplicates, keeps at most 12 (5 per group) and renders the list itself. An incomplete review adds its explanation after the list. When trusted repository configuration sets `reviews.high_level_summary_instructions` (V2) or `reviews.output.summary.instructions` (V3), Rook follows those instead and shows the model's summary text as written. Older results and models that return no notes keep the one or two sentence prose summary. No generic praise. Do not repeat the title or discuss how the review was conducted.
+
+  ```markdown
+  * **Bug Fixes**
+    * Browsers no longer download a GeoIP database on proxied launches.
+
+  * **Chores**
+    * Node base image is now pulled from the public ECR mirror.
+  ```
 - **Walkthrough:** small changes get filenames. Larger ones get rows for related areas, with file counts and representative changes. Keep each area expandable in the workspace. Separate the number of files described from the number changed; the former is not proof of coverage. A 320-file diff may exceed the analysis budget even though a 320-entry walkthrough is easy to group.
 - **Inline:** severity in words, bold concrete defect title, failure trigger and impact. Keep secondary evidence and proposed changes below the explanation. Do not turn arbitrary model output into a committable patch.
 - **Footer:** reviewed commit and re-review command. No promotional links. Status and skipped coverage must remain understandable without color or icons.
@@ -33,7 +41,8 @@ Progress is best effort. Revoking access or turning off a channel stops further 
 
 > **1 major finding** · 1 inline comment
 >
-> Search now returns an empty result instead of throwing when an item is missing. The product page still expects a match.
+> * **Bug Fixes**
+>   * Searching for a missing item now returns an empty result instead of an error.
 >
 > **Walkthrough** · 3 files
 >
