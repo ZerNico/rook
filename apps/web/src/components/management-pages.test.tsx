@@ -55,11 +55,18 @@ const ProgressBody = Schema.Struct({
   progressComment: Schema.Boolean,
 })
 
+const SkipRulesBody = Schema.Struct({
+  authors: Schema.Array(Schema.String),
+  titleKeywords: Schema.Array(Schema.String),
+})
+
 const BaseBranchesBody = Schema.Struct({
   baseBranches: Schema.NullOr(Schema.Array(Schema.String)),
 })
 
 interface World {
+  /** Bodies sent to the skip-rules endpoint. */
+  skipPatches: Array<{ id: string; body: unknown }>
   /** Bodies sent to the target-branches endpoint. */
   branchPatches: Array<{ id: string; baseBranches: ReadonlyArray<string> | null }>
   /** Makes the target-branches endpoint fail. */
@@ -87,6 +94,7 @@ function mount(path: string, world: Partial<World> = {}) {
     descriptionPatches: [],
     progressPatches: [],
     branchPatches: [],
+    skipPatches: [],
     defaulted: [],
     ...world,
   }
@@ -163,6 +171,24 @@ function mount(path: string, world: Partial<World> = {}) {
         const next = {
           ...rest,
           ...(body.baseBranches ? { baseBranches: [...body.baseBranches] } : null),
+        }
+        state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
+        return jsonResponse(next)
+      }
+      const skip = /^\/api\/repositories\/([^/]+)\/skip-rules$/.exec(url)
+      if (method === 'PATCH' && skip) {
+        const id = decodeURIComponent(skip[1] ?? '')
+        const body = requestBody(init, SkipRulesBody)
+        const current = state.repositories.find((r) => r.id === id)
+        if (!current || !body) {
+          return jsonResponse({ error: 'missing' }, 404)
+        }
+        state.skipPatches.push({ id, body })
+        const { skipAuthors: _a, skipTitleKeywords: _k, ...rest } = current
+        const next = {
+          ...rest,
+          ...(body.authors.length ? { skipAuthors: [...body.authors] } : null),
+          ...(body.titleKeywords.length ? { skipTitleKeywords: [...body.titleKeywords] } : null),
         }
         state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
         return jsonResponse(next)
@@ -418,6 +444,57 @@ const patternsBox = () =>
   screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Branch patterns', hidden: true })
 const saveBranches = () =>
   screen.getByRole<HTMLButtonElement>('button', { name: 'Save branches', hidden: true })
+
+describe('Repositories: skipped pull requests', () => {
+  it('summarizes the rules and saves authors and keywords with the bot suggestion', async () => {
+    const world = mount('/repositories', {
+      repositories: [repo({ id: 'r1', fullName: 'acme/widgets', skipTitleKeywords: ['WIP'] })],
+    })
+    expect((await settingsFor('acme/widgets')).textContent).toContain('1 title keyword')
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Edit skipped pull requests for acme/widgets' }),
+    )
+    const authors = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Authors',
+      hidden: true,
+    })
+    fireEvent.change(authors, { target: { value: 'renovate[bot]\n\nrenovate[bot]' } })
+    fireEvent.click(screen.getByRole('button', { name: /Add github-actions\[bot\]/, hidden: true }))
+    expect(authors.value).toBe('renovate[bot]\ngithub-actions[bot]')
+    expect(screen.queryByRole('button', { name: /Add github-actions\[bot\]/, hidden: true })).toBe(
+      null,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save', hidden: true }))
+    await waitFor(() =>
+      expect(world.skipPatches).toEqual([
+        {
+          id: 'r1',
+          body: { authors: ['renovate[bot]', 'github-actions[bot]'], titleKeywords: ['WIP'] },
+        },
+      ]),
+    )
+    await waitFor(async () =>
+      expect((await settingsFor('acme/widgets')).textContent).toContain(
+        '2 authors, 1 title keyword',
+      ),
+    )
+  })
+
+  it('refuses an author with spaces before sending anything', async () => {
+    const world = mount('/repositories', { repositories: [widgets] })
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Edit skipped pull requests for acme/widgets' }),
+    )
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Authors', hidden: true }), {
+      target: { value: 'two words' },
+    })
+    expect(await screen.findByText('Put each login on its own line, without spaces.')).toBeTruthy()
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Save', hidden: true }).disabled,
+    ).toBe(true)
+    expect(world.skipPatches).toEqual([])
+  })
+})
 
 describe('Repositories: target branches', () => {
   it('shows each stored choice compactly, defaulting to the YAML and default branch', async () => {

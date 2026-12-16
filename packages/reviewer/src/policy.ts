@@ -366,6 +366,49 @@ export function ignoredByDescription(description: string | undefined): boolean {
   return false
 }
 
+/** Operator skip rules. Authors match exactly, keywords like `ignore_title_keywords`. */
+export interface SkipRules {
+  authors?: ReadonlyArray<string> | undefined
+  titleKeywords?: ReadonlyArray<string> | undefined
+}
+
+/** Why the operator's own skip rules exclude a pull request, if they do. */
+export function skippedBy(
+  pr: Pick<PullRequest, 'author' | 'title'>,
+  rules: SkipRules,
+): 'author' | 'title' | undefined {
+  if (rules.authors?.includes(pr.author)) {
+    return 'author'
+  }
+  return rules.titleKeywords?.some((k) => hasKeyword(pr.title, k)) ? 'title' : undefined
+}
+
+/** A problem with operator skip rules, or undefined when they are usable. */
+export function skipRulesError(rules: SkipRules): string | undefined {
+  for (const [list, what] of [
+    [rules.authors ?? [], 'author'],
+    [rules.titleKeywords ?? [], 'title keyword'],
+  ] as const) {
+    if (list.length > 100) {
+      return `Use at most 100 entries for each ${what} list.`
+    }
+    for (const item of list) {
+      if (
+        item.trim() !== item ||
+        !item ||
+        item.length > 256 ||
+        /[\r\n]/.test(item) ||
+        (what === 'author' && /\s/.test(item))
+      ) {
+        return what === 'author'
+          ? 'Each author must be a GitHub login without spaces.'
+          : 'Each title keyword must be one line of up to 256 characters.'
+      }
+    }
+  }
+  return undefined
+}
+
 /** Preflight before enqueueing. Only the pinned target supplies these rules.
  * Nothing in YAML can turn on a repository, publishing, forks or drafts. */
 export function automaticRules(text?: string) {

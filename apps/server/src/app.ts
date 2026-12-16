@@ -51,6 +51,8 @@ import {
   branchMatcher,
   normalizeBaseUrl,
   pathFiltersError,
+  skippedBy,
+  skipRulesError,
 } from '@rook/reviewer'
 import type { ReviewCheckpoint } from '@rook/reviewer'
 import { open, seal } from './secret'
@@ -67,6 +69,8 @@ export type Identity = { username: string }
 export type Logger = (level: 'info' | 'warn' | 'error', message: string) => void
 
 const MAX_ERROR = 500
+
+const uniqueTrimmed = (list: Array<string>) => [...new Set(list.map((item) => item.trim()))]
 
 /** The description only gates automatic reviews. Never store it or send it to the browser. */
 const withoutDescription = (pr: OpenPullRequest): PullRequest => {
@@ -816,6 +820,24 @@ export const makeRook = (deps: RookDeps) => {
         )
       }
       const repo = yield* notify(q(store.setFilters(id, { baseBranches })))
+      return repo ?? (yield* fail(404, 'Repository not found'))
+    })
+
+  const setSkipRules = (id: string, authors: Array<string>, titleKeywords: Array<string>) =>
+    Effect.gen(function* () {
+      const rules = { authors: uniqueTrimmed(authors), titleKeywords: uniqueTrimmed(titleKeywords) }
+      const problem = skipRulesError(rules)
+      if (problem) {
+        return yield* fail(400, problem)
+      }
+      const repo = yield* notify(
+        q(
+          store.setFilters(id, {
+            skipAuthors: rules.authors.length ? rules.authors : null,
+            skipTitleKeywords: rules.titleKeywords.length ? rules.titleKeywords : null,
+          }),
+        ),
+      )
       return repo ?? (yield* fail(404, 'Repository not found'))
     })
 
@@ -1655,6 +1677,7 @@ export const makeRook = (deps: RookDeps) => {
   // Key the small, in-memory policy cache to an immutable target and exact
   // connection. Store only parsed predicates, never raw config or credentials.
   const rules = new Map<string, ReturnType<typeof automaticRules>>()
+  const skipNotes = new Set<string>()
   const eligiblePulls = async (
     config: HostConfig & { driver: HostDriver },
     repo: Repository,
@@ -1666,7 +1689,24 @@ export const makeRook = (deps: RookDeps) => {
       return eligible
     }
     const unavailable = new Set<string>()
+    const skip = { authors: repo.skipAuthors, titleKeywords: repo.skipTitleKeywords }
     for (const pr of open) {
+      const skipped = skippedBy(pr, skip)
+      if (skipped) {
+        // One quiet line per pushed head, not one per poll.
+        const note = [repo.id, pr.number, pr.headSha].join(':')
+        if (!skipNotes.has(note)) {
+          if (skipNotes.size >= 512) {
+            skipNotes.clear()
+          }
+          skipNotes.add(note)
+          log(
+            'info',
+            `Skipped an automatic review of ${repo.fullName}#${pr.number} because of its ${skipped === 'author' ? 'author' : 'title'}.`,
+          )
+        }
+        continue
+      }
       if (
         pr.draft ||
         pr.fork ||
@@ -1996,6 +2036,7 @@ export const makeRook = (deps: RookDeps) => {
     setDescriptionSummary,
     setPathFilters,
     setBaseBranches,
+    setSkipRules,
     createPreview,
     cancel,
     retry,

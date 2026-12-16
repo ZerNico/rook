@@ -9,6 +9,8 @@ import {
   guidanceFor,
   ignoredByDescription,
   policyFiles,
+  skippedBy,
+  skipRulesError,
 } from '../src/policy'
 import { summaryInstructions } from '../src/prompts'
 
@@ -96,6 +98,22 @@ describe('CodeRabbit adapter', () => {
     expect(ignored({ ...pr, author: 'Alice', title: 'Wiped files' })).toBe(true)
     expect(ignored({ ...pr, author: 'Bob', title: 'wip: ticket' })).toBe(false)
     expect(ignored({ ...pr, author: 'Bob', title: 'title[skip]' })).toBe(false)
+  })
+
+  it('matches operator skip rules like the CodeRabbit lists and validates them', () => {
+    const rules = { authors: ['github-actions[bot]'], titleKeywords: ['WIP', '[skip]'] }
+    expect(skippedBy({ author: 'github-actions[bot]', title: 'x' }, rules)).toBe('author')
+    expect(skippedBy({ author: 'GitHub-Actions[bot]', title: 'x' }, rules)).toBeUndefined()
+    expect(skippedBy({ author: 'a', title: 'wip: idea' }, rules)).toBe('title')
+    expect(skippedBy({ author: 'a', title: 'Wiped files' }, rules)).toBeUndefined()
+    expect(skippedBy({ author: 'a', title: 'title[skip]' }, rules)).toBe('title')
+    expect(skippedBy({ author: 'a', title: 'x' }, {})).toBeUndefined()
+    expect(skipRulesError(rules)).toBeUndefined()
+    expect(skipRulesError({ authors: ['two words'] })).toMatch(/without spaces/)
+    expect(skipRulesError({ titleKeywords: [' padded'] })).toMatch(/one line/)
+    expect(
+      skipRulesError({ titleKeywords: Array.from({ length: 101 }, (_, i) => `k${i}`) }),
+    ).toMatch(/at most 100/)
   })
 
   it('skips automatic reviews when the description says @rook ignore, outside code', () => {

@@ -93,6 +93,9 @@ export const PathFilters = S.Struct({
   pathFilters: S.mutable(S.Array(str(256))).check(S.isMaxLength(100)),
 })
 export type PathFilters = typeof PathFilters.Type
+const skipTerms = S.mutable(S.Array(str(256))).check(S.isMaxLength(100))
+export const SkipRules = S.Struct({ authors: skipTerms, titleKeywords: skipTerms })
+export type SkipRules = typeof SkipRules.Type
 export const RepositoryFlags = S.Struct({ enabled: flag, publish: flag })
 export type RepositoryFlags = typeof RepositoryFlags.Type
 const setting = S.optionalKey(S.NullOr(S.Int))
@@ -276,6 +279,12 @@ const api = Group.make('rook').add(
   Endpoint.patch('setPathFilters', '/api/repositories/:id/path-filters', {
     params,
     payload: PathFilters,
+    success: Repository,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.patch('setSkipRules', '/api/repositories/:id/skip-rules', {
+    params,
+    payload: SkipRules,
     success: Repository,
     error,
   }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),

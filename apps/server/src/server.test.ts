@@ -86,6 +86,15 @@ const ready = async (state = newState(), env: Record<string, string> = {}) => {
   return { dir, running, client, state, providerId: provider.json.id as string }
 }
 
+const authoredPull = (number: number, author: string, title: string) => ({
+  ...pr(number, number),
+  author,
+  title,
+})
+const reviewedNumbers = async (c: Client) =>
+  ((await c.get('/api/snapshot')).json.reviews as Array<{ pr: { number: number } }>)
+    .map((r) => r.pr.number)
+    .sort((a, b) => a - b)
 const branchChange = (number: number, base: string, labels = ['ready']) =>
   pr(number, number, { defaultBranch: 'trunk', base, labels })
 
@@ -799,6 +808,53 @@ describe('automatic polling and publication', () => {
     state.pulls = [{ ...pr(5, 7), description: 'Release notes.' }]
     await poll()
     expect(await numbers()).toEqual([5, 5, 6])
+  })
+
+  it('applies operator skip rules together with the repository lists, across restart', async () => {
+    const { dir, client, running, state } = await ready()
+    const path = '/api/repositories/101'
+    const endpoint = `${path}/skip-rules`
+    state.reviewConfig = async () =>
+      'reviews:\n  auto_review:\n    ignore_usernames: [yaml-bot]\n    ignore_title_keywords: [WIP]'
+    await client.patch(path, { enabled: true, publish: false })
+    expect((await client.patch(endpoint, { authors: ['a b'], titleKeywords: [] })).status).toBe(400)
+    expect((await client.patch(endpoint, { authors: [], titleKeywords: ['x\ny'] })).status).toBe(
+      400,
+    )
+    expect((await client.patch(endpoint, { authors: [] })).status).toBe(400)
+    const saved = await client.patch(endpoint, {
+      authors: [' github-actions[bot] ', 'github-actions[bot]'],
+      titleKeywords: ['chore(release)'],
+    })
+    expect(saved.json).toMatchObject({
+      skipAuthors: ['github-actions[bot]'],
+      skipTitleKeywords: ['chore(release)'],
+    })
+    state.pulls = [
+      authoredPull(5, 'github-actions[bot]', 'Update docs'),
+      authoredPull(6, 'GitHub-Actions[bot]', 'Update docs'),
+      authoredPull(7, 'alice', 'chore(release): 1.2.0'),
+      authoredPull(8, 'yaml-bot', 'Update docs'),
+      authoredPull(9, 'alice', 'WIP: draft idea'),
+      authoredPull(10, 'alice', 'Add search'),
+    ]
+    await Effect.runPromise(running.rook.pollOnce)
+    // Author matches are exact and case-sensitive. Both lists apply.
+    expect(await reviewedNumbers(client)).toEqual([6, 10])
+    await running.stop()
+    const again = await launch(dir, state)
+    const browser = new Client(again.url)
+    browser.cookie = client.cookie
+    const repo = (
+      (await browser.get('/api/snapshot')).json.repositories as Array<{ id: string }>
+    ).find((r) => r.id === '101')
+    expect(repo).toMatchObject({ skipAuthors: ['github-actions[bot]'] })
+    const cleared = await browser.patch(endpoint, { authors: [], titleKeywords: [] })
+    expect(cleared.json).not.toHaveProperty('skipAuthors')
+    expect(cleared.json).not.toHaveProperty('skipTitleKeywords')
+    state.pulls = [authoredPull(5, 'github-actions[bot]', 'Update docs')]
+    await Effect.runPromise(again.rook.pollOnce)
+    expect(await reviewedNumbers(browser)).toEqual([5, 6, 10])
   })
 
   it('reviews automatically with automatic reviews off only when the description has the keyword', async () => {

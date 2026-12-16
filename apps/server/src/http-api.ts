@@ -285,6 +285,8 @@ const handlers = (deps: ApiDeps) => {
         typed(rook.setRepositoryFlags(params.id, payload.enabled, payload.publish)),
       setBaseBranches: ({ params, payload }) =>
         typed(rook.setBaseBranches(params.id, payload.baseBranches)),
+      setSkipRules: ({ params, payload }) =>
+        typed(rook.setSkipRules(params.id, payload.authors, payload.titleKeywords)),
       setPathFilters: ({ params, payload }) =>
         typed(rook.setPathFilters(params.id, payload.pathFilters)),
     }),

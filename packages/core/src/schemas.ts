@@ -143,6 +143,9 @@ export const Repository = S.Struct({
   enabled: S.Boolean,
   publish: S.Boolean,
   pathFilters: S.optionalKey(list(S.String)),
+  /** Operator skip rules for automatic reviews, added to the repository's own lists. */
+  skipAuthors: S.optionalKey(list(S.String)),
+  skipTitleKeywords: S.optionalKey(list(S.String)),
 })
 // Mutable GitHub metadata is not the pinned revision in a review record.
 const authorId = S.optionalKey(S.Int.check(S.isGreaterThan(0)))

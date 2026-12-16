@@ -93,6 +93,9 @@ export const repositories = sqliteTable('repositories', {
   commandsSince: text('commands_since'),
   /** Operator-chosen path filters (JSON array); null means none. Survives sync and restart. */
   pathFilters: text('path_filters', { mode: 'json' }).$type<Array<string>>(),
+  /** Operator skip rules for automatic reviews (JSON arrays); null means none. */
+  skipAuthors: text('skip_authors', { mode: 'json' }).$type<Array<string>>(),
+  skipTitleKeywords: text('skip_title_keywords', { mode: 'json' }).$type<Array<string>>(),
 })
 
 export const reviews = sqliteTable(

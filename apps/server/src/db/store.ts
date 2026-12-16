@@ -192,6 +192,8 @@ const toRepository = (row: typeof repositoriesTable.$inferSelect): Repository =>
   ...(row.summaryDisabled ? { summaryDisabled: true } : null),
   ...(row.descriptionSummary ? { descriptionSummary: true } : null),
   ...(row.pathFilters && row.pathFilters.length > 0 ? { pathFilters: [...row.pathFilters] } : null),
+  ...(row.skipAuthors?.length ? { skipAuthors: [...row.skipAuthors] } : null),
+  ...(row.skipTitleKeywords?.length ? { skipTitleKeywords: [...row.skipTitleKeywords] } : null),
 })
 
 /** Bound on the stored checkpoint; a larger one just makes the review non-continuable. */
@@ -1039,7 +1041,10 @@ export const makeStore = Effect.gen(function* () {
     /** Null inherits repository YAML; an explicit empty branch list means default only. */
     setFilters: (
       id: string,
-      filters: { pathFilters: Array<string> | null } | { baseBranches: Array<string> | null },
+      filters:
+        | { pathFilters: Array<string> | null }
+        | { baseBranches: Array<string> | null }
+        | { skipAuthors: Array<string> | null; skipTitleKeywords: Array<string> | null },
     ) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
@@ -1297,7 +1302,12 @@ export const makeStore = Effect.gen(function* () {
               repo.fullName !== polled.fullName ||
               repo.installationId !== (polled.installationId ?? 0) ||
               repo.automaticSince !== (polled.automaticSince ?? null) ||
-              JSON.stringify(repo.baseBranches) !== JSON.stringify(polled.baseBranches ?? null)
+              JSON.stringify(repo.baseBranches) !== JSON.stringify(polled.baseBranches ?? null) ||
+              // A skip rule saved during the poll must not be outrun by a stale enqueue.
+              JSON.stringify(repo.skipAuthors?.length ? repo.skipAuthors : null) !==
+                JSON.stringify(polled.skipAuthors ?? null) ||
+              JSON.stringify(repo.skipTitleKeywords?.length ? repo.skipTitleKeywords : null) !==
+                JSON.stringify(polled.skipTitleKeywords ?? null)
             ) {
               return undefined
             }

@@ -20,6 +20,7 @@ import { ErrorPanel } from '../../components/route-states'
 import { Dialog, DialogTitle, DialogContent, DialogDescription } from '../../components/ui/dialog'
 import { PathFiltersDialog } from '../../components/path-filters'
 import { BaseBranchesDialog, branchSummary } from '../../components/base-branches'
+import { SkipRulesDialog, skipSummary } from '../../components/skip-rules'
 import {
   ProgressControls,
   progressChoices,
@@ -347,6 +348,7 @@ function RepoRow({ repo, checksDenied }: { repo: Repository; checksDenied?: stri
   const [confirmDescription, setConfirmDescription] = useState(false)
   const [editFilters, setEditFilters] = useState(false)
   const [editBranches, setEditBranches] = useState(false)
+  const [editSkip, setEditSkip] = useState(false)
 
   const mode: Mode = !repo.enabled ? 'manual' : repo.publish ? 'publish' : 'private'
   // Legacy and explicitly comment-only repositories omit descriptionSummary.
@@ -519,6 +521,22 @@ function RepoRow({ repo, checksDenied }: { repo: Repository; checksDenied?: stri
             </Button>
           </div>
         </div>
+        <div className="min-w-0 space-y-1.5 sm:col-span-2">
+          <p className="text-[0.82rem] font-medium">Skip pull requests</p>
+          <div className="flex min-h-10 items-center gap-3 sm:min-h-9">
+            <span className="min-w-0 flex-1 text-[0.84rem] text-muted-foreground">
+              {skipSummary(repo)}
+            </span>
+            <Button
+              variant="outline"
+              className="h-10 sm:h-9"
+              aria-label={`Edit skipped pull requests for ${repo.fullName}`}
+              onClick={() => setEditSkip(true)}
+            >
+              Edit
+            </Button>
+          </div>
+        </div>
         <ProgressControls
           repo={repo}
           checksDenied={checksDenied}
@@ -536,6 +554,7 @@ function RepoRow({ repo, checksDenied }: { repo: Repository; checksDenied?: stri
       </div>
       <PathFiltersDialog repo={repo} open={editFilters} onOpenChange={setEditFilters} />
       <BaseBranchesDialog repo={repo} open={editBranches} onOpenChange={setEditBranches} />
+      <SkipRulesDialog repo={repo} open={editSkip} onOpenChange={setEditSkip} />
       <ConfirmDialog
         open={confirmDescription && summary !== 'description'}
         onOpenChange={setConfirmDescription}

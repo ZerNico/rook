@@ -318,6 +318,30 @@ export function useSavePathFilters() {
   })
 }
 
+/** Saves the authors and title keywords whose pull requests automatic reviews skip. */
+export function useSetSkipRules() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { id: string; authors: Array<string>; titleKeywords: Array<string> }) =>
+      rook((c) =>
+        c.rook.setSkipRules({
+          params: { id: input.id },
+          payload: { authors: input.authors, titleKeywords: input.titleKeywords },
+        }),
+      ),
+    onSuccess: (repository) => {
+      qc.setQueryData<Snapshot>(keys.snapshot, (old) =>
+        old
+          ? {
+              ...old,
+              repositories: old.repositories.map((r) => (r.id === repository.id ? repository : r)),
+            }
+          : old,
+      )
+    },
+  })
+}
+
 /**
  * Chooses which pull request target branches automatic reviews follow. `null` removes the override
  * so `.coderabbit.yaml` (or the default branch) decides again. Never optimistic: the reply is the

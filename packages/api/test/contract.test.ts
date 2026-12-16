@@ -11,7 +11,7 @@ it('publishes the JSON endpoints from the same contract used to build the client
   const spec = OpenApi.fromApi(RookApi)
   expect(spec.info.title).toBe('Rook API')
   const endpoints = Object.values(RookApi.groups.rook.endpoints)
-  expect(endpoints).toHaveLength(35)
+  expect(endpoints).toHaveLength(36)
   for (const endpoint of endpoints) {
     const path = endpoint.path.replaceAll(/:(\w+)/g, '{$1}')
     expect(spec.paths[path]).toHaveProperty(endpoint.method.toLowerCase())
