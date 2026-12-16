@@ -82,7 +82,12 @@ export interface ToolScope {
   repeats: number
   /** Calls whose target could not be read: excluded, missing or failed. */
   unavailable: number
+  /** Compact descriptions of calls that returned code, oldest first, bounded. */
+  reads: Array<string>
 }
+
+/** Longest list of earlier reads kept for a later conversation. */
+export const MAX_READ_LOG = 24
 
 export const makeToolScope = (ceiling: number): ToolScope => ({
   ceiling,
@@ -91,6 +96,7 @@ export const makeToolScope = (ceiling: number): ToolScope => ({
   fresh: 0,
   repeats: 0,
   unavailable: 0,
+  reads: [],
 })
 
 /** Reader answers that carry no evidence: the target is excluded, missing or unreadable. */
@@ -109,6 +115,7 @@ export const reviewToolsLayer = (
     message: string,
     body: () => Effect.Effect<string, unknown>,
     args: unknown = params,
+    describe = message,
   ) =>
     Effect.gen(function* () {
       // An identical call whose full result is still above costs a request's worth of context
@@ -141,6 +148,9 @@ export const reviewToolsLayer = (
         scope.unavailable++
       } else {
         scope.fresh++
+        if (scope.reads.length < MAX_READ_LOG) {
+          scope.reads.push(describe)
+        }
       }
       return out
     })
@@ -148,10 +158,20 @@ export const reviewToolsLayer = (
   return ReviewTools.toLayer({
     readFile: (p) => {
       const rev = revisionOf(p.revision)
-      return guard('readFile', p, `Read ${reader.normalize(p.path)}`, () =>
-        rev
-          ? reader.readFile(rev, p.path, p.startLine, p.endLine)
-          : Effect.succeed('Invalid revision; use head or base.'),
+      const range =
+        p.startLine !== undefined || p.endLine !== undefined
+          ? `:${p.startLine ?? 1}${p.endLine !== undefined ? `-${p.endLine}` : ''}`
+          : ''
+      return guard(
+        'readFile',
+        p,
+        `Read ${reader.normalize(p.path)}`,
+        () =>
+          rev
+            ? reader.readFile(rev, p.path, p.startLine, p.endLine)
+            : Effect.succeed('Invalid revision; use head or base.'),
+        p,
+        `read ${reader.normalize(p.path)}${range}${rev === 'base' ? '@base' : ''}`,
       )
     },
     searchCode: (p) => {

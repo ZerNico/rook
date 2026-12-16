@@ -5,6 +5,7 @@ import { renderFile } from './diff'
 import type { FileDiff } from './diff'
 import type { EntryNeed, Investigation } from './prompts'
 import type { ReviewGroup } from './planner'
+import { MAX_READ_LOG } from './tools'
 
 export interface CheckedGroup<P extends ReviewGroup> {
   part: P
@@ -16,6 +17,8 @@ export interface CheckedGroup<P extends ReviewGroup> {
   needs?: ReadonlyMap<number, EntryNeed | undefined>
   /** Entries whose dependencies could not be read, by original entry number. */
   blocked?: ReadonlySet<number>
+  /** Compact descriptions of earlier reads that returned code. */
+  reads?: ReadonlyArray<string>
   final: Investigation
 }
 
@@ -139,7 +142,13 @@ export function mergeRecovery<P extends ReviewGroup>(
     final,
     stopped: complete ? undefined : 'needs-context',
     ...(cause ? { cause } : null),
-    ...(complete ? null : { needs, blocked }),
+    ...(complete
+      ? null
+      : {
+          needs,
+          blocked,
+          reads: [...(old?.reads ?? []), ...(answer.reads ?? [])].slice(0, MAX_READ_LOG),
+        }),
   }
   if (old) {
     done[done.indexOf(old)] = result
