@@ -101,19 +101,50 @@ describe('fieldStates / changedFields', () => {
   it('has no changes without drafts', () => {
     const states = fieldStates(settings(), {})
     expect(states.every((s) => !s.dirty)).toBe(true)
+    expect(states.find((s) => s.key === 'maxToolCalls')?.choice).toBe('custom')
+    expect(states.find((s) => s.key === 'maxTokens')?.choice).toBe('builtin')
     expect(changedFields(states)).toEqual({})
   })
 
-  it('sends only fields that differ from the saved value', () => {
+  it('sends only fields that differ from what is saved', () => {
     const states = fieldStates(settings(), {
-      maxFiles: { text: '300', base: 200 },
-      maxFindings: { text: '10', base: 10 },
+      maxFiles: { choice: 'custom', text: '300', base: 200 },
+      // Same number and same choice as saved: not a change.
+      maxToolCalls: { choice: 'custom', text: '80', base: 80 },
     })
     expect(changedFields(states)).toEqual({ maxFiles: 300 })
   })
 
+  it('treats choosing Custom as a change even when the number matches the automatic one', () => {
+    const states = fieldStates(settings(), {
+      wallSeconds: { choice: 'custom', text: '600', base: 600 },
+    })
+    expect(changedFields(states)).toEqual({ wallSeconds: 600 })
+  })
+
+  it('sends null to return a custom limit to automatic, and nothing for one already automatic', () => {
+    const states = fieldStates(settings(), {
+      maxToolCalls: { choice: 'builtin', text: '80', base: 80 },
+      maxTokens: { choice: 'builtin', text: '400000', base: 400_000 },
+    })
+    expect(changedFields(states)).toEqual({ maxToolCalls: null })
+    expect(states.find((s) => s.key === 'maxTokens')?.dirty).toBe(false)
+  })
+
+  it('ignores typing while a field is on its built-in value', () => {
+    const states = fieldStates(settings(), {
+      maxTokens: { choice: 'builtin', text: '9', base: 400_000 },
+    })
+    const s = states.find((x) => x.key === 'maxTokens')
+    expect(s?.dirty).toBe(false)
+    expect(s?.error).toBeUndefined()
+    expect(changedFields(states)).toEqual({})
+  })
+
   it('keeps an invalid draft visible and out of the patch', () => {
-    const states = fieldStates(settings(), { maxFiles: { text: '9999', base: 200 } })
+    const states = fieldStates(settings(), {
+      maxFiles: { choice: 'custom', text: '9999', base: 200 },
+    })
     const s = states.find((x) => x.key === 'maxFiles')
     expect(s).toMatchObject({ dirty: true, text: '9999', error: 'Use 1 to 500.' })
     expect(changedFields(states)).toEqual({})
@@ -121,7 +152,7 @@ describe('fieldStates / changedFields', () => {
 
   it('ignores drafts for fields an operator manages', () => {
     const states = fieldStates(settings({ maxFiles: { value: 50, source: 'environment' } }), {
-      maxFiles: { text: '300', base: 200 },
+      maxFiles: { choice: 'custom', text: '300', base: 200 },
     })
     const s = states.find((x) => x.key === 'maxFiles')
     expect(s).toMatchObject({ locked: true, text: '50', dirty: false })
@@ -130,12 +161,12 @@ describe('fieldStates / changedFields', () => {
 
   it('flags a saved value that moved under an unsaved edit, and treats a match as clean', () => {
     const moved = fieldStates(settings({ maxFiles: { value: 250, source: 'database' } }), {
-      maxFiles: { text: '300', base: 200 },
+      maxFiles: { choice: 'custom', text: '300', base: 200 },
     }).find((x) => x.key === 'maxFiles')
     expect(moved).toMatchObject({ dirty: true, movedTo: 250, next: 300 })
 
     const same = fieldStates(settings({ maxFiles: { value: 300, source: 'database' } }), {
-      maxFiles: { text: '300', base: 200 },
+      maxFiles: { choice: 'custom', text: '300', base: 200 },
     }).find((x) => x.key === 'maxFiles')
     expect(same).toMatchObject({ dirty: false, movedTo: undefined })
   })

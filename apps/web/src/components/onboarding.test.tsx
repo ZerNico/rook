@@ -154,7 +154,7 @@ const widgets: Repository = {
 
 describe('Settings: new repositories', () => {
   it('shows the defaults and saves exact choices', async () => {
-    const { state } = mount('/settings')
+    const { state } = mount('/settings?section=defaults')
     expect(await screen.findByRole('heading', { name: 'New repositories' })).toBeTruthy()
     const mode = await screen.findByRole('combobox', { name: 'Review mode' })
     const summary = screen.getByRole('combobox', { name: 'Summary placement' })
@@ -172,7 +172,7 @@ describe('Settings: new repositories', () => {
   })
 
   it('asks before new repositories may post and mentions the App permission', async () => {
-    const { state } = mount('/settings')
+    const { state } = mount('/settings?section=defaults')
     const mode = await screen.findByRole('combobox', { name: 'Review mode' })
     await choose(mode, /^Automatic · Publish to GitHub/)
     expect(await screen.findByText('Post on new repositories?')).toBeTruthy()

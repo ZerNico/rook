@@ -13,6 +13,7 @@ import {
   requestBody,
   requestUrl,
 } from '../test/dom'
+import { formatRange } from '../lib/review-limits'
 
 const authed: Status = { auth: 'authenticated', mode: 'local', username: 'operator' }
 const empty: Snapshot = { cursor: 3, reviews: [], repositories: [], providers: [] }
@@ -26,7 +27,7 @@ const base = (): ReviewSettings => ({
   maxTokens: { value: 400_000, source: 'default' },
 })
 
-/** What each limit returns to when its saved value is restored. */
+/** What each limit returns to when it goes back to its built-in value. */
 const defaults = {
   wallSeconds: 1500,
   maxRequests: 100,
@@ -80,7 +81,10 @@ function setup(server: Server) {
   })
   vi.stubGlobal('fetch', fn)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
-  const router = createAppRouter(qc, createMemoryHistory({ initialEntries: ['/settings'] }))
+  const router = createAppRouter(
+    qc,
+    createMemoryHistory({ initialEntries: ['/settings?section=limits'] }),
+  )
   render(
     <QueryClientProvider client={qc}>
       <RouterProvider router={router} />
@@ -91,7 +95,20 @@ function setup(server: Server) {
 
 const input = (name: string) => screen.getByRole<HTMLInputElement>('textbox', { name })
 const type = (name: string, value: string) => fireEvent.change(input(name), { target: { value } })
-const save = () => screen.getByRole<HTMLButtonElement>('button', { name: /^Save/ })
+const save = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' })
+const choose = (field: string, choice: 'Automatic' | 'Default' | 'Custom') =>
+  fireEvent.click(
+    within(screen.getByRole('radiogroup', { name: `${field} setting` })).getByRole('radio', {
+      name: choice,
+    }),
+  )
+const row = (key: string) => {
+  const el = document.querySelector<HTMLElement>(`[data-limit="${key}"]`)
+  if (!el) {
+    throw new Error(`no row for ${key}`)
+  }
+  return el
+}
 
 beforeEach(() => {
   installBrowserStubs({ desktop: true })
@@ -104,82 +121,78 @@ afterEach(() => {
 })
 
 describe('Review limits', () => {
-  it('shows each limit with its unit, range and where the value comes from', async () => {
+  it('shows each limit with an explicit choice, and numbers only for custom ones', async () => {
     setup({ settings: base(), patches: [] })
     const form = await screen.findByRole('form', { name: 'Review limits' })
-    expect(input('Wall time').value).toBe('600')
-    expect(input('Tokens').value).toBe('400000')
-    expect(within(form).getByText('seconds')).toBeTruthy()
-    expect(within(form).getByText('10–3,600')).toBeTruthy()
-    // Auto-sized ceilings, a fixed value saved in Rook, and plain defaults read differently.
-    expect(within(form).getAllByText('Auto-sized ceiling')).toHaveLength(3)
-    expect(within(form).getAllByText('Fixed')).toHaveLength(1)
-    expect(within(form).getAllByText('Default')).toHaveLength(2)
-    // Only a value saved in Rook can be restored.
-    expect(within(form).getAllByRole('button', { name: /^Restore default for/ })).toHaveLength(1)
+    // Automatic limits name their ceiling in words. No box to type in until Custom is chosen.
     expect(
-      within(form).getByRole('button', { name: 'Restore default for Tool calls' }),
+      within(row('wallSeconds')).getByText('Sized to each review, up to 600 seconds'),
+    ).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: 'Maximum review time' })).toBeNull()
+    expect(
+      within(row('maxTokens')).getByText('Sized to each review, up to 400,000 tokens'),
+    ).toBeTruthy()
+    // Limits that are not sized to the review offer Default instead of Automatic.
+    expect(within(row('maxFindings')).getByText('10 findings')).toBeTruthy()
+    expect(
+      within(screen.getByRole('radiogroup', { name: 'Maximum findings setting' })).getByRole(
+        'radio',
+        { name: 'Default' },
+      ),
+    ).toBeTruthy()
+    // A custom value saved in Rook is an editable number with its range.
+    expect(input('Repository tool calls').value).toBe('80')
+    expect(within(row('maxToolCalls')).getByText(formatRange('maxToolCalls'))).toBeTruthy()
+    expect(within(form).getAllByRole('radio', { name: 'Custom', checked: true })).toHaveLength(1)
+    expect(form.textContent).not.toMatch(/[–—;]/)
+    expect(save().disabled).toBe(true)
+  })
+
+  it('switches to a fixed limit only when Custom is chosen, and saves that choice', async () => {
+    const server: Server = { settings: base(), patches: [] }
+    setup(server)
+    await screen.findByRole('form', { name: 'Review limits' })
+    choose('Maximum review time', 'Custom')
+    // The box starts at the current ceiling. Saving it as is still fixes the limit.
+    expect(input('Maximum review time').value).toBe('600')
+    expect(screen.getByText('1 unsaved change')).toBeTruthy()
+    type('Maximum review time', '900')
+    fireEvent.click(save())
+    await waitFor(() => expect(server.patches).toEqual([{ wallSeconds: 900 }]))
+    await waitFor(() => expect(screen.getByText('Saved.')).toBeTruthy())
+    expect(input('Maximum review time').value).toBe('900')
+  })
+
+  it('returns a custom limit to automatic with null and shows the ceiling after saving', async () => {
+    const server: Server = { settings: base(), patches: [] }
+    setup(server)
+    await screen.findByRole('form', { name: 'Review limits' })
+    choose('Repository tool calls', 'Automatic')
+    expect(screen.queryByRole('textbox', { name: 'Repository tool calls' })).toBeNull()
+    expect(
+      within(row('maxToolCalls')).getByText('Sized to each review after you save'),
+    ).toBeTruthy()
+    fireEvent.click(save())
+    await waitFor(() => expect(server.patches).toEqual([{ maxToolCalls: null }]))
+    expect(
+      await within(row('maxToolCalls')).findByText('Sized to each review, up to 200 calls'),
     ).toBeTruthy()
     expect(save().disabled).toBe(true)
   })
 
-  it('says that saving fixes an auto-sized limit while it is being edited', async () => {
+  it('treats switching back before saving as no change, and keeps what was typed', async () => {
     setup({ settings: base(), patches: [] })
     await screen.findByRole('form', { name: 'Review limits' })
-    type('Wall time', '900')
-    expect(screen.getByText('Will use a fixed limit')).toBeTruthy()
-    // Limits that are not auto-sized have nothing to say.
-    type('Findings', '12')
-    expect(screen.getAllByText('Will use a fixed limit')).toHaveLength(1)
-  })
-
-  it('restores one saved limit to its default without a draft or touching other edits', async () => {
-    const server: Server = { settings: base(), patches: [] }
-    setup(server)
-    await screen.findByRole('form', { name: 'Review limits' })
-    type('Changed files', '300')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Restore default for Tool calls' }))
-    await waitFor(() => expect(server.patches).toEqual([{ maxToolCalls: null }]))
-    await waitFor(() => expect(input('Tool calls').value).toBe('200'))
-    expect(screen.queryByRole('button', { name: 'Restore default for Tool calls' })).toBeNull()
-    // The unsaved edit survives, and the form is still dirty.
-    expect(input('Changed files').value).toBe('300')
-    expect(screen.getByText('Unsaved changes.')).toBeTruthy()
-
-    fireEvent.click(save())
-    await waitFor(() => expect(server.patches).toEqual([{ maxToolCalls: null }, { maxFiles: 300 }]))
-    await waitFor(() => expect(screen.getByText('Saved.')).toBeTruthy())
-  })
-
-  it('drops an unsaved draft for the field it restores and says so', async () => {
-    const server: Server = { settings: base(), patches: [] }
-    setup(server)
-    await screen.findByRole('form', { name: 'Review limits' })
-    type('Tool calls', '120')
-    fireEvent.click(screen.getByRole('button', { name: 'Restore default for Tool calls' }))
-    await waitFor(() => expect(screen.getByText('Tool calls restored to default.')).toBeTruthy())
-    expect(input('Tool calls').value).toBe('200')
-    expect(screen.getAllByText('Auto-sized ceiling')).toHaveLength(4)
+    choose('Maximum files', 'Custom')
+    type('Maximum files', '300')
+    choose('Maximum files', 'Default')
     expect(save().disabled).toBe(true)
+    expect(screen.queryByText('1 unsaved change')).toBeNull()
+    choose('Maximum files', 'Custom')
+    expect(input('Maximum files').value).toBe('300')
   })
 
-  it('keeps the value and shows the reason when a restore fails', async () => {
-    const server: Server = {
-      settings: base(),
-      patches: [],
-      onPatch: () => jsonResponse({ error: 'Rook could not restore that.' }, 409),
-    }
-    setup(server)
-    const form = await screen.findByRole('form', { name: 'Review limits' })
-    fireEvent.click(screen.getByRole('button', { name: 'Restore default for Tool calls' }))
-    expect((await within(form).findByRole('alert')).textContent).toBe(
-      'Rook could not restore that.',
-    )
-    expect(input('Tool calls').value).toBe('80')
-  })
-
-  it('locks fields managed by the environment or the instance file and names the variable', async () => {
+  it('shows operator values read-only with where they come from', async () => {
     const settings = base()
     settings.maxFiles = { value: 120, source: 'environment' }
     settings.wallSeconds = { value: 900, source: 'file' }
@@ -187,76 +200,64 @@ describe('Review limits', () => {
     setup(server)
     await screen.findByRole('form', { name: 'Review limits' })
 
-    const files = input('Changed files')
+    const files = input('Maximum files')
     expect(files.readOnly).toBe(true)
-    expect(screen.getByText('Set by ROOK_REVIEW_MAX_FILES')).toBeTruthy()
-    expect(screen.getByText('Set by the instance file')).toBeTruthy()
-    expect(input('Wall time').readOnly).toBe(true)
-    // Operator values are not ours to restore.
-    expect(screen.queryByRole('button', { name: 'Restore default for Changed files' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Restore default for Wall time' })).toBeNull()
+    expect(files.value).toBe('120')
+    expect(within(row('maxFiles')).getByText('ROOK_REVIEW_MAX_FILES')).toBeTruthy()
+    expect(within(row('wallSeconds')).getByText('Set by the instance file')).toBeTruthy()
+    expect(input('Maximum review time').readOnly).toBe(true)
+    // No choice to make for values the operator owns.
+    expect(screen.queryByRole('radiogroup', { name: 'Maximum files setting' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Maximum review time setting' })).toBeNull()
 
-    // Typing into a read-only field is not possible in a browser; even a forced change is inert.
     fireEvent.change(files, { target: { value: '5' } })
-    expect(input('Changed files').value).toBe('120')
+    expect(input('Maximum files').value).toBe('120')
     expect(save().disabled).toBe(true)
     expect(server.patches).toEqual([])
   })
 
-  it('saves only the fields that changed and shows the server result', async () => {
+  it('sends several changes in one request', async () => {
     const server: Server = { settings: base(), patches: [] }
     setup(server)
     await screen.findByRole('form', { name: 'Review limits' })
-
-    type('Changed files', '300')
-    type('Findings', '10') // same as saved: not a change
-    expect(screen.getByText('Unsaved changes.')).toBeTruthy()
-    fireEvent.click(save())
-
-    await waitFor(() => expect(screen.getByText('Saved.')).toBeTruthy())
-    expect(server.patches).toEqual([{ maxFiles: 300 }])
-    expect(input('Changed files').value).toBe('300')
-    expect(save().disabled).toBe(true)
-    // Provenance moved from the default to the database.
-    expect(screen.getAllByText('Fixed')).toHaveLength(2)
-  })
-
-  it('sends several changed fields in one request', async () => {
-    const server: Server = { settings: base(), patches: [] }
-    setup(server)
-    await screen.findByRole('form', { name: 'Review limits' })
-    type('Wall time', '900')
+    type('Repository tool calls', '120')
+    choose('Model requests', 'Custom')
     type('Model requests', '25')
-    fireEvent.click(screen.getByRole('button', { name: 'Save 2 changes' }))
+    type('Repository tool calls', '80') // back to the saved value: not a change
+    choose('Maximum findings', 'Custom')
+    type('Maximum findings', '12')
+    expect(screen.getByText('2 unsaved changes')).toBeTruthy()
+    fireEvent.click(save())
     await waitFor(() => expect(server.patches).toHaveLength(1))
-    expect(server.patches[0]).toEqual({ wallSeconds: 900, maxRequests: 25 })
+    expect(server.patches[0]).toEqual({ maxRequests: 25, maxFindings: 12 })
   })
 
   it('blocks invalid input before it reaches the server', async () => {
     const server: Server = { settings: base(), patches: [] }
     setup(server)
     await screen.findByRole('form', { name: 'Review limits' })
-
-    type('Changed files', '9000')
+    choose('Maximum files', 'Custom')
+    type('Maximum files', '9000')
     expect(screen.getByText('Use 1 to 500.')).toBeTruthy()
-    expect(input('Changed files').getAttribute('aria-invalid')).toBe('true')
+    expect(input('Maximum files').getAttribute('aria-invalid')).toBe('true')
     expect(save().disabled).toBe(true)
 
-    type('Changed files', '12.5')
+    type('Maximum files', '12.5')
     expect(screen.getByText('Use a whole number.')).toBeTruthy()
-    type('Changed files', '')
+    type('Maximum files', '')
     expect(screen.getByText('Enter a number.')).toBeTruthy()
     expect(server.patches).toEqual([])
   })
 
-  it('resets edits to the saved values', async () => {
+  it('discards changes back to what is saved', async () => {
     setup({ settings: base(), patches: [] })
     await screen.findByRole('form', { name: 'Review limits' })
-    type('Changed files', '300')
-    type('Tokens', 'nope')
-    fireEvent.click(screen.getByRole('button', { name: 'Reset to saved' }))
-    expect(input('Changed files').value).toBe('200')
-    expect(input('Tokens').value).toBe('400000')
+    type('Repository tool calls', '300')
+    choose('Token budget', 'Custom')
+    type('Token budget', 'nope')
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(input('Repository tool calls').value).toBe('80')
+    expect(screen.queryByRole('textbox', { name: 'Token budget' })).toBeNull()
     expect(save().disabled).toBe(true)
   })
 
@@ -267,24 +268,24 @@ describe('Review limits', () => {
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
     FakeEventSource.instances[0].open()
 
-    type('Changed files', '300')
+    type('Repository tool calls', '120')
 
     // Someone else changes two limits, one of them the field being edited.
     server.settings = {
       ...server.settings,
-      maxFiles: { value: 250, source: 'database' },
+      maxToolCalls: { value: 150, source: 'database' },
       maxFindings: { value: 15, source: 'database' },
     }
     FakeEventSource.instances[0].emit(4, { type: 'snapshot' })
 
-    await waitFor(() => expect(input('Findings').value).toBe('15'))
-    expect(input('Changed files').value).toBe('300')
+    await waitFor(() => expect(input('Maximum findings').value).toBe('15'))
+    expect(input('Repository tool calls').value).toBe('120')
     expect(
-      screen.getByText('The saved value changed to 250 while you were editing. Your edit is kept.'),
+      screen.getByText('Someone saved 150 while you were editing. Your edit is kept.'),
     ).toBeTruthy()
 
     fireEvent.click(save())
-    await waitFor(() => expect(server.patches).toEqual([{ maxFiles: 300 }]))
+    await waitFor(() => expect(server.patches).toEqual([{ maxToolCalls: 120 }]))
   })
 
   it('drops a pending edit once an operator takes the field over', async () => {
@@ -294,15 +295,17 @@ describe('Review limits', () => {
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
     FakeEventSource.instances[0].open()
 
-    type('Changed files', '300')
-    type('Findings', '12')
+    choose('Maximum files', 'Custom')
+    type('Maximum files', '300')
+    choose('Maximum findings', 'Custom')
+    type('Maximum findings', '12')
     server.settings = { ...server.settings, maxFiles: { value: 100, source: 'environment' } }
     FakeEventSource.instances[0].emit(4, { type: 'snapshot' })
 
-    await waitFor(() => expect(screen.getByText('Set by ROOK_REVIEW_MAX_FILES')).toBeTruthy())
-    expect(input('Changed files').value).toBe('100')
-    expect(input('Findings').value).toBe('12')
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(screen.getByText('ROOK_REVIEW_MAX_FILES')).toBeTruthy())
+    expect(input('Maximum files').value).toBe('100')
+    expect(input('Maximum findings').value).toBe('12')
+    fireEvent.click(save())
     await waitFor(() => expect(server.patches).toEqual([{ maxFindings: 12 }]))
   })
 
@@ -314,30 +317,31 @@ describe('Review limits', () => {
     }
     setup(server)
     await screen.findByRole('form', { name: 'Review limits' })
-    type('Changed files', '300')
+    choose('Maximum files', 'Custom')
+    type('Maximum files', '300')
     fireEvent.click(save())
     const form = screen.getByRole('form', { name: 'Review limits' })
     expect((await within(form).findByRole('alert')).textContent).toBe(
       'maxFiles is set by ROOK_REVIEW_MAX_FILES',
     )
-    expect(input('Changed files').value).toBe('300')
+    expect(input('Maximum files').value).toBe('300')
     expect(save().disabled).toBe(false)
   })
 
-  it('asks before leaving the page with unsaved changes', async () => {
+  it('asks before leaving the page or the section with unsaved changes', async () => {
     const server: Server = { settings: base(), patches: [] }
     const { router } = setup(server)
     await screen.findByRole('form', { name: 'Review limits' })
-    type('Changed files', '300')
+    type('Repository tool calls', '300')
 
-    void router.navigate({ to: '/reviews', search: {} })
+    fireEvent.click(screen.getByRole('link', { name: 'General' }))
     expect(await screen.findByText('Discard unsaved limits?')).toBeTruthy()
-    expect(router.state.location.pathname).toBe('/settings')
+    expect(router.state.location.search).toEqual({ section: 'limits' })
 
     // jsdom has no modal top layer, so the dialog's contents are found by text, not role.
     fireEvent.click(screen.getByText('Cancel'))
     await waitFor(() => expect(screen.queryByText('Discard unsaved limits?')).toBeNull())
-    expect(input('Changed files').value).toBe('300')
+    expect(input('Repository tool calls').value).toBe('300')
 
     void router.navigate({ to: '/reviews', search: {} })
     fireEvent.click(await screen.findByText('Discard and leave'))
@@ -364,9 +368,6 @@ describe('Review limits', () => {
       if (url === '/api/settings') {
         return fail ? jsonResponse({ error: 'Settings unavailable' }, 503) : jsonResponse(base())
       }
-      if (url === '/api/repository-defaults') {
-        return jsonResponse({ mode: 'manual', summary: 'description' })
-      }
       return jsonResponse({ error: 'unmocked' }, 500)
     })
     vi.stubGlobal('fetch', fn)
@@ -374,13 +375,16 @@ describe('Review limits', () => {
     render(
       <QueryClientProvider client={qc}>
         <RouterProvider
-          router={createAppRouter(qc, createMemoryHistory({ initialEntries: ['/settings'] }))}
+          router={createAppRouter(
+            qc,
+            createMemoryHistory({ initialEntries: ['/settings?section=limits'] }),
+          )}
         />
       </QueryClientProvider>,
     )
     // The query retries a 5xx once before giving up.
     expect(await screen.findByText('Settings unavailable', {}, { timeout: 4000 })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Appearance' })).toBeTruthy()
+    expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeTruthy()
     fail = false
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('form', { name: 'Review limits' })).toBeTruthy()

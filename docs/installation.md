@@ -43,7 +43,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Sign in, verify your repositories and settings, and check Activity for interrupted work before enabling new jobs. The Settings footer shows the build. **Check for updates** opens GitHub only when clicked; Rook does not self-update.
+Sign in, verify your repositories and settings, and check Activity for interrupted work before enabling new jobs. **Settings → Account** shows the build. **Check for updates** opens GitHub only when clicked; Rook does not self-update.
 
 ## Restore or roll back
 

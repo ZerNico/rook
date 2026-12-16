@@ -958,7 +958,40 @@ describe('Providers', () => {
   })
 })
 
+const sections = () =>
+  within(screen.getByRole('navigation', { name: 'Settings sections' })).getAllByRole('link')
+
 describe('Settings', () => {
+  it('opens on General and keeps the chosen section in the address', async () => {
+    mount('/settings')
+    await screen.findByRole('heading', { name: 'Appearance' })
+    expect(sections().map((l) => l.getAttribute('aria-label'))).toEqual([
+      'General',
+      'Review defaults',
+      'Review limits',
+      'Account',
+    ])
+    expect(screen.getByRole('link', { name: 'General' }).getAttribute('aria-current')).toBe('page')
+    // One section at a time.
+    expect(screen.queryByRole('form', { name: 'Review limits' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Review limits' }))
+    expect(await screen.findByRole('form', { name: 'Review limits' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Review limits' }).getAttribute('href')).toBe(
+      '/settings?section=limits',
+    )
+    expect(screen.queryByRole('heading', { name: 'Appearance' })).toBeNull()
+  })
+
+  it('opens a section from a direct link and falls back to General for an unknown one', async () => {
+    mount('/settings?section=account')
+    expect(await screen.findByRole('button', { name: 'Sign out' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Account' }).getAttribute('aria-current')).toBe('page')
+    cleanup()
+    mount('/settings?section=nope')
+    expect(await screen.findByRole('heading', { name: 'Appearance' })).toBeTruthy()
+  })
+
   it('chooses the theme with a UI SDK select, never a native one', async () => {
     mount('/settings')
     const theme = await screen.findByRole('combobox', { name: 'Theme' })
@@ -966,9 +999,9 @@ describe('Settings', () => {
     expect(document.querySelector('select')).toBeNull()
   })
 
-  it('shows and stores the landscape preference', async () => {
+  it('shows and stores the inbox illustration preference', async () => {
     mount('/settings')
-    const landscape = await screen.findByRole('switch', { name: 'Landscape' })
+    const landscape = await screen.findByRole('switch', { name: 'Inbox illustration' })
     expect(landscape.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(landscape)
     await waitFor(() => expect(landscape.getAttribute('aria-checked')).toBe('false'))
@@ -977,26 +1010,54 @@ describe('Settings', () => {
     await waitFor(() => expect(landscape.getAttribute('aria-checked')).toBe('true'))
   })
 
-  it('keeps posting per repository: there is no global posting or shortcut toggle', async () => {
+  it('shows the GitHub connection and setup in General, without a global posting switch', async () => {
     mount('/settings')
-    await screen.findByRole('form', { name: 'Review limits' })
+    await screen.findByRole('heading', { name: 'Appearance' })
+    expect(screen.getByText('rook-app')).toBeTruthy()
+    expect(screen.getByText('Connected')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Manage repositories' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Run setup again' }).getAttribute('href')).toBe(
+      '/welcome',
+    )
     expect(screen.queryByRole('switch', { name: /post/i })).toBeNull()
     expect(screen.queryByRole('switch', { name: /shortcut/i })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Manage repositories' })).toBeTruthy()
-    expect(screen.getByText('Local administrator account')).toBeTruthy()
   })
 
   it('points to the shortcut help once instead of repeating the shortcut table', async () => {
     mount('/settings')
-    await screen.findByRole('form', { name: 'Review limits' })
+    await screen.findByRole('heading', { name: 'Appearance' })
     expect(screen.getByText(/to see keyboard shortcuts/)).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Keyboard' })).toBeNull()
     expect(screen.queryByText('Open the command palette')).toBeNull()
-    expect(screen.queryByRole('heading', { name: 'Data flow' })).toBeNull()
   })
 
-  it('keeps sign-out in Settings for the local account', async () => {
-    mount('/settings')
+  it('edits defaults for new repositories in Review defaults', async () => {
+    mount('/settings?section=defaults')
+    expect(await screen.findByRole('combobox', { name: 'Review mode' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'Summary placement' })).toBeTruthy()
+    expect(screen.getByText(/Repositories you already have keep their settings/)).toBeTruthy()
+  })
+
+  it('keeps the account, sign out and project links in Account', async () => {
+    mount('/settings?section=account')
     expect(await screen.findByRole('button', { name: 'Sign out' })).toBeTruthy()
+    expect(screen.getByText('Local administrator')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'About Rook' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'License' })).toBeTruthy()
+  })
+
+  it('uses no semicolons or long dashes in any section', async () => {
+    const ready = {
+      '': () => screen.findByRole('heading', { name: 'Appearance' }),
+      '?section=defaults': () => screen.findByRole('combobox', { name: 'Review mode' }),
+      '?section=limits': () => screen.findByRole('form', { name: 'Review limits' }),
+      '?section=account': () => screen.findByRole('button', { name: 'Sign out' }),
+    }
+    for (const [section, loaded] of Object.entries(ready)) {
+      mount(`/settings${section}`)
+      await loaded()
+      expect(document.querySelector('main, body')?.textContent ?? '').not.toMatch(/[;–—]/)
+      cleanup()
+    }
   })
 })

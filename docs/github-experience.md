@@ -2,7 +2,7 @@
 
 The first screenful should answer two questions: **What changed? What should I look at?** Keep the author’s description intact. An author may already have written a thorough migration guide or release notes. Never replace the author’s text.
 
-New repositories default to PR description placement and **Manual only**. **Settings → New repositories** can change what a newly found repository gets, including Automatic · Publish to GitHub after a confirmation. Existing settings are preserved. When enabled for a publication, the change summary moves to a signed Rook section and the walkthrough remains in the bot comment. The preview and confirmation explicitly distinguish the two writes. Repository configuration cannot opt the operator into editing the description.
+New repositories default to PR description placement and **Manual only**. **Settings → Review defaults** can change what a newly found repository gets, including Automatic · Publish to GitHub after a confirmation. Existing settings are preserved. When enabled for a publication, the change summary moves to a signed Rook section and the walkthrough remains in the bot comment. The preview and confirmation explicitly distinguish the two writes. Repository configuration cannot opt the operator into editing the description.
 
 ## Four surfaces, one result
 

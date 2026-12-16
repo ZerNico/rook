@@ -2,14 +2,14 @@ import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { LockIcon, RotateCcwIcon } from 'lucide-react'
+import { LockIcon } from 'lucide-react'
 import { ConfirmDialog } from './confirm-dialog'
 import { FormError, SubmitButton } from './form'
+import { Segmented } from './segmented'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Sheet } from './settings-sheet'
 import { Skeleton } from './ui/skeleton'
-import { Spinner } from './ui/spinner'
 import { errorMessage } from '../lib/api'
 import { settingsQuery, useSaveSettings } from '../lib/queries'
 import {
@@ -19,20 +19,20 @@ import {
   fieldStates,
   formatNumber,
   formatRange,
-  limitMode,
+  savedChoice,
 } from '../lib/review-limits'
-import type { Drafts, FieldState, LimitField, LimitKey } from '../lib/review-limits'
+import type { Drafts, FieldState, LimitChoice, LimitField } from '../lib/review-limits'
 import { cn } from '../lib/utils'
 
 /**
- * Per-review hard limits. Server values are the baseline; what someone types is kept as a draft per
- * field, so a live refresh (another tab, an operator edit) never overwrites an unsaved change.
- * Restoring a default is its own request for one field and leaves every other draft alone.
+ * Per-pass hard limits. Server values are the baseline. What someone chooses or types is kept as a
+ * draft per field, so a live refresh (another tab, an operator edit) never overwrites an unsaved
+ * change. Automatic (or Default) and Custom are an explicit choice: typing a number never changes
+ * what a field means.
  */
 export function ReviewLimits() {
   const settings = useQuery(settingsQuery)
   const save = useSaveSettings()
-  const restore = useSaveSettings()
   const [drafts, setDrafts] = useState<Drafts>({})
   const [notice, setNotice] = useState('')
 
@@ -41,10 +41,9 @@ export function ReviewLimits() {
   const changed = Object.keys(patch).length
   const dirty = states.some((s) => s.dirty)
   const invalid = states.some((s) => s.error)
-  const busy = save.isPending || restore.isPending
-  const restoring = restore.isPending ? Object.keys(restore.variables ?? {})[0] : undefined
+  const pending = states.filter((s) => s.dirty).length
 
-  // Leaving the page (or closing the tab) would silently drop the edits.
+  // Leaving the page or this section (or closing the tab) would silently drop the edits.
   const blocker = useBlocker({
     shouldBlockFn: () => dirty,
     enableBeforeUnload: () => dirty,
@@ -68,12 +67,21 @@ export function ReviewLimits() {
   const clearStatus = () => {
     setNotice('')
     save.reset()
-    restore.reset()
   }
 
-  const edit = (state: FieldState, text: string) => {
+  const edit = (state: FieldState, next: { choice?: LimitChoice; text?: string }) => {
     clearStatus()
-    setDrafts((d) => ({ ...d, [state.key]: { text, base: d[state.key]?.base ?? state.saved } }))
+    setDrafts((d) => {
+      const draft = d[state.key]
+      return {
+        ...d,
+        [state.key]: {
+          choice: next.choice ?? draft?.choice ?? state.choice,
+          text: next.text ?? draft?.text ?? state.text,
+          base: draft?.base ?? state.saved,
+        },
+      }
+    })
   }
 
   const discard = () => {
@@ -81,41 +89,20 @@ export function ReviewLimits() {
     setDrafts({})
   }
 
-  const restoreDefault = (field: LimitField) => {
-    if (busy) {
-      return
-    }
-    clearStatus()
-    // Clears only this database value. Edits to other fields stay as typed.
-    restore.mutate(
-      { [field.key]: null },
-      {
-        onSuccess: () => {
-          setDrafts((d) => {
-            const rest = { ...d }
-            delete rest[field.key]
-            return rest
-          })
-          setNotice(`${field.label} restored to default.`)
-        },
-      },
-    )
-  }
-
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!changed || invalid || busy) {
+    if (!changed || invalid || save.isPending) {
       return
     }
-    const sent = patch
-    save.mutate(sent, {
+    const sent = drafts
+    save.mutate(patch, {
       onSuccess: () => {
-        // Keep anything typed while the request was in flight; drop only what was just saved.
+        // Keep anything changed while the request was in flight. Drop only what was just saved.
         setDrafts((d) => {
           const rest = { ...d }
-          for (const state of states) {
-            if (state.next !== undefined && d[state.key]?.text === state.text) {
-              delete rest[state.key]
+          for (const { key } of states) {
+            if (key in patch && rest[key] === sent[key]) {
+              delete rest[key]
             }
           }
           return rest
@@ -125,14 +112,8 @@ export function ReviewLimits() {
     })
   }
 
-  const failure = save.isError ? save.error : restore.isError ? restore.error : undefined
-
   return (
     <form onSubmit={submit} noValidate aria-label="Review limits" className="flex flex-col gap-4">
-      <p className="text-[0.86rem] leading-snug text-muted-foreground">
-        Auto-sized limits grow with the size of the review, up to the ceiling shown. If you save
-        your own value, Rook uses it as a fixed limit instead.
-      </p>
       <Sheet>
         {LIMIT_FIELDS.map((field) => {
           const state = states.find((s) => s.key === field.key)
@@ -141,37 +122,40 @@ export function ReviewLimits() {
               key={field.key}
               field={field}
               state={state}
-              busy={busy}
-              restoring={restoring === field.key}
-              onChange={(text) => edit(state, text)}
-              onRestore={() => restoreDefault(field)}
+              busy={save.isPending}
+              onChoice={(choice) => edit(state, { choice })}
+              onText={(text) => edit(state, { text })}
             />
           ) : null
         })}
       </Sheet>
-      <FormError>{failure ? errorMessage(failure) : undefined}</FormError>
-      <div data-limit-actions="" className="flex flex-wrap items-center gap-2">
-        <SubmitButton
-          className="h-10 sm:h-9"
-          size="sm"
-          pending={save.isPending}
-          disabled={!changed || invalid || busy}
+      <FormError>{save.isError ? errorMessage(save.error) : undefined}</FormError>
+      <div
+        data-limit-actions=""
+        className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 max-sm:[&>button]:h-10 max-sm:[&>button]:flex-1"
+      >
+        <p
+          role="status"
+          className="mr-auto basis-full text-[0.84rem] text-muted-foreground sm:basis-auto"
         >
-          {changed > 1 ? `Save ${changed} changes` : 'Save changes'}
-        </SubmitButton>
+          {dirty ? (pending === 1 ? '1 unsaved change' : `${pending} unsaved changes`) : notice}
+        </p>
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="h-10 sm:h-9"
-          disabled={!dirty || busy}
+          disabled={!dirty || save.isPending}
           onClick={discard}
         >
-          Reset to saved
+          Discard changes
         </Button>
-        <p role="status" className="text-[0.8rem] text-muted-foreground">
-          {dirty ? 'Unsaved changes.' : notice}
-        </p>
+        <SubmitButton
+          size="sm"
+          pending={save.isPending}
+          disabled={!changed || invalid || save.isPending}
+        >
+          Save changes
+        </SubmitButton>
       </div>
 
       <ConfirmDialog
@@ -182,7 +166,7 @@ export function ReviewLimits() {
           }
         }}
         title="Discard unsaved limits?"
-        description="Your edits to the review limits have not been saved."
+        description="Your changes to the review limits are not saved yet."
         confirmLabel="Discard and leave"
         destructive
         onConfirm={() => blocker.proceed?.()}
@@ -191,138 +175,135 @@ export function ReviewLimits() {
   )
 }
 
-function modeLabel(state: FieldState, field: LimitField): string {
-  switch (limitMode(field, state.source)) {
-    case 'operator':
-      return state.source === 'environment'
-        ? `Set by ${envName(field.key)}`
-        : 'Set by the instance file'
-    case 'fixed':
-      return 'Fixed'
-    case 'auto':
-      return state.dirty ? 'Will use a fixed limit' : 'Auto-sized ceiling'
-    default:
-      return 'Default'
+/** What the built-in value does, in words, for a field that is not custom. */
+function builtinNote(field: LimitField, state: FieldState): string {
+  // The server reports the built-in value only once it is in force.
+  const known = savedChoice(state.source) === 'builtin'
+  if (field.adaptive) {
+    return known
+      ? `Sized to each review, up to ${formatNumber(state.saved)} ${field.unit}`
+      : 'Sized to each review after you save'
   }
+  return known ? `${formatNumber(state.saved)} ${field.unit}` : 'Uses the default after you save'
 }
 
 function LimitRow({
   field,
   state,
   busy,
-  restoring,
-  onChange,
-  onRestore,
+  onChoice,
+  onText,
 }: {
   field: LimitField
   state: FieldState
   busy: boolean
-  restoring: boolean
-  onChange: (text: string) => void
-  onRestore: () => void
+  onChoice: (choice: LimitChoice) => void
+  onText: (text: string) => void
 }) {
   const id = useId()
   const noteId = `${id}-n`
-  const mode = limitMode(field, state.source)
+  const builtin = field.adaptive ? 'Automatic' : 'Default'
   return (
-    <li className="grid items-center gap-x-6 gap-y-2.5 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_14.5rem] sm:px-[22px]">
+    <li
+      data-limit={field.key}
+      className="grid items-start gap-x-6 gap-y-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,15.5rem)] sm:px-[22px]"
+    >
       <div className="min-w-0">
-        <label htmlFor={id} className="block text-[0.95rem] font-medium">
+        <p id={`${id}-l`} className="text-[0.95rem] font-medium">
           {field.label}
-        </label>
+        </p>
         <p id={`${id}-h`} className="mt-0.5 text-[0.84rem] leading-snug text-muted-foreground">
           {field.help}
         </p>
       </div>
-      <div className="min-w-0 text-left">
-        <div className="flex items-center gap-2.5">
-          <Input
-            id={id}
-            value={state.text}
-            onChange={(e) => onChange(e.target.value)}
-            readOnly={state.locked}
-            inputMode="numeric"
-            autoComplete="off"
-            spellCheck={false}
-            aria-invalid={state.error ? true : undefined}
-            aria-describedby={`${id}-h ${noteId}`}
-            className={cn(
-              'h-10 w-32 text-right text-base tabular-nums sm:h-9 sm:text-sm',
-              state.locked && 'cursor-default bg-muted text-muted-foreground',
-              state.dirty && !state.error && 'border-primary/60',
-            )}
-          />
-          <span className="w-14 shrink-0 text-left text-[0.78rem] text-muted-foreground">
-            {field.unit}
-          </span>
-        </div>
-        <div id={noteId} className="mt-1.5 text-[0.78rem] leading-snug text-muted-foreground">
-          {state.error ? (
-            <p className="text-destructive">{state.error}</p>
-          ) : (
-            <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-              {mode === 'operator' && <LockIcon aria-hidden className="size-3" />}
-              <span className={cn(state.source === 'environment' && 'font-mono')}>
-                {modeLabel(state, field)}
-              </span>
-              <span aria-hidden>·</span>
-              <span>{formatRange(field.key)}</span>
-            </p>
-          )}
-          {mode === 'operator' && (
-            <p>
-              {state.source === 'environment'
-                ? 'To change it, edit the environment variable.'
-                : 'To change it, edit the instance file.'}
-            </p>
-          )}
-          {state.movedTo !== undefined && !state.error && (
-            <p className="text-warning">
-              The saved value changed to {formatNumber(state.movedTo)} while you were editing. Your
-              edit is kept.
-            </p>
-          )}
-          {mode === 'fixed' && (
-            <RestoreButton
-              field={field.key}
-              label={field.label}
+      <div className="min-w-0 space-y-2">
+        {state.locked ? (
+          <>
+            <div className="flex items-center gap-2.5">
+              <Input
+                id={id}
+                aria-labelledby={`${id}-l`}
+                aria-describedby={`${id}-h ${noteId}`}
+                value={formatNumber(state.saved)}
+                readOnly
+                className="h-10 w-36 cursor-default bg-muted text-right text-base text-muted-foreground tabular-nums sm:h-9 sm:text-sm"
+              />
+              <span className="text-[0.8rem] text-muted-foreground">{field.unit}</span>
+            </div>
+            <div id={noteId} className="text-[0.8rem] leading-snug text-muted-foreground">
+              <p className="flex items-center gap-1.5">
+                <LockIcon aria-hidden className="size-3 shrink-0" />
+                <span>
+                  Set by{' '}
+                  {state.source === 'environment' ? (
+                    <span className="font-mono [overflow-wrap:anywhere]">{envName(field.key)}</span>
+                  ) : (
+                    'the instance file'
+                  )}
+                </span>
+              </p>
+              <p className="mt-0.5">
+                {state.source === 'environment'
+                  ? 'Change the environment variable to edit it.'
+                  : 'Change the instance file to edit it.'}
+              </p>
+            </div>
+          </>
+        ) : (
+          <>
+            <Segmented
+              label={`${field.label} setting`}
+              value={state.choice}
               disabled={busy}
-              pending={restoring}
-              onClick={onRestore}
+              className="w-full"
+              options={[
+                { value: 'builtin', label: builtin },
+                { value: 'custom', label: 'Custom' },
+              ]}
+              onChange={onChoice}
             />
-          )}
-        </div>
+            {state.choice === 'custom' ? (
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <Input
+                    id={id}
+                    aria-labelledby={`${id}-l`}
+                    aria-describedby={`${id}-h ${noteId}`}
+                    value={state.text}
+                    onChange={(e) => onText(e.target.value)}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={state.error ? true : undefined}
+                    className={cn(
+                      'h-10 w-36 text-right text-base tabular-nums sm:h-9 sm:text-sm',
+                      state.dirty && !state.error && 'border-primary/60',
+                    )}
+                  />
+                  <span className="text-[0.8rem] text-muted-foreground">{field.unit}</span>
+                </div>
+                <div id={noteId} className="mt-1.5 text-[0.8rem] leading-snug">
+                  {state.error ? (
+                    <p className="text-destructive">{state.error}</p>
+                  ) : (
+                    <p className="text-muted-foreground">{formatRange(field.key)}</p>
+                  )}
+                  {state.movedTo !== undefined && !state.error && (
+                    <p className="text-warning">
+                      Someone saved {formatNumber(state.movedTo)} while you were editing. Your edit
+                      is kept.
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <p id={noteId} className="text-[0.84rem] leading-snug text-muted-foreground">
+                {builtinNote(field, state)}
+              </p>
+            )}
+          </>
+        )}
       </div>
     </li>
-  )
-}
-
-function RestoreButton({
-  field,
-  label,
-  disabled,
-  pending,
-  onClick,
-}: {
-  field: LimitKey
-  label: string
-  disabled: boolean
-  pending: boolean
-  onClick: () => void
-}) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="xs"
-      className="mt-1 -mr-1.5"
-      data-field={field}
-      aria-label={`Restore default for ${label}`}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {pending ? <Spinner /> : <RotateCcwIcon data-icon="inline-start" aria-hidden />}
-      Restore default
-    </Button>
   )
 }

@@ -29,7 +29,7 @@ pnpm exec vp test run apps/web     # from the repo root (jsdom is selected per t
   `buildTimeline(review)`, never raw activity rows.
 - `src/components` — review workspace (timeline, findings, diff, GitHub preview), list, shell.
   `components/ui` holds the UI SDK primitive wrappers generated from the `ui-sdk-nova` registry.
-- `/welcome` is the first-run wizard: Connect GitHub, Choose repositories, Add a model, Done. The address may name a step (`?step=model`); without one the wizard resumes at the first step the server doesn't consider finished (no host, no repositories, no provider). Back and Continue (or Skip) stay in the card footer. Step 1 saves the Post reviews / Read only choice as the repository defaults, then starts the manifest flow with `returnTo: 'welcome'`, so GitHub's return finishes registration here and moves on to step 2. Its access list is `appAccessList` from `@rook/core`, the same source as the manifest. Step 2 syncs once when the tab regains focus after Choose on GitHub. Step 3 saves through the provider endpoint only on Test or Continue and tests with the provider test endpoint. Rook goes there after the administrator is created, from the empty inbox's Set up Rook button and from Settings → Run setup again. Automatic reviews do not require a manual run first.
+- `/welcome` is the first-run wizard: Connect GitHub, Choose repositories, Add a model, Done. The address may name a step (`?step=model`); without one the wizard resumes at the first step the server doesn't consider finished (no host, no repositories, no provider). Back and Continue (or Skip) stay in the card footer. Step 1 saves the Post reviews / Read only choice as the repository defaults, then starts the manifest flow with `returnTo: 'welcome'`, so GitHub's return finishes registration here and moves on to step 2. Its access list is `appAccessList` from `@rook/core`, the same source as the manifest. Step 2 syncs once when the tab regains focus after Choose on GitHub. Step 3 saves through the provider endpoint only on Test or Continue and tests with the provider test endpoint. Rook goes there after the administrator is created, from the empty inbox's Set up Rook button and from Settings → General → Run setup again. Automatic reviews do not require a manual run first.
 
 ## Contract notes
 
@@ -38,10 +38,16 @@ State always comes from `/api/snapshot` and `/api/reviews/:id`. SSE messages onl
 never overwrites a newer `updatedAt`. If the stream drops, the UI shows "reconnecting", polls
 slowly, and never marks a run failed because of it.
 
-**Review limits** (Settings) read `GET /api/settings` and save with `PATCH /api/settings`, sending
-only the fields that changed. Allowed ranges come from `limitRanges` in `@rook/core`. Edits are held
+**Settings** has four sections, General, Review defaults, Review limits and Account, chosen with
+`?section=` (`defaults`, `limits`, `account`; General when absent). Wide screens show them as a
+side list, phones as one row of four above the section.
+
+**Review limits** (Settings → Review limits) read `GET /api/settings` and save with
+`PATCH /api/settings`, sending only the fields that changed. Each limit that Rook sizes to the review
+has an explicit Automatic or Custom choice, and the others Default or Custom. Typing a number never
+changes the choice. Choosing Automatic or Default for a saved custom value sends `null`. Allowed ranges come from `limitRanges` in `@rook/core`. Edits are held
 as per-field drafts, so a live refresh (a `snapshot` stream event refetches settings) never
-overwrites unsaved input; leaving the page with unsaved edits asks first. Fields whose source is
+overwrites unsaved input. Leaving the page or the section with unsaved edits asks first, and Discard changes drops them. Fields whose source is
 `file` or `environment` are read-only and show their provenance, including the `ROOK_REVIEW_*`
 variable name (`maxFiles` is `ROOK_REVIEW_MAX_FILES`). The UI never writes those values to the
 database. The settings form labels each effective value with its source. For an overridden review limit, the API returns only the active value, not the underlying default.

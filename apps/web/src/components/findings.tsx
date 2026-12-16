@@ -364,7 +364,7 @@ function IncompleteNotice({
     shortOnTokens && c && c.reviewedLines < c.changedLines
       ? continuable
         ? 'This pass ran out of tokens. Continue the review to cover the rest.'
-        : 'The token budget ran out before the remaining changes were reviewed. Split the pull request, or raise Tokens under Settings → Review limits.'
+        : 'The token budget ran out before the remaining changes were reviewed. Split the pull request, or raise the token budget under Settings → Review limits.'
       : stopHeadline(diagnosticsModel(result))
   const scope =
     series && series.completedFiles < series.totalFiles

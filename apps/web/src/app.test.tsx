@@ -189,7 +189,7 @@ describe('authentication flow', () => {
       'GET /api/snapshot': () => jsonResponse(snapshot()),
       'POST /api/logout': () => jsonResponse(anonymous),
     })
-    const { qc, router } = renderApp('/settings')
+    const { qc, router } = renderApp('/settings?section=account')
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
     await screen.findByRole('heading', { name: 'Sign in' })
     expect(router.state.location.href).toBe('/login')
