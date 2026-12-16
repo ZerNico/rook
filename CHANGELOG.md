@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0](https://github.com/ZerNico/rook/compare/v0.7.1...v0.8.0) (2026-12-16)
+
+
+### Features
+
+* **web:** make New review a quick action ([dccc174](https://github.com/ZerNico/rook/commit/dccc174dc9688388ea1a2cb22c256a4e5a9a0a9c))
+* **web:** one quiet row per provider, honest test status ([e6fb533](https://github.com/ZerNico/rook/commit/e6fb53385ee0c7ce74571ebb808b66c1df502f2a))
+* **web:** split Settings into sections with explicit limit choices ([8d05124](https://github.com/ZerNico/rook/commit/8d0512425eb713cc5dcc6569d7a4f5c0fb2810f6))
+
 ## [0.7.1](https://github.com/ZerNico/rook/compare/v0.7.0...v0.7.1) (2026-12-16)
 
 
