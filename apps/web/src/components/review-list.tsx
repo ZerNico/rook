@@ -91,8 +91,8 @@ export function filterReviews(
     .sort((a, b) => groupRank(a) - groupRank(b))
 }
 
-const GROUPS = ['Needs attention', 'Reviewing', 'Done'] as const
-const groupRank = (r: Review) => (needsAttention(r) ? 0 : isActive(r.phase) ? 1 : 2)
+const GROUPS = ['Reviewing', 'Done'] as const
+const groupRank = (r: Review) => (isActive(r.phase) ? 0 : 1)
 
 /** One honest line about the run: the latest real activity, or the stored outcome. */
 export function rowStatus(r: Review): string {

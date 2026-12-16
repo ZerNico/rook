@@ -126,17 +126,16 @@ describe('ReviewList', () => {
     expect(container.querySelector('[data-selected="true"]')?.textContent).toContain('Finished')
   })
 
-  it('pins actionable runs first and counts each group from what is shown', () => {
+  it('pins running reviews first and counts each group from what is shown', () => {
     mount()
     const list = within(screen.getByRole('list', { name: 'Reviews' }))
     const labels = list.getAllByText(/^(Needs attention|Reviewing|Done)$/)
-    expect(labels.map((l) => l.textContent)).toEqual(['Needs attention', 'Reviewing', 'Done'])
+    expect(labels.map((l) => l.textContent)).toEqual(['Reviewing', 'Done'])
     expect(labels[0]?.nextElementSibling?.textContent).toBe('1')
-    expect(labels[1]?.nextElementSibling?.textContent).toBe('1')
-    expect(labels[2]?.nextElementSibling?.textContent).toBe('1')
+    expect(labels[1]?.nextElementSibling?.textContent).toBe('2')
     expect(list.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      expect.stringContaining('Broken run'),
       expect.stringContaining('Live change'),
+      expect.stringContaining('Broken run'),
       expect.stringContaining('Finished'),
     ])
     expect(screen.getByRole('status').textContent).toBe('3 reviews shown')
@@ -188,7 +187,7 @@ describe('ReviewList', () => {
     expect(row.getByText('#31')).toBeTruthy()
     expect(row.getByText('hubot')).toBeTruthy()
     expect(row.getByText('2 findings')).toBeTruthy()
-    expect(screen.getByText('Needs attention').nextElementSibling?.textContent).toBe('1')
+    expect(screen.getByText('Done').nextElementSibling?.textContent).toBe('1')
     expect(row.getByText('1 critical · 1 minor')).toBeTruthy()
     expect(row.getByText('2m 05s')).toBeTruthy()
     const updated = row.getByText('1h ago')
@@ -218,7 +217,7 @@ describe('ReviewList', () => {
     const row = within(screen.getByText('Posted badly').closest('li')!)
     expect(row.getByText('Check publication')).toBeTruthy()
     expect(row.getByText('GitHub rejected the review')).toBeTruthy()
-    expect(screen.getByText('Needs attention').nextElementSibling?.textContent).toBe('2')
+    expect(screen.getByText('Done').nextElementSibling?.textContent).toBe('3')
     expect(screen.getByRole('combobox', { name: 'Filter reviews: All 4' })).toBeTruthy()
   })
   it('exposes the selected filter and matching count', () => {
@@ -242,7 +241,7 @@ describe('ReviewList', () => {
       ),
     })
     fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'ArrowDown' })
-    expect(document.activeElement?.getAttribute('href')).toBe('/reviews/bad')
+    expect(document.activeElement?.getAttribute('href')).toBe('/reviews/live')
   })
 
   it('brings the selected review into view and returns to the top for a new search', () => {
@@ -366,7 +365,7 @@ describe('ReviewList', () => {
       expect(row.queryByText('No new findings')).toBeNull()
       expect(row.queryByText('No findings')).toBeNull()
       expect(row.getByText('0 in this pass · 1 from earlier passes')).toBeTruthy()
-      expect(screen.getByText('Needs attention').nextElementSibling?.textContent).toBe('1')
+      expect(screen.getByText('Done').nextElementSibling?.textContent).toBe('1')
       const status = row.getByText('1 finding').closest('span[title]')
       expect(status?.className).toContain('text-warning')
       expect(status?.className).not.toContain('text-success')
