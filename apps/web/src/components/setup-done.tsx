@@ -47,9 +47,24 @@ export function DoneStep({
               Review an open pull request
             </Button>
           )}
-          <Button className="h-10 px-4 sm:h-9" render={<Link to="/reviews" search={{}} />}>
-            Go to inbox
-          </Button>
+          {summary.needsRepositories ? (
+            <>
+              <Button
+                variant="outline"
+                className="h-10 sm:h-9"
+                render={<Link to="/reviews" search={{}} />}
+              >
+                Go to inbox
+              </Button>
+              <Button className="h-10 px-4 sm:h-9" onClick={() => onOpen('repositories')}>
+                Connect a repository
+              </Button>
+            </>
+          ) : (
+            <Button className="h-10 px-4 sm:h-9" render={<Link to="/reviews" search={{}} />}>
+              Go to inbox
+            </Button>
+          )}
         </StepFooter>
       }
     >
@@ -69,7 +84,7 @@ export function DoneStep({
       {summary.canReview && (
         <p className="text-sm leading-relaxed text-muted-foreground">
           {summary.automatic > 0
-            ? 'The next pull request you open on these repositories gets a review. You can also start one now.'
+            ? 'New pull requests on these repositories are reviewed when they match the repository’s rules. You can also start a review now.'
             : 'Rook reviews when you start a review. You can start one now.'}
         </p>
       )}

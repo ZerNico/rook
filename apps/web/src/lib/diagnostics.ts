@@ -25,7 +25,7 @@ const STOP_REASON: Record<string, string> = {
   context: 'the material did not fit in the model context window',
   verifications: 'the limit on verification checks was reached',
   coverage: 'some planned files could not be covered',
-  provider: 'the model provider returned an error',
+  provider: 'the endpoint returned an error',
   'invalid-output': 'the model returned output Rook could not use',
   'needs-context': 'some entries need more context before they can be counted as reviewed',
   'budget-reserve': 'Rook stopped early to keep budget for the remaining stages',

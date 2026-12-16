@@ -346,6 +346,22 @@ describe('Repositories', () => {
     expect(within(dialog).getByRole('combobox', { name: 'Review mode', hidden: true })).toBeTruthy()
   })
 
+  it('returns to the page the new review dialog was opened from', async () => {
+    mount('/repositories', { repositories: [widgets] })
+    fireEvent.click(await screen.findByRole('link', { name: 'New review for acme/widgets' }))
+    const dialog = await screen.findByRole('dialog', { hidden: true })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close', hidden: true }))
+    expect(await settingsFor('acme/widgets')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).toBeNull())
+    cleanup()
+    // A direct link has nothing to go back to, so closing lands in the inbox.
+    mount('/new', { repositories: [widgets] })
+    const direct = await screen.findByRole('dialog', { hidden: true })
+    fireEvent.click(within(direct).getByRole('button', { name: 'Close', hidden: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).toBeNull())
+    expect(screen.queryByRole('heading', { name: 'Repositories', level: 1 })).toBeNull()
+  })
+
   it('turns on automatic private reviews without enabling posting', async () => {
     const world = mount('/repositories', { repositories: [widgets] })
     await choose(await modeFor('acme/widgets'), /^Automatic · Private/)

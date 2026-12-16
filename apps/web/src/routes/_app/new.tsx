@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute, Link, useCanGoBack, useRouter } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import type { PullRequest } from '@rook/core'
 import { LockIcon, ShieldAlertIcon } from 'lucide-react'
@@ -46,6 +46,8 @@ export const Route = createFileRoute('/_app/new')({
 function NewReview() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  const router = useRouter()
+  const canGoBack = useCanGoBack()
   const status = useQuery(statusQuery)
   const snapshot = useSnapshot()
   const start = useStartReview()
@@ -89,8 +91,15 @@ function NewReview() {
 
   const setSearch = (patch: NewSearch) =>
     void navigate({ to: '.', search: (prev) => ({ ...prev, ...patch }), replace: true })
-  const close = () =>
-    void navigate({ to: '/reviews', search: (prev) => ({ q: prev.q, f: prev.f }), replace: true })
+  // Return to where the dialog was opened from, such as Repositories. A direct link has no
+  // earlier page in Rook, so it falls back to the inbox.
+  const close = () => {
+    if (canGoBack) {
+      router.history.back()
+    } else {
+      void navigate({ to: '/reviews', search: (prev) => ({ q: prev.q, f: prev.f }), replace: true })
+    }
+  }
 
   const frame = (children: React.ReactNode, footer?: React.ReactNode, note?: React.ReactNode) => (
     <Dialog open onOpenChange={(open) => !open && !start.isPending && close()}>
@@ -139,7 +148,7 @@ function NewReview() {
         }
       : providers.length === 0
         ? {
-            text: 'Add a model endpoint to review with.',
+            text: 'Add an endpoint and model to review with.',
             to: '/providers' as const,
             cta: 'Add provider',
           }
@@ -257,7 +266,7 @@ function NewReview() {
         )}
       </div>
       <SelectField
-        label="Model provider"
+        label="Model"
         value={provider?.id}
         onValueChange={(id) => {
           setTrustedTarget(undefined)

@@ -17,7 +17,7 @@ const PRESETS: Array<{ id: PresetId; label: string; url: string }> = [
 ]
 
 /**
- * Endpoint, model and key. Nothing reaches the endpoint until Test (or a review): saving only
+ * Endpoint, model and key. Nothing reaches the endpoint until Save and test (or a review): saving only
  * stores the profile and the key, encrypted, on this server.
  */
 export function ModelStep({
@@ -131,7 +131,7 @@ export function ModelStep({
         onClick={runTest}
       >
         {busy && action === 'test' && <Spinner />}
-        Test
+        Save and test
       </Button>
       {complete || provider ? (
         <Button
@@ -240,6 +240,9 @@ export function ModelStep({
         {/* Enter submits like Continue. */}
         <button type="submit" hidden tabIndex={-1} />
       </form>
+      <p className="text-[0.8rem] leading-snug text-muted-foreground">
+        Save and test sends a short test prompt to the endpoint, not repository code.
+      </p>
       <FormError>
         {save.isError
           ? errorMessage(save.error)

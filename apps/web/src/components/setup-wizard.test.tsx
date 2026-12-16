@@ -391,9 +391,14 @@ describe('Setup wizard: model', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'OpenAI' }))
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-5' } })
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-synthetic' } })
-    // Nothing was sent anywhere yet.
+    // Nothing was sent anywhere yet, and the button says it saves first.
     expect(state.calls).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+    expect(
+      screen.getByText(
+        'Save and test sends a short test prompt to the endpoint, not repository code.',
+      ),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Save and test' }))
     expect(await screen.findByText('Some checks failed.')).toBeTruthy()
     expect(screen.getByText('The model ignored the tool.')).toBeTruthy()
     expect(state.calls.map((c) => c.url)).toEqual(['/api/providers', '/api/providers/p-new/test'])
@@ -416,7 +421,7 @@ describe('Setup wizard: model', () => {
       target: { value: 'https://llm.example.test/v1' },
     })
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'm-large' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save and test' }))
     expect(await screen.findByText(/The test didn’t run: The endpoint refused/)).toBeTruthy()
   })
 
@@ -435,9 +440,26 @@ describe('Setup wizard: model', () => {
 })
 
 describe('Setup wizard: done', () => {
-  it('summarizes what is set up', async () => {
+  it('asks for a repository before calling Rook ready, and states polling until GitHub delivers', async () => {
     mount('/welcome?step=done', {
       status: status({ webhook: { url: 'https://rook.example.test/api/github/webhook' } }),
+      providers: [openai],
+    })
+    expect(await screen.findByRole('heading', { name: 'Setup isn’t finished' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Rook is ready' })).toBeNull()
+    expect(access()).toContain('Updates: Rook checks GitHub every 30 seconds')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect a repository' }))
+    expect(await screen.findByRole('heading', { name: 'Choose repositories' })).toBeTruthy()
+  })
+
+  it('summarizes what is set up', async () => {
+    mount('/welcome?step=done', {
+      status: status({
+        webhook: {
+          url: 'https://rook.example.test/api/github/webhook',
+          lastDeliveryAt: '2026-12-16T10:00:00.000Z',
+        },
+      }),
       repositories: [widgets, gadgets],
       providers: [openai],
     })
@@ -448,6 +470,7 @@ describe('Setup wizard: done', () => {
       'Model: gpt-5 on api.openai.com',
       'Updates: Instant, through GitHub',
     ])
+    expect(screen.getByText(/reviewed when they match the repository’s rules/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Go to inbox' }).getAttribute('href')).toBe('/reviews')
     expect(
       screen.getByRole('link', { name: 'Review an open pull request' }).getAttribute('href'),
@@ -461,7 +484,7 @@ describe('Setup wizard: done', () => {
       'GitHub: Not connected Set up',
       'Reviewing: Nothing yet',
       'Model: Not added Set up',
-      'Updates: Every 30 seconds',
+      'Updates: Rook checks GitHub every 30 seconds',
     ])
     expect(screen.queryByRole('link', { name: 'Review an open pull request' })).toBeNull()
     fireEvent.click(screen.getAllByRole('button', { name: 'Set up' })[1])
@@ -477,7 +500,7 @@ describe('Setup wizard: done', () => {
       defaults: { mode: 'private', summary: 'description' },
     })
     expect(summary.github).toBe('rook-app, posting off')
-    expect(summary.updates).toBe('Every 30 seconds')
+    expect(summary.updates).toBe('Rook checks GitHub every 30 seconds')
   })
 })
 

@@ -91,6 +91,8 @@ export interface SetupSummary {
   updates: string
   /** Something can be reviewed now, so the picker is useful. */
   canReview: boolean
+  /** GitHub is connected but no repository is, so connecting one comes first. */
+  needsRepositories: boolean
   automatic: number
 }
 
@@ -110,7 +112,8 @@ export function setupSummary(input: {
       : defaults?.mode === 'publish'
   const provider = providers[0]
   return {
-    ready: Boolean(slug && provider),
+    // Ready means a review can run: an App, a repository and a model.
+    ready: Boolean(slug && provider && repositories.length > 0),
     github: slug ? `${slug}, posting ${posting ? 'on' : 'off'}` : undefined,
     reviewing: !slug
       ? undefined
@@ -120,8 +123,12 @@ export function setupSummary(input: {
           ? 'Only reviews you start'
           : undefined,
     model: provider ? `${provider.model} on ${hostOf(provider.baseUrl)}` : undefined,
-    updates: input.status?.host?.webhook ? 'Instant, through GitHub' : 'Every 30 seconds',
+    // Only claim instant updates once GitHub has actually delivered one.
+    updates: input.status?.host?.webhook?.lastDeliveryAt
+      ? 'Instant, through GitHub'
+      : 'Rook checks GitHub every 30 seconds',
     canReview: Boolean(slug && repositories.length > 0 && provider),
+    needsRepositories: Boolean(slug) && repositories.length === 0,
     automatic,
   }
 }

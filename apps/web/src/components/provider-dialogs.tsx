@@ -174,7 +174,7 @@ export function ProviderDialog({
                 autoFocus
               />
               <TextField
-                label="Base URL"
+                label="Endpoint"
                 value={baseUrl}
                 onChange={(e) => editProfile(e.target.value, model)}
                 placeholder="https://api.example.com/v1"
@@ -185,7 +185,7 @@ export function ProviderDialog({
                 error={urlError}
                 hint={
                   insecure
-                    ? 'This URL uses plain http, so your code and key travel unencrypted.'
+                    ? 'This endpoint uses plain http, so your code and key travel unencrypted.'
                     : undefined
                 }
                 className="[&_input]:font-mono"
