@@ -283,7 +283,7 @@ describe('live updates', () => {
     es.open()
     es.readyState = 0
     es.onerror?.()
-    expect(await screen.findByText(/Reconnecting to Rook/)).toBeTruthy()
+    expect(await screen.findByText(/Reconnecting…/)).toBeTruthy()
     expect(screen.queryByText('Failed')).toBeNull()
     expect(screen.getAllByText('Reading src/cache.ts')[0]).toBeTruthy()
   })
