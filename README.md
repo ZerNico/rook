@@ -115,7 +115,7 @@ Polling every 30 seconds stays the source of truth and the fallback. With a webh
 
 Deliveries are verified with `X-Hub-Signature-256` against a secret only Rook and GitHub know. Unsigned, wrongly signed and oversized deliveries get a bare 401 or 413. Loopback and plain HTTP addresses are refused because GitHub can’t deliver to them.
 
-**Behind an authentication proxy (Authelia, Homebox and similar):** GitHub can’t sign in, so let `POST /api/github/webhook` through the proxy without authentication. Bypass only that exact path. Rook authenticates it by its signature and nothing else bypasses the proxy identity check. Rook also accepts the delivery when it comes straight from GitHub instead of through the proxy.
+**Behind an authentication proxy (Authelia, Authentik and similar):** GitHub can’t sign in, so let `POST /api/github/webhook` through the proxy without authentication. Bypass only that exact path. Rook authenticates it by its signature and nothing else bypasses the proxy identity check. Rook also accepts the delivery when it comes straight from GitHub instead of through the proxy.
 
 ### New pushes and retries
 
