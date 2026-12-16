@@ -34,6 +34,26 @@ export async function appInfo(ctx: Context, config: AppConfig, fresh = false): P
   return value
 }
 
+const PERMISSION_RECHECK_MS = 60_000
+
+/**
+ * App info that has `permission` at `write` if GitHub says so now. A memo without it is
+ * refreshed once it is a minute old, so a newly approved permission works on the next run
+ * without asking GitHub on every call.
+ */
+export async function appWithWrite(
+  ctx: Context,
+  config: AppConfig,
+  permission: string,
+): Promise<AppRecord> {
+  const app = await appInfo(ctx, config)
+  if (app.permissions[permission] === 'write') {
+    return app
+  }
+  const memo = ctx.session(config).app
+  return memo && ctx.deps.now() - memo.at < PERMISSION_RECHECK_MS ? app : appInfo(ctx, config, true)
+}
+
 export async function connect(
   ctx: Context,
   config: AppConfig,

@@ -11,7 +11,7 @@ import type { Context } from './context'
 import { GitHubError, HttpError, IneligibleError, RateLimitError, StaleError } from './errors'
 import { assertLive, normalizeBody, publicationLock } from './publish'
 import { SUMMARY_MARKER, SUMMARY_MARKER_RE, markerId } from './render'
-import { appInfo } from './repos'
+import { appInfo, appWithWrite } from './repos'
 import {
   assertPositiveInt,
   assertSha,
@@ -451,7 +451,7 @@ function matches(check: CheckRun, fields: CheckFields): boolean {
 }
 
 async function reportCheck(s: Run): Promise<ProgressReceipt> {
-  const app = await appInfo(s.ctx, s.config)
+  const app = await appWithWrite(s.ctx, s.config, 'checks')
   if (app.permissions.checks !== 'write') {
     return { status: 'unsupported' }
   }

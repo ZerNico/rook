@@ -184,6 +184,30 @@ describe('reportProgress: check run', () => {
     expect(String(fake.issueComments[0].body)).not.toContain('rook:progress')
   })
 
+  it('rechecks a missing checks permission at most once a minute', async () => {
+    const fake = world()
+    fake.app = { id: 1, slug: 'rook-test-app', permissions: { pull_requests: 'write' } }
+    let clock = 1_000_000
+    const { api } = setup(fake, { now: () => clock })
+    const appReads = () => fake.calls.filter((c) => c.route === 'GET /app').length
+    const report = async () =>
+      (await api.reportProgress(CONFIG, REPO, 'check', progress(), delivery().value)).status
+    expect(await report()).toBe('unsupported')
+    expect(appReads()).toBe(1)
+    // The operator approves Checks write on the installation.
+    fake.app = world().app
+    clock += 30_000
+    expect(await report()).toBe('unsupported')
+    expect(appReads()).toBe(1)
+    clock += 31_000
+    expect(await report()).toBe('sent')
+    expect(appReads()).toBe(2)
+    // A granted permission keeps using the ten-minute memo.
+    clock += 120_000
+    expect(await report()).toBe('sent')
+    expect(appReads()).toBe(2)
+  })
+
   it('treats a 403 from the installation as unsupported', async () => {
     const { api, fake } = setup(world())
     fake.fail(
