@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { Octokit } from '@octokit/core'
 import { describe, expect, it } from 'vitest'
 import { appManifest, verifyWebhook } from '../src/webhook'
 import { CONFIG, FAKE_KEY, SLUG, rejection, setup } from './fake'
@@ -118,11 +119,39 @@ describe('configureWebhook', () => {
     const call = fake.calls.find((c) => c.route === 'PATCH /app/hook/config')
     expect(call?.scope).toEqual({ kind: 'app' })
     expect(call?.params).toEqual({
-      url: 'https://rook.example.test/api/github/webhook',
-      content_type: 'json',
-      secret,
-      insecure_ssl: '0',
+      data: {
+        url: 'https://rook.example.test/api/github/webhook',
+        content_type: 'json',
+        secret,
+        insecure_ssl: '0',
+      },
     })
+  })
+
+  it('keeps the API address when Octokit builds the request', async () => {
+    // A top-level `url` parameter would replace the request address. Use the
+    // real Octokit request builder to check the route and body survive.
+    const seen: Array<{ url: string; body: unknown }> = []
+    const kit = new Octokit({
+      request: {
+        fetch: async (url: string, init: { body?: string }) => {
+          seen.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
+          return new Response('{}', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        },
+      },
+    })
+    await kit.request('PATCH /app/hook/config', {
+      data: { url: 'https://rook.example.test/api/github/webhook', content_type: 'json' },
+    })
+    expect(seen).toEqual([
+      {
+        url: 'https://api.github.com/app/hook/config',
+        body: { url: 'https://rook.example.test/api/github/webhook', content_type: 'json' },
+      },
+    ])
   })
 
   it('refuses plain HTTP and malformed secrets without contacting GitHub', async () => {

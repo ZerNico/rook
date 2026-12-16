@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import type { Finding, PullRequest, Repository, Review, ReviewResult } from '@rook/core'
 import { GitHubError, HttpError } from '../src/errors'
+import { isRec } from '../src/validate'
 import type { Params, ParamValue, RawResponse, Scope, Transport } from '../src/transport'
 
 // Everything here is synthetic. No real repository, user, token or key is involved.
@@ -305,9 +306,15 @@ export class FakeGitHub implements Transport {
         Object.assign(run, fields)
         return ok(run)
       }
-      case 'PATCH /app/hook/config':
-        this.hookConfig = { ...params }
-        return ok({ url: params.url, content_type: params.content_type, insecure_ssl: '0' })
+      case 'PATCH /app/hook/config': {
+        // Like Octokit, a top-level `url` would replace the request address.
+        const body = params.data
+        if ('url' in params || !isRec(body)) {
+          throw new HttpError(400, 'Body must be sent as data')
+        }
+        this.hookConfig = { ...body }
+        return ok({ url: body.url, content_type: body.content_type, insecure_ssl: '0' })
+      }
       case 'POST /app-manifests/{code}/conversions': {
         const found = this.manifests.get(String(params.code))
         if (!found) {

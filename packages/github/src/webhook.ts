@@ -103,11 +103,11 @@ export async function configureWebhook(
     throw new GitHubError('invalid_input', 'The webhook secret is malformed')
   }
   const { client } = ctx.session(config)
+  // Octokit reserves `url` as the request address, so send the body as `data`.
+  // Otherwise the webhook address replaces the API URL and auth falls back to
+  // an installation token, which this App-level route can't use.
   await client.write({ kind: 'app' }, 'PATCH /app/hook/config', {
-    url: url.href,
-    content_type: 'json',
-    secret: hook.secret,
-    insecure_ssl: '0',
+    data: { url: url.href, content_type: 'json', secret: hook.secret, insecure_ssl: '0' },
   })
 }
 
