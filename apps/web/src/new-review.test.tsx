@@ -39,6 +39,7 @@ function setup(options: { pulls: () => Array<PullRequest>; reviews?: Snapshot['r
     reviews: options.reviews ?? [],
     repositories: [
       { id: 'repo1', fullName: 'acme/widgets', installationId: 1, enabled: false, publish: false },
+      { id: 'repo2', fullName: 'acme/gadgets', installationId: 1, enabled: false, publish: false },
     ],
     providers: [
       { id: 'p1', name: 'Main', baseUrl: 'https://llm.example.com/v1', model: 'm', hasKey: true },
@@ -66,7 +67,7 @@ function setup(options: { pulls: () => Array<PullRequest>; reviews?: Snapshot['r
           maxTokens: setting(500_000),
         })
       }
-      if (url === '/api/repositories/repo1/pulls') {
+      if (url === '/api/repositories/repo1/pulls' || url === '/api/repositories/repo2/pulls') {
         return jsonResponse(options.pulls())
       }
       if (method === 'POST' && url === '/api/reviews') {
@@ -106,9 +107,6 @@ afterEach(() => {
 
 // The picker folds to the chosen pull request; Change reopens it.
 const change = () => fireEvent.click(button('Change pull request'))
-const toggle = () =>
-  screen.getByRole<HTMLInputElement>('switch', { name: 'Continue automatically', hidden: true })
-const budget = () => screen.getByLabelText<HTMLInputElement>('Total token budget')
 const posted = (calls: ReturnType<typeof setup>) => calls.find((c) => c.method === 'POST')?.body
 
 async function pick(n: number, calls = setup({ pulls: () => [pull(1), pull(2)] })) {
@@ -130,7 +128,7 @@ describe('new review dialog', () => {
     expect(box.textContent).toContain('llm.example.com')
 
     const start = await waitFor(() => {
-      const b = button('Start review')
+      const b = button('Start private review')
       expect(screen.getByText('Change 2')).toBeTruthy()
       return b
     })
@@ -192,7 +190,7 @@ describe('new review dialog', () => {
     list = [pull(2)]
     fireEvent.click(button('Refresh pull requests'))
     await waitFor(() => expect(screen.getByRole('radiogroup', { hidden: true })).toBeTruthy())
-    expect(button('Start review').disabled).toBe(true)
+    expect(button('Start private review').disabled).toBe(true)
   })
 
   it('keeps fork consent when the same pull request is chosen again', async () => {
@@ -223,7 +221,7 @@ describe('new review dialog', () => {
     open('/new?pr=3')
     await dialog()
     await waitFor(() => expect(screen.getByText('Change 3')).toBeTruthy())
-    const start = button('Start review')
+    const start = button('Start private review')
     expect(start.disabled).toBe(true)
 
     const trust = screen.getByLabelText<HTMLInputElement>(/Allow sending code from this fork/)
@@ -261,102 +259,41 @@ describe('new review dialog', () => {
     ).toBeTruthy()
   })
 
-  describe('automatic continuation', () => {
-    it('is one pass by default and sends no budget', async () => {
-      const { calls } = await pick(2)
-      expect(toggle().getAttribute('aria-checked')).toBe('false')
-      expect(screen.queryByLabelText('Total token budget')).toBeNull()
-      expect(screen.getByText(/Rook runs one pass/)).toBeTruthy()
-      fireEvent.click(button('Start review'))
-      await waitFor(() => expect(posted(calls)).toBeTruthy())
-      expect(posted(calls)).not.toHaveProperty('maxTotalTokens')
+  it('keeps it to one private pass, with no budget to set', async () => {
+    const { calls } = await pick(1)
+    const box = await dialog()
+    expect(screen.queryByRole('switch', { name: /continue/i, hidden: true })).toBeNull()
+    expect(screen.queryByLabelText(/budget/i)).toBeNull()
+    // The cost is still disclosed next to the model, with the host the code goes to.
+    expect(box.textContent).toContain('Your provider may charge for the tokens this review uses.')
+    fireEvent.click(button('Start private review'))
+    await waitFor(() => expect(posted(calls)).toBeTruthy())
+    expect(posted(calls)).not.toHaveProperty('maxTotalTokens')
+  })
+
+  it('finds a repository by typing and moves the pull request list to it', async () => {
+    const calls = setup({ pulls: () => [pull(1)] })
+    const router = open('/new')
+    await dialog()
+    const repo = screen.getByRole<HTMLInputElement>('combobox', {
+      name: 'Repository',
+      hidden: true,
     })
+    await waitFor(() => expect(repo.value).toBe('acme/widgets'))
+    fireEvent.focus(repo)
+    fireEvent.change(repo, { target: { value: 'gadg' } })
+    const option = await screen.findByRole('option', { name: 'acme/gadgets', hidden: true })
+    expect(screen.queryByRole('option', { name: 'acme/widgets', hidden: true })).toBeNull()
+    fireEvent.click(option)
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ repo: 'repo2' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === '/api/repositories/repo2/pulls')).toBe(true),
+    )
+  })
 
-    it('pre-authorises nothing: the field is empty and blocks starting until a number is typed', async () => {
-      await pick(2)
-      fireEvent.click(toggle())
-      expect(budget().value).toBe('')
-      expect(button('Start review').disabled).toBe(true)
-
-      fireEvent.change(budget(), { target: { value: '999' } })
-      expect(
-        await screen.findByText(/1,000–20,000,000/, { selector: '[role="alert"]' }),
-      ).toBeTruthy()
-      expect(button('Start review').disabled).toBe(true)
-
-      fireEvent.change(budget(), { target: { value: '20000001' } })
-      expect(button('Start review').disabled).toBe(true)
-      fireEvent.change(budget(), { target: { value: '12.5' } })
-      expect(button('Start review').disabled).toBe(true)
-    })
-
-    it('shows the per-pass limit, the potential charge and that this is not a billing guarantee', async () => {
-      await pick(2)
-      fireEvent.click(toggle())
-      fireEvent.change(budget(), { target: { value: '1,200,000' } })
-      const note = await screen.findByText(/This could cost/)
-      expect(note.textContent).toContain('1,200,000')
-      expect(note.textContent).toContain('llm.example.com')
-      await waitFor(() =>
-        expect(screen.getByText(/Each pass can use up to 500,000 tokens/)).toBeTruthy(),
-      )
-      expect(screen.getByText(/isn’t a hard cap on your/)).toBeTruthy()
-
-      // A small total is the tighter limit for each pass.
-      fireEvent.change(budget(), { target: { value: '200000' } })
-      await waitFor(() =>
-        expect(screen.getByText(/Each pass can use up to 200,000 tokens/)).toBeTruthy(),
-      )
-    })
-
-    it('sends exactly the typed total', async () => {
-      const { calls } = await pick(2)
-      fireEvent.click(toggle())
-      fireEvent.change(budget(), { target: { value: '250000' } })
-      expect(button('Start review').disabled).toBe(false)
-      // The cost stays in view next to the action, while the budget is being edited.
-      expect(button('Start review').parentElement?.parentElement?.textContent).toContain(
-        'up to 250,000 tokens',
-      )
-      fireEvent.click(button('Start review'))
-      await waitFor(() => expect(posted(calls)).toBeTruthy())
-      expect(posted(calls)).toEqual({
-        repositoryId: 'repo1',
-        number: 2,
-        providerId: 'p1',
-        headSha: pull(2).headSha,
-        maxTotalTokens: 250_000,
-      })
-    })
-
-    it('drops the authorisation when another pull request is chosen', async () => {
-      const { router } = await pick(2)
-      fireEvent.click(toggle())
-      fireEvent.change(budget(), { target: { value: '250000' } })
-      change()
-      fireEvent.click(screen.getByText('Change 1'))
-      await waitFor(() => expect(router.state.location.search).toMatchObject({ pr: 1 }))
-      expect(toggle().getAttribute('aria-checked')).toBe('false')
-      expect(screen.queryByLabelText('Total token budget')).toBeNull()
-      expect(button('Start review').disabled).toBe(false)
-    })
-
-    it('turning it off forgets the typed number, and a reopened dialog starts clean', async () => {
-      await pick(2)
-      fireEvent.click(toggle())
-      fireEvent.change(budget(), { target: { value: '250000' } })
-      fireEvent.click(toggle())
-      fireEvent.click(toggle())
-      expect(budget().value).toBe('')
-
-      cleanup()
-      open('/new?pr=2')
-      await dialog()
-      await waitFor(() => expect(screen.getByText('Change 2')).toBeTruthy())
-      expect(toggle().getAttribute('aria-checked')).toBe('false')
-      expect(JSON.stringify(window.localStorage)).not.toContain('250000')
-      expect(JSON.stringify(window.sessionStorage)).not.toContain('250000')
-    })
+  it('uses no semicolons or long dashes', async () => {
+    await pick(1)
+    expect((await dialog()).textContent).not.toMatch(/[;–—]/)
   })
 
   it('closes on Escape and Cancel, keeping the inbox search without stacking history', async () => {

@@ -5,6 +5,7 @@ import type { PullRequest } from '@rook/core'
 import { LockIcon, ShieldAlertIcon } from 'lucide-react'
 import { PullRequestPicker, PullRequestSummary } from '../../components/pull-request-picker'
 import type { PriorReview } from '../../components/pull-request-picker'
+import { SearchSelect } from '../../components/search-select'
 import { SelectField } from '../../components/select-field'
 import { EmptyPanel, ErrorPanel } from '../../components/route-states'
 import { FormError, SubmitButton } from '../../components/form'
@@ -19,12 +20,9 @@ import {
 import { Skeleton } from '../../components/ui/skeleton'
 import { errorMessage } from '../../lib/api'
 import { hostOf, shortSha } from '../../lib/format'
-import { formatNumber } from '../../lib/review-limits'
 import { searchPositiveInt, searchString } from '../../lib/search'
-import { pullsQuery, settingsQuery, statusQuery, useStartReview } from '../../lib/queries'
+import { pullsQuery, statusQuery, useStartReview } from '../../lib/queries'
 import { useSnapshot } from '../../lib/use-snapshot'
-import { AutoContinueField } from '../../components/auto-continue-field'
-import { parseTotalTokens } from '../../lib/auto-continue'
 
 interface NewSearch {
   repo?: string
@@ -63,11 +61,8 @@ function NewReview() {
   const [hideDrafts, setHideDrafts] = useState(true)
   // The list folds to the chosen pull request; Change reopens it.
   const [choosing, setChoosing] = useState(false)
+  // Fork consent belongs to one exact target: another pull request, head or provider drops it.
   const [trustedTarget, setTrustedTarget] = useState<string>()
-  // Authorising extra spend belongs to this exact target, like fork consent: choosing another
-  // pull request or provider drops it, and nothing here is kept in the URL or in storage.
-  const [budget, setBudget] = useState<{ target: string; text: string }>()
-  const limits = useQuery(settingsQuery)
 
   const pulls = useQuery(pullsQuery(repo?.id))
   const shown = useMemo(() => {
@@ -180,16 +175,8 @@ function NewReview() {
 
   const host = provider ? hostOf(provider.baseUrl) : 'the provider'
   const needsTrust = Boolean(selected?.fork)
-  const autoOn = budget?.target === target
-  const budgetText = autoOn ? budget.text : ''
-  const parsed = autoOn ? parseTotalTokens(budgetText) : undefined
-  const totalTokens = parsed && 'value' in parsed ? parsed.value : undefined
   const canStart = Boolean(
-    repo &&
-    provider &&
-    selected &&
-    (!needsTrust || trustedTarget === target) &&
-    (!autoOn || totalTokens !== undefined),
+    repo && provider && selected && (!needsTrust || trustedTarget === target),
   )
 
   const submit = () => {
@@ -202,7 +189,6 @@ function NewReview() {
         number: selected.number,
         providerId: provider.id,
         headSha: selected.headSha,
-        ...(autoOn && totalTokens !== undefined ? { maxTotalTokens: totalTokens } : null),
       },
       {
         onSuccess: (review) =>
@@ -218,10 +204,15 @@ function NewReview() {
 
   return frame(
     <>
-      <SelectField
+      <SearchSelect
         label="Repository"
         value={repo?.id}
+        placeholder="Find a repository"
+        empty="No repository matches."
         onValueChange={(id) => {
+          if (id === repo?.id) {
+            return
+          }
           setTrustedTarget(undefined)
           setFilter('')
           setChoosing(false)
@@ -265,27 +256,27 @@ function NewReview() {
           />
         )}
       </div>
-      <SelectField
-        label="Model"
-        value={provider?.id}
-        onValueChange={(id) => {
-          setTrustedTarget(undefined)
-          setProviderId(id)
-        }}
-        options={providers.map((p) => ({ value: p.id, label: `${p.name} · ${p.model}` }))}
-      />
-      <div className="border-t border-border pt-3">
-        <AutoContinueField
-          enabled={autoOn}
-          onEnabledChange={(on) => setBudget(on ? { target, text: '' } : undefined)}
-          text={budgetText}
-          onTextChange={(text) => setBudget({ target, text })}
-          parsed={parsed}
-          perPass={limits.data?.maxTokens.value}
-          perPassState={limits.isPending ? 'loading' : limits.data ? 'ready' : 'unavailable'}
-          host={host}
+      <section aria-label="Review options" className="border-t border-border pt-4">
+        <SelectField
+          label="Model"
+          value={provider?.id}
+          onValueChange={(id) => {
+            setTrustedTarget(undefined)
+            setProviderId(id)
+          }}
+          options={providers.map((p) => ({
+            value: p.id,
+            label: `${p.name} · ${p.model} · ${hostOf(p.baseUrl)}`,
+          }))}
+          hint={
+            <>
+              Selected code goes to{' '}
+              <span className="font-mono text-foreground [overflow-wrap:anywhere]">{host}</span>.
+              Your provider may charge for the tokens this review uses.
+            </>
+          }
         />
-      </div>
+      </section>
     </>,
     <DialogFooter className="m-0 shrink-0 flex-col items-stretch gap-3 rounded-none px-5 py-3.5 sm:flex-col sm:justify-end">
       {needsTrust && (
@@ -313,9 +304,6 @@ function NewReview() {
                 {repo?.fullName}#{selected.number}
               </span>{' '}
               at <span className="font-mono">{shortSha(selected.headSha)}</span>
-              {autoOn && totalTokens !== undefined && (
-                <> · up to {formatNumber(totalTokens)} tokens</>
-              )}
             </>
           ) : (
             'Select a pull request'
@@ -338,17 +326,14 @@ function NewReview() {
             onClick={submit}
           >
             {!start.isPending && <LockIcon aria-hidden />}
-            Start review
+            Start private review
           </SubmitButton>
         </div>
       </div>
     </DialogFooter>,
-    <DialogDescription className="flex items-start gap-2 text-[0.82rem] leading-snug text-muted-foreground">
-      <LockIcon aria-hidden className="mt-[2px] size-3.5 shrink-0" />
-      <span>
-        <strong className="font-medium text-foreground">Private review.</strong> Nothing is posted
-        to GitHub. Selected code goes to <span className="font-mono text-foreground">{host}</span>.
-      </span>
+    <DialogDescription className="flex items-center gap-2 text-[0.84rem] leading-snug text-muted-foreground">
+      <LockIcon aria-hidden className="size-3.5 shrink-0" />
+      Private. Nothing is posted to GitHub.
     </DialogDescription>,
   )
 }

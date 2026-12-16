@@ -1192,7 +1192,7 @@ test('new review requires a visible selection and fresh fork consent for the exa
   await dialog.getByRole('combobox', { name: 'Model' }).click()
   await page.getByRole('option', { name: /review-model/ }).click()
   await dialog.getByText(pr.title, { exact: true }).click()
-  const start = page.getByRole('button', { name: 'Start review' })
+  const start = page.getByRole('button', { name: 'Start private review' })
   const trust = page.getByRole('checkbox')
   await expect(start).toBeDisabled()
   await trust.check()
@@ -1207,14 +1207,11 @@ test('new review requires a visible selection and fresh fork consent for the exa
   await expect(start).toBeDisabled()
   await page.setViewportSize({ width: 390, height: 844 })
   await trust.check()
-  const auto = dialog.getByRole('switch', { name: 'Continue automatically' })
-  await expect(auto).not.toBeChecked()
-  await auto.click()
-  await expect(start).toBeDisabled()
-  const total = dialog.getByRole('textbox', { name: 'Total token budget' })
-  await total.fill('1,200,000')
   await expect(start).toBeEnabled()
-  await expect(dialog.getByText(/Each pass can use up to 600,000/)).toBeVisible()
+  // One private pass. The model names where code goes and that it may cost money.
+  await expect(dialog.getByRole('switch', { name: /continue/i })).toHaveCount(0)
+  await expect(dialog.getByText(/Your provider may charge/)).toBeVisible()
+  await expect(dialog.getByRole('combobox', { name: 'Repository' })).toHaveValue(repo.fullName)
   expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   const request = page.waitForRequest(
     (r) => r.method() === 'POST' && r.url() === `${baseUrl}/api/reviews`,
@@ -1225,7 +1222,6 @@ test('new review requires a visible selection and fresh fork consent for the exa
     providerId: provider.id,
     headSha: pr.headSha,
     number: pr.number,
-    maxTotalTokens: 1_200_000,
   })
   await expect(page.getByRole('button', { name: 'Retry review' })).toBeVisible()
   await expect(page.getByText(/first group of changes/)).toBeVisible()
