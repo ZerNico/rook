@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0](https://github.com/ZerNico/rook/compare/v0.4.2...v0.5.0) (2026-12-16)
+
+
+### Features
+
+* place the summary at a CodeRabbit placeholder and follow summary instructions ([5735fee](https://github.com/ZerNico/rook/commit/5735fee96639b4cf3f3befaaae4100ab8e08bac3))
+* wake polling from GitHub webhooks and set up Apps from Rook ([b99930a](https://github.com/ZerNico/rook/commit/b99930a5d43b204e4ad0ffe483898fb2389fb2b4))
+
+
+### Bug Fixes
+
+* ask the reviewer for plain sentences without semicolons or dashes ([a976c84](https://github.com/ZerNico/rook/commit/a976c8445ce780a4cddd7d6cac599c6da54ad49e))
+* give switches an even inset around the thumb ([2529e57](https://github.com/ZerNico/rook/commit/2529e5727186318a6513c8f5e716321d00c6b153))
+* recheck earlier findings with tools and explain what Rook couldn't tell ([50aa9f6](https://github.com/ZerNico/rook/commit/50aa9f67f21c9ce2811d119db5d18070532188c4))
+
 ## [0.4.2](https://github.com/ZerNico/rook/compare/v0.4.1...v0.4.2) (2026-12-14)
 
 
