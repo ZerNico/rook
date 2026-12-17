@@ -24,7 +24,10 @@ export interface CheckedGroup<P extends ReviewGroup> {
 
 export interface LostGroup<P extends ReviewGroup> {
   part: P
+  /** Rook's own wording. It can end up in the summary and on the pull request. */
   reason: string
+  /** Raw provider or model text, for the private workspace only. Never posted. */
+  detail?: string
   code: ReviewStopCode
   error?: unknown
   retry?: 'tool' | 'response'

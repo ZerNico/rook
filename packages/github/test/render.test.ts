@@ -254,6 +254,24 @@ describe('an unfinished automatic review posted with a gap', () => {
     expect(note).not.toMatch(/[;\u2013\u2014]/)
   })
 
+  it('never posts the reviewer\u2019s own incompleteness paragraph, which can quote a provider', () => {
+    const summary =
+      'Changes the lookup helper.\n\nThis review is incomplete. 1 of 5 groups could not be reviewed. Upstream https://gateway.example.invalid/v1 said model overloaded.'
+    const { body } = publication(review({ result: gapResult({ summary }) }))
+    expect(body).toContain('Changes the lookup helper.')
+    expect(body).not.toContain('gateway.example.invalid')
+    expect(body).not.toContain('This review is incomplete.')
+    expect(body).toContain('**Not reviewed**')
+    // Earlier context that follows it on a follow-up push is kept.
+    const followUp = publication(
+      review({
+        result: gapResult({ summary: `${summary}\n\nAlso in this pull request: Adds a cache.` }),
+      }),
+    ).body
+    expect(followUp).toContain('Also in this pull request: Adds a cache.')
+    expect(followUp).not.toContain('gateway.example.invalid')
+  })
+
   it('never edits the description for a partial review', () => {
     const pub = publication(review({ result: gapResult() }), true)
     expect(pub.description).toBeUndefined()

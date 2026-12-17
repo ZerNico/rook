@@ -1561,10 +1561,10 @@ const inference = (
         fail({
           part,
           retry,
-          reason:
-            retry === 'tool'
-              ? 'the model sent invalid tool arguments'
-              : describeError(outcome.failure, input.model.apiKey),
+          reason: retry === 'tool' ? 'the model sent invalid tool arguments' : STOP_TEXT[code],
+          ...(retry === 'tool'
+            ? null
+            : { detail: describeError(outcome.failure, input.model.apiKey) }),
           code,
           error: outcome.failure,
         })
@@ -1628,7 +1628,7 @@ const inference = (
       return yield* Effect.fail(
         new ReviewFailure(
           first
-            ? `No part of the change could be reviewed: ${first.reason}`
+            ? `No part of the change could be reviewed: ${first.detail ?? first.reason}`
             : 'No part of the change could be reviewed.',
         ),
       )

@@ -384,7 +384,17 @@ export function render(
 
   // Target-branch YAML may disable the summary or keep it in the walkthrough.
   // It can never authorize an edit to the author's description by itself.
-  const text = summaryText(result.summary, 1200)
+  // A posted gap names what was missed in Rook's own words. Drop the reviewer's incompleteness
+  // paragraph, which repeats it and may describe an error in more detail than belongs on GitHub.
+  const text = summaryText(
+    gap
+      ? result.summary.replace(
+          /(?:^|\n\n)This review is incomplete\.[\s\S]*?(?=\n\nAlso in this pull request: |$)/,
+          '',
+        )
+      : result.summary,
+    1200,
+  )
   const summary = result.summaryPlacement === 'off' ? '' : text
   // Older results without a recorded placeholder keep the defaults, but never revive an off summary.
   const placeholders = [

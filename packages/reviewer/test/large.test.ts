@@ -353,7 +353,7 @@ describe('large reviews', () => {
     const { input } = await setup(
       script((req, kind) =>
         kind === 'part' && inventoryOf(userText(req)).paths.includes('src/mod1.ts')
-          ? { status: 422, body: { error: { message: 'unprocessable' } } }
+          ? { status: 422, body: { error: { message: 'unprocessable GATEWAY_INTERNAL_DETAIL' } } }
           : undefined,
       ),
       twelve(),
@@ -375,7 +375,13 @@ describe('large reviews', () => {
       ]),
     )
     expect(result.summary).toMatch(
-      /This review is incomplete\. .*1 of \d+ groups could not be reviewed/,
+      /This review is incomplete\. .*1 of \d+ groups could not be reviewed\. The model provider returned an error\./,
+    )
+    // The summary can be posted, so it only uses Rook's own wording. The provider's text stays
+    // in the private per-file reason.
+    expect(result.summary).not.toContain('GATEWAY_INTERNAL_DETAIL')
+    expect(result.skipped.find((s) => s.path === 'src/mod1.ts')?.reason).toContain(
+      'GATEWAY_INTERNAL_DETAIL',
     )
     expect(result.findings.map((f) => [f.path, f.line])).toEqual([['src/mod7.ts', 21]])
   })

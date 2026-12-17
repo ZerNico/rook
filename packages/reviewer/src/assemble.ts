@@ -136,6 +136,8 @@ export interface DonePart {
 export interface FailedPart {
   part: PartFiles
   reason: string
+  /** Raw provider or model text. Shown only in the private per-file reason. */
+  detail?: string
 }
 
 /**
@@ -194,7 +196,7 @@ export const coverageOf = (
   for (const f of failed) {
     for (const file of f.part.files) {
       if (!failedPaths.has(file.path)) {
-        failedPaths.set(file.path, f.reason)
+        failedPaths.set(file.path, f.detail ?? f.reason)
       }
     }
   }
@@ -222,6 +224,7 @@ export const coverageOf = (
 /** Whether the review is complete, and why not as summary notes. */
 export const completion = (o: {
   done: ReadonlyArray<{ stopped: ReviewStopCode | undefined }>
+  /** `reason` is Rook's own wording. Raw provider text never goes into the summary. */
   failed: ReadonlyArray<{ reason: string }>
   coverage: Pick<
     ReviewCoverage,
