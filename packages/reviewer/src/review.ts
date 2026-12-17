@@ -106,6 +106,8 @@ import {
   affordablePrompt,
   adaptivePool,
   adaptiveKeys,
+  admissionTokens,
+  higher,
   sizePass,
   standardPass,
   fairShare,
@@ -298,6 +300,8 @@ interface Talk {
   recovery?: boolean
   /** Without it the planned share is the limit. */
   grant?: Grant
+  /** Called once the conversation actually moves onto a granted ceiling. */
+  granted?: () => void
 }
 
 const makeTalk = (
@@ -306,6 +310,7 @@ const makeTalk = (
   phase: Talk['phase'],
   finalTokens: number,
   grant?: Grant,
+  granted?: () => void,
 ): Talk => ({
   ceiling,
   maxTurns,
@@ -313,12 +318,14 @@ const makeTalk = (
   phase,
   finalTokens,
   ...(grant ? { grant } : null),
+  ...(granted ? { granted } : null),
 })
 
 /** Move a conversation onto a wider ceiling from the shared pool. */
 const widen = (talk: Talk, ceiling: Ceiling) => {
   talk.ceiling = ceiling
   talk.scope.ceiling = ceiling.toolCalls
+  talk.granted?.()
 }
 
 /** Tool rounds this conversation can plan for, as told to the model up front. */
@@ -601,16 +608,39 @@ const structured = <A>(
     )
   })
 
-/** Two answers of one conversation: later text wins, earlier candidates are kept. */
-const mergeAnswers = (earlier: Investigation | undefined, later: Investigation): Investigation =>
-  earlier
-    ? {
-        summary: later.summary.trim() || earlier.summary,
-        notes: later.notes?.length ? later.notes : (earlier.notes ?? []),
-        walkthrough: later.walkthrough.length ? later.walkthrough : earlier.walkthrough,
-        candidates: [...earlier.candidates, ...later.candidates],
-      }
-    : later
+/** The same candidate restated in a later answer: same anchor, or same path and title. */
+const candidateKeys = (c: Candidate) => [
+  `${c.path}\0${c.line}`,
+  `${c.path}\0${c.title
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, ' ')
+    .trim()}`,
+]
+
+/**
+ * Two answers of one conversation: later text wins, earlier candidates are kept and a restated
+ * one is counted once, so it cannot inflate the verification reserve.
+ */
+const mergeAnswers = (earlier: Investigation | undefined, later: Investigation): Investigation => {
+  if (!earlier) {
+    return later
+  }
+  const seen = new Set(earlier.candidates.flatMap(candidateKeys))
+  const added = later.candidates.filter((c) => {
+    const keys = candidateKeys(c)
+    if (keys.some((k) => seen.has(k))) {
+      return false
+    }
+    keys.forEach((k) => seen.add(k))
+    return true
+  })
+  return {
+    summary: later.summary.trim() || earlier.summary,
+    notes: later.notes?.length ? later.notes : (earlier.notes ?? []),
+    walkthrough: later.walkthrough.length ? later.walkthrough : earlier.walkthrough,
+    candidates: [...earlier.candidates, ...added],
+  }
+}
 
 /** The answer of one investigation conversation. */
 interface Investigated {
@@ -1259,13 +1289,18 @@ const inference = (
     const promptOf = (part: Part) =>
       part.whole ? wholeTokens : overhead + Math.ceil(part.bytes / BYTES_PER_TOKEN)
     /**
-     * What a group may use past its own share: the shared pool after the smallest useful run
-     * (one round and an answer) of each group still queued and the verification reserve for
-     * every known and expected candidate.
+     * Once a group reads past its own share, the pool it was measured against stays available
+     * to the groups it left room for, even if its final answer then reports more candidates.
      */
-    const grant =
-      (part: Part): Grant =>
-      (candidates) => {
+    let promised: Ceiling | undefined
+    /**
+     * What a group may use past its own share: the shared pool after exactly what each queued
+     * group needs to be admitted and the verification reserve for every known candidate,
+     * including those this conversation reported so far, and the expected ones.
+     */
+    const grant = (part: Part) => {
+      let offered: Ceiling | undefined
+      const ceiling: Grant = (candidates) => {
         const known = done.reduce((n, d) => n + d.final.candidates.length, 0) + candidates
         const pool = adaptivePool(
           investigationPool,
@@ -1276,18 +1311,32 @@ const inference = (
           lateCandidates(known, done.length + 1, queue.length),
         )
         const later = queue.filter((p) => p !== part)
-        const tokens = later.reduce((n, p) => {
-          const c = costsOf(e, promptOf(p), finalTokens)
-          return n + c.round + c.final
-        }, 0)
+        const tokens = later.reduce(
+          (n, p) =>
+            n +
+            admissionTokens(promptOf(p), e.calibration, {
+              toolTokens: TOOL_TOKENS,
+              finalTokens,
+              maxOutputTokens: ctx.limits.maxOutputTokens,
+            }),
+          0,
+        )
+        offered = pool
         return {
           requests: pool.requests - 2 * later.length,
-          toolCalls: pool.toolCalls - later.length,
+          toolCalls: pool.toolCalls - 2 * later.length,
           tokens: pool.tokens - tokens,
           deadline:
             Math.min(pool.deadline, investigationHardDeadline) - 2 * e.requestMs * later.length,
         }
       }
+      const granted = () => {
+        if (offered) {
+          promised = promised ? higher(promised, offered) : offered
+        }
+      }
+      return { ceiling, granted }
+    }
 
     while (queue.length > 0) {
       const part = queue.shift()
@@ -1355,7 +1404,7 @@ const inference = (
               lateCandidates(found, done.length, queue.length + 1),
             )
           : investigationPool
-        const available = reclaim
+        const offer = reclaim
           ? {
               ...pool,
               requests: Math.max(
@@ -1367,7 +1416,9 @@ const inference = (
               ),
             }
           : pool
-        const left = leftUnder(available, u)
+        // A group that read past its share left room for this one. Honor that room.
+        const honored = promised ? higher(offer, promised) : offer
+        const left = leftUnder(honored, u)
         const code: ReviewStopCode | undefined =
           left.requests < 2
             ? 'requests'
@@ -1438,7 +1489,7 @@ const inference = (
         // A part needs both an investigation and a final answer. A per-part
         // estimate below that minimum wastes the final call on an unreviewed
         // patch. Borrow only enough to start; still respect the shared pool.
-        const fair = fairShare(available, u, queue.length + 1, 2)
+        const fair = fairShare(honored, u, queue.length + 1, 2)
         // A fair slice smaller than even one tool round plus its answer cannot
         // afford an open-ended chat. Plan a read batch and an explicit file-by-file
         // decision instead. Ordinary investigations and true stops remain unchanged.
@@ -1463,7 +1514,7 @@ const inference = (
             toolCalls: Math.max(fair.toolCalls, u.toolCalls + 2),
             deadline: Math.max(fair.deadline, u.now + 2 * costs.requestMs + 50),
           },
-          available,
+          honored,
         )
       }
       run.progress({
@@ -1485,12 +1536,14 @@ const inference = (
             // Trim only the optional map, not trusted guidance or changed lines.
             linkedOutline(links, part.files, ctx.retries >= 2 ? changeOutline(snap, 512) : outline),
           )
+      const offerFor = grant(part)
       const talk = makeTalk(
         ceiling,
         maxTurns,
         'investigating',
         assessmentFiles ? assessmentTokens : finalTokens,
-        grant(part),
+        offerFor.ceiling,
+        offerFor.granted,
       )
       // A repair of a malformed answer may not spend what earlier parts' candidates need.
       const repair = reserveUnder(hard, verificationReserve(budget, found, perCandidateTokens))

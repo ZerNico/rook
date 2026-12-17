@@ -297,9 +297,10 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.findings.map((f) => f.path)).toEqual(['src/mod5.ts'])
     const d = result.diagnostics!
     expect(d.stages.verification.requests).toBeGreaterThanOrEqual(1)
-    // Later parts may reclaim verification headroom, but never what the known
-    // candidate and the minimum expected late candidates need.
-    const held = verificationReserve({ ...defaultBudget, ...TIGHT }, 1 + 2, 0).requests
+    // Later parts may reclaim verification headroom, but never what the expected candidates
+    // need. A part that read past its share was measured before the candidate appeared, and the
+    // room it left for later parts stays theirs. The candidate above was still verified.
+    const held = verificationReserve({ ...defaultBudget, ...TIGHT }, 2, 0).requests
     expect(d.stages.investigation.requests).toBeLessThanOrEqual(16 - held)
     expect(d.stops.every((s) => s.stage === 'investigation')).toBe(true)
   })

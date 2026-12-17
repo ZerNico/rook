@@ -276,6 +276,33 @@ export const PART_SHARES = 3
 export const WHOLE_SHARES = 2
 
 /**
+ * Tokens a group with this initial prompt needs left before it may start: the inverse of
+ * `affordablePrompt`, and never less than two requests over the prompt. Mirrors the admission
+ * check exactly, so a reserve made with it always admits the group.
+ */
+export const admissionTokens = (
+  prompt: number,
+  calibration: number,
+  extra: { toolTokens: number; finalTokens: number; maxOutputTokens: number },
+) => {
+  const output =
+    Math.min(extra.maxOutputTokens, ROUND_OUTPUT) + Math.min(extra.maxOutputTokens, FINAL_OUTPUT)
+  const fixed = extra.toolTokens + INITIAL_GROWTH + extra.finalTokens
+  return Math.max(
+    Math.ceil(2 * calibration * prompt),
+    Math.ceil(calibration * (2 * prompt + fixed)) + output + 128 + Math.ceil(2 * calibration),
+  )
+}
+
+/** Field by field, the higher of two ceilings. */
+export const higher = (a: Ceiling, b: Ceiling): Ceiling => ({
+  requests: Math.max(a.requests, b.requests),
+  toolCalls: Math.max(a.toolCalls, b.toolCalls),
+  tokens: Math.max(a.tokens, b.tokens),
+  deadline: Math.max(a.deadline, b.deadline),
+})
+
+/**
  * Largest estimated initial prompt (system, user content and tools) whose smallest useful run, one
  * tool round and the final answer after it, costs at most `tokens` at the given calibration.
  * Mirrors the round and answer projections used while the conversation runs.

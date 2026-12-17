@@ -413,4 +413,47 @@ describe('second looks seeded with what the first look needed', () => {
     )
     expect(JSON.stringify(result)).not.toContain(injected)
   }, 60_000)
+
+  it('counts a candidate restated in every answer of one conversation once', async () => {
+    const slow = 'src/slow/deep.ts'
+    const base = sequential({ [slow]: 5 })
+    const restated = (req: ChatRequest): ScriptReply => {
+      const reply = base(req)
+      if (
+        !req.response_format ||
+        isVerifier(req) ||
+        !entriesOf(req).some(([, p]) => p === slow) ||
+        typeof reply !== 'object' ||
+        !('content' in reply)
+      ) {
+        return reply
+      }
+      return {
+        content: reply.content.replace(
+          /"candidates":\[[^\]]*\]/,
+          `"candidates":${JSON.stringify([
+            {
+              path: slow,
+              line: 1,
+              title: 'Slow value is wrong',
+              severity: 'minor',
+              trigger: 'Any call.',
+              consequence: 'Wrong value.',
+              explanation: 'It changed.',
+              evidence: [`${slow}:1 sets the value`],
+              suggestion: null,
+            },
+          ])}`,
+        ),
+      }
+    }
+    const { provider, input } = await setup(restated, [slow])
+    const result = await runEffect(reviewWith(input))
+    const answers = provider.requests.filter(
+      (r) => wantsAssessment(r) && entriesOf(r).some(([, p]) => p === slow),
+    )
+    expect(answers.length).toBeGreaterThan(1)
+    expect(result.findings.filter((f) => f.path === slow)).toHaveLength(1)
+    expect(result.rejected.filter((r) => r.reason.startsWith('Duplicate'))).toEqual([])
+  }, 60_000)
 })

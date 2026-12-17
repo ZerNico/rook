@@ -131,6 +131,9 @@ const setup = async (
 }
 
 /** Twelve 30-line modules: too large for one 8k-window request, a few parts when planned. */
+/** Parts that hold src/mod0.ts. */
+const greedy = (req: ChatRequest) => inventoryOf(userText(req)).paths.includes('src/mod0.ts')
+
 const twelve = (marked = 7) => ({
   base: { 'README.md': 'x\n' },
   changes: [
@@ -487,6 +490,59 @@ describe('large reviews', () => {
     expect(coverage.groupsCompleted).toBeLessThan(coverage.groupsPlanned)
     expect(coverage.reviewedLines).toBeLessThan(coverage.changedLines)
     expect(result.complete).toBe(false)
+  })
+
+  it('never lets a group that reads past its share keep a later group from starting', async () => {
+    // The first group keeps finding new code, then reports a batch of candidates only in its
+    // final answer, repeated across answers. Every later group must still start.
+    let reads = 0
+    const { provider, input } = await setup(
+      script((req, kind) => {
+        if (kind !== 'part' || !greedy(req)) {
+          return undefined
+        }
+        if (!req.response_format) {
+          return {
+            toolCalls: [
+              {
+                name: 'readFile',
+                arguments: { path: 'src/mod0.ts', startLine: 1 + (reads++ % 25) },
+              },
+            ],
+          }
+        }
+        const reply = script()(req)
+        if (typeof reply !== 'object' || !('content' in reply)) {
+          return reply
+        }
+        const candidates = Array.from({ length: 6 }, (_, i) => ({
+          path: 'src/mod0.ts',
+          line: i + 2,
+          title: `Value ${i} is wrong`,
+          severity: 'minor',
+          trigger: 'Any call.',
+          consequence: 'Wrong value.',
+          explanation: 'It changed.',
+          evidence: [`src/mod0.ts:${i + 2} changes the value`],
+          suggestion: null,
+        }))
+        return {
+          content: reply.content.replace(
+            /"candidates":\[[^\]]*\]/,
+            `"candidates":${JSON.stringify(candidates)}`,
+          ),
+        }
+      }),
+      twelve(),
+      SMALL,
+    )
+    const budget = { maxRequests: 30, maxToolCalls: 60, maxVerifications: 10 }
+    const result = await runEffect(reviewWith(input, { budget }))
+    expect(provider.requests.length).toBeLessThanOrEqual(budget.maxRequests)
+    expect(reads).toBeGreaterThan(2)
+    expect(result.skipped.map((s) => s.reason)).not.toContainEqual(
+      expect.stringContaining('exhausted before review started'),
+    )
   })
 
   it('cancels a multi-part review in flight', async () => {
