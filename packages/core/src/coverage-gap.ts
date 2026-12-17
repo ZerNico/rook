@@ -5,15 +5,17 @@ import type { ReviewCoverage } from './model-limits'
 
 /**
  * Share of the changed lines an unfinished automatic review must have checked to be posted with
- * a note on its gap, when it has no verified finding. With at least one verified finding the
- * review is posted whatever the share, so the finding is not lost.
+ * a note on its gap, when it has no verified finding. Lines carried forward from an earlier
+ * review do not count: the share is over the lines this run was responsible for. With at least
+ * one verified finding the review is posted whatever the share, so the finding is not lost, as
+ * long as the run checked some of its own lines.
  */
 export const GAP_PUBLISH_SHARE = 0.8
 
 export interface CoverageGap {
   reviewedLines: number
   changedLines: number
-  /** Files with changed lines that earned no coverage, with Rook's own reason. */
+  /** Files that earned no coverage with Rook's own reason. A pure rename has 0 lines. */
   files: Array<{ path: string; lines: number; reason: string }>
   /** Possible issues that could not be verified, so they are not posted. */
   unverified: number
@@ -50,22 +52,31 @@ export function publishableGap(result: GapSource): CoverageGap | undefined {
   ) {
     return undefined
   }
+  const reused = c.reusedLines ?? 0
+  if (!count(reused) || reused > c.reviewedLines) {
+    return undefined
+  }
   const files = result.skipped.flatMap((s) =>
-    s.lines !== undefined && count(s.lines) && s.lines > 0
+    s.lines !== undefined && count(s.lines)
       ? [{ path: s.path, lines: s.lines, reason: s.reason }]
       : [],
   )
   if (files.reduce((n, f) => n + f.lines, 0) !== c.changedLines - c.reviewedLines) {
     return undefined
   }
-  if (result.findings.length === 0 && c.reviewedLines < GAP_PUBLISH_SHARE * c.changedLines) {
+  const unverified =
+    c.unverified ?? result.rejected.filter((r) => r.reason.startsWith('Not verified')).length
+  // A note with nothing to name would only say the review is partial.
+  if (files.length === 0 && unverified === 0) {
     return undefined
   }
-  return {
-    reviewedLines: c.reviewedLines,
-    changedLines: c.changedLines,
-    files,
-    unverified:
-      c.unverified ?? result.rejected.filter((r) => r.reason.startsWith('Not verified')).length,
+  const own = c.changedLines - reused
+  const checked = c.reviewedLines - reused
+  if (own > 0 && checked === 0) {
+    return undefined
   }
+  if (result.findings.length === 0 && checked < GAP_PUBLISH_SHARE * own) {
+    return undefined
+  }
+  return { reviewedLines: c.reviewedLines, changedLines: c.changedLines, files, unverified }
 }

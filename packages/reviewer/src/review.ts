@@ -2012,6 +2012,7 @@ const inference = (
       contextRetries: ctx.retries,
       contextWindowTokens: ctx.limits.contextWindowTokens,
       ...(unverified ? { unverified } : null),
+      ...(reusedLines ? { reusedLines } : null),
     }
     const { complete, notes } = completion({
       done,

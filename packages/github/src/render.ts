@@ -142,7 +142,8 @@ function gapNote(gap: CoverageGap): string {
   const rows = gap.files
     .slice(0, MAX_GAP_FILES)
     .map(
-      (f) => `- ${codeSpan(f.path, 200)} · ${lines(f.lines)} not reviewed. ${gapReason(f.reason)}`,
+      (f) =>
+        `- ${codeSpan(f.path, 200)} · ${f.lines ? `${lines(f.lines)} not reviewed` : 'no changed lines, not reviewed'}. ${gapReason(f.reason)}`,
     )
   if (gap.files.length > MAX_GAP_FILES) {
     const rest = gap.files.slice(MAX_GAP_FILES)

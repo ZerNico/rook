@@ -272,6 +272,23 @@ describe('an unfinished automatic review posted with a gap', () => {
     expect(followUp).not.toContain('gateway.example.invalid')
   })
 
+  it('names a file without changed lines instead of posting an empty list', () => {
+    const r = gapResult({
+      skipped: [
+        {
+          path: 'src/renamed.ts',
+          reason: 'not reviewed: more context was needed and the token budget ran out',
+          lines: 0,
+        },
+      ],
+      coverage: { ...gapResult().coverage!, reviewedLines: 10 },
+    })
+    const { body } = publication(review({ result: r }))
+    expect(body).toContain(
+      '- `src/renamed.ts` · no changed lines, not reviewed. More context was needed and the token budget ran out.',
+    )
+  })
+
   it('never edits the description for a partial review', () => {
     const pub = publication(review({ result: gapResult() }), true)
     expect(pub.description).toBeUndefined()

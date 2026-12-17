@@ -93,4 +93,41 @@ describe('publishableGap', () => {
     )
     expect(gap).toMatchObject({ files: [], unverified: 1, reviewedLines: 1000 })
   })
+
+  it('measures the share over the lines this run was responsible for', () => {
+    // A follow-up push reused 950 unchanged lines and checked none of the 50 new ones.
+    const followUp = result(950)
+    const reused = { ...followUp, coverage: { ...followUp.coverage, reusedLines: 950 } }
+    expect(publishableGap(reused)).toBeUndefined()
+    // Even a verified finding does not make a run that checked no new line postable.
+    expect(publishableGap({ ...reused, findings: [{}] })).toBeUndefined()
+    // 40 of 50 new lines checked is 80% of this run's own work.
+    const most = result(990)
+    expect(
+      publishableGap({ ...most, coverage: { ...most.coverage, reusedLines: 950 } })?.reviewedLines,
+    ).toBe(990)
+  })
+
+  it('names an uncovered file without changed lines, such as a pure rename', () => {
+    const r = result(1000, {
+      skipped: [
+        {
+          path: 'src/renamed.ts',
+          reason: 'not reviewed: more context was needed and the token budget ran out',
+          lines: 0,
+        },
+      ],
+    })
+    expect(publishableGap(r)?.files).toEqual([
+      {
+        path: 'src/renamed.ts',
+        lines: 0,
+        reason: 'not reviewed: more context was needed and the token budget ran out',
+      },
+    ])
+  })
+
+  it('does not post a gap it cannot name at all', () => {
+    expect(publishableGap(result(1000, { skipped: [] }))).toBeUndefined()
+  })
 })

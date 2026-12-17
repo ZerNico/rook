@@ -81,6 +81,8 @@ export const ReviewCoverage = S.Struct({
   contextWindowTokens: count,
   /** Possible issues that could not be verified. Absent on older results. */
   unverified: optionalCount,
+  /** Lines carried forward unchanged from an earlier review, included in both line counts. */
+  reusedLines: optionalCount,
 })
 export const ChangeMap = S.Struct({
   files: count,

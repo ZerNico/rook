@@ -174,6 +174,8 @@ describe('review memory', () => {
       filesCompleted: 4,
       changedLines: 6,
       reviewedLines: 6,
+      // Carried forward from the earlier review, not checked by this run.
+      reusedLines: 1,
     })
     expect(hasCompleteCoverage(value)).toBe(true)
     expect(checkpoint).toMatchObject({ completedFiles: 4, reviewedLines: 6, canContinue: false })
