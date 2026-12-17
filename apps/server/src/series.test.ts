@@ -418,6 +418,67 @@ describe('multi-pass reviews', () => {
     expect(state.published).toHaveLength(1)
   })
 
+  it('posts the finished series once over an automatic review that was posted with a gap', async () => {
+    const { dir, client, running, state } = await ready()
+    await client.patch('/api/repositories/101', { enabled: true, publish: true })
+    twoPasses(state)
+    const plain = state.reviewImpl!
+    let pass = 0
+    // The first pass leaves src/file-2.ts open but found a verified issue, so it is posted with
+    // a gap. The continuation then reviews that file and completes the series.
+    state.reviewImpl = async (input, signal, options) => {
+      const r = await plain(input, signal, options)
+      if (++pass !== 1) {
+        return r
+      }
+      options.onCheckpoint?.({ ...checkpoint(1, 1), totalFiles: 2 })
+      return {
+        ...r,
+        skipped: [
+          {
+            path: 'src/file-2.ts',
+            reason: 'not reviewed: more context was needed and the token budget ran out',
+            lines: 1,
+          },
+        ],
+        coverage: { ...r.coverage!, filesPlanned: 2, changedLines: 2, groupsPlanned: 2 },
+        diagnostics: {
+          stages: {
+            investigation: { requests: 2, toolCalls: 1, inputTokens: 10, outputTokens: 5 },
+            synthesis: { requests: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0 },
+            verification: { requests: 1, toolCalls: 0, inputTokens: 5, outputTokens: 2 },
+          },
+          stops: [{ stage: 'investigation', code: 'needs-context' }],
+        },
+      }
+    }
+    await Effect.runPromise(running.rook.pollOnce)
+    await drain(running)
+    const [parent] = (await client.get('/api/snapshot')).json.reviews
+    expect(parent).toMatchObject({ phase: 'incomplete', preview: false })
+    expect(state.published).toHaveLength(1)
+    expect(state.published[0].result?.complete).toBe(false)
+
+    const child = await client.post(`/api/reviews/${parent.id}/continue`)
+    expect(child.status).toBe(200)
+    await drain(running)
+    const done = await get(client, child.json.id)
+    expect(done).toMatchObject({ phase: 'completed', preview: false })
+    expect(done.activity.at(-1).message).toBe('Published')
+    // The complete series replaces the partial post through the same publisher.
+    expect(state.published).toHaveLength(2)
+    expect(state.published[1].result?.complete).toBe(true)
+    expect(state.published[1].result?.findings).toHaveLength(2)
+    expect((await client.get(`/api/reviews/${child.json.id}/publication`)).status).toBe(200)
+
+    // Nothing is posted again after a restart.
+    const again = await restart(dir, running, state)
+    await drain(again.running)
+    await Effect.runPromise(again.running.rook.pollOnce)
+    await drain(again.running)
+    expect(state.published).toHaveLength(2)
+  })
+
   it.each([
     ['private automatic review', { enabled: true, publish: false }, undefined],
     [

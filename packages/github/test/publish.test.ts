@@ -489,6 +489,27 @@ describe('publish: an unfinished review with a gap', () => {
     expect(fake.writes()).toHaveLength(0)
   })
 
+  it('replaces a partial post with the finished review, never a second summary', async () => {
+    const { api, fake } = setup(world())
+    await api.publish(CONFIG, REPO, review({ result: gapResult() }))
+    expect(fake.issueComments[0].body).toContain('**Partial review.**')
+    const finished = review({
+      id: 'run_2',
+      preview: true,
+      result: result({ findings: [finding()] }),
+    })
+    await api.publishOnce(CONFIG, { ...REPO, enabled: false, publish: false }, finished, {
+      plan: api.publication(finished),
+      onWrite: () => undefined,
+    })
+    expect(fake.writes().map((c) => c.route)).toEqual([POST_COMMENT, POST_REVIEW, PATCH_COMMENT])
+    expect(fake.issueComments).toHaveLength(1)
+    expect(fake.issueComments[0].body).toBe(api.publication(finished).body.trimEnd())
+    expect(fake.issueComments[0].body).not.toContain('Partial review')
+    // The finding posted inline with the gap is not posted twice.
+    expect(fake.reviewComments).toHaveLength(1)
+  })
+
   it('keeps one-time manual publication for complete reviews only', async () => {
     const { api, fake } = setup(world())
     const saved = review({ preview: true, result: gapResult() })

@@ -22,6 +22,7 @@ import {
   MAX_PUBLICATION_BYTES,
   MAX_PUBLICATION_PASSES,
   planDigest,
+  postedWithGap,
   publishable,
   seriesPublication,
 } from './publication'
@@ -1166,7 +1167,8 @@ export const makeRook = (deps: RookDeps) => {
         !root.parentId &&
         root.trigger !== 'manual' &&
         !root.preview &&
-        root.publication === 'none' &&
+        // A root posted with a gap is completed by its series, which replaces that post.
+        (root.publication === 'none' || postedWithGap(root)) &&
         root.headSha === row.headSha &&
         root.baseSha === row.baseSha &&
         !row.cancelRequested &&

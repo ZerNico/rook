@@ -1,7 +1,13 @@
 // Publishing a saved series is a projection, never a rewrite of any pass's
 // findings, coverage, cost or private checkpoint. Only follow parent IDs.
 import { createHash } from 'node:crypto'
-import { hasCompleteCoverage, mergeNotes, parseNotes, renderNotes } from '@rook/core'
+import {
+  hasCompleteCoverage,
+  mergeNotes,
+  parseNotes,
+  publishableGap,
+  renderNotes,
+} from '@rook/core'
 import type { Publication, ReleaseNote, Repository, Review, ReviewResult } from '@rook/core'
 import type { ReviewRow } from './db/store'
 
@@ -13,6 +19,20 @@ export const publishable = (r: Review) =>
   !r.pr.draft &&
   r.result !== undefined &&
   hasCompleteCoverage(r.result)
+
+/**
+ * An automatic review that was posted with a gap. Its continued series may still post once it
+ * completes, replacing the partial post.
+ */
+export const postedWithGap = (
+  row: Pick<ReviewRow, 'trigger' | 'preview' | 'phase' | 'publication' | 'result'>,
+) =>
+  row.trigger !== 'manual' &&
+  !row.preview &&
+  row.phase === 'incomplete' &&
+  row.publication === 'published' &&
+  row.result !== null &&
+  publishableGap(row.result) !== undefined
 
 /** Bind confirmation to the exact generated content, account, installation and revision. */
 export const planDigest = (r: Review, repo: Repository, hostIdentity: string, plan: Publication) =>
@@ -110,7 +130,9 @@ export function seriesPublication(
       row.cancelRequested ||
       (index > 0 && (!row.preview || row.trigger !== 'manual')) ||
       (row.id !== last.id &&
-        (row.phase !== 'incomplete' || r.complete || row.publication !== 'none')) ||
+        (row.phase !== 'incomplete' ||
+          r.complete ||
+          (row.publication !== 'none' && !(index === 0 && postedWithGap(row))))) ||
       s.priorFindings !== findingsCount ||
       s.completedFiles < files ||
       s.completedFiles > s.totalFiles ||
