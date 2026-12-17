@@ -1,4 +1,4 @@
-# Your first private review
+# Set up Rook
 
 After you [install Rook](installation.md) and create the administrator, Rook opens `/welcome`. You can skip any step. To pick up at the first unfinished step, choose **Set up Rook** in the empty inbox or **Settings → General → Run setup again**. An existing installation with an App and a model won't redirect you to setup.
 
@@ -42,4 +42,4 @@ Choose **New review**, select the repository, an open pull request and a model, 
 
 Check the pinned revision, file exclusions and skipped lines. Read the findings beside the diff, then open **GitHub preview** to inspect the proposed summary, walkthrough and comments. Viewing a saved result doesn't call the model.
 
-Next: [Read a review](reviews.md), [publish a saved review](github-experience.md#publish-one-review) or [set up automation](automation.md).
+Next: [Read a review](reviews.md), [publish a saved review](publishing.md#publish-one-review) or [set up automation](automation.md).

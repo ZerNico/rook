@@ -2,7 +2,7 @@
 
 Run a Rook review on a local Git repository without a server, a database or GitHub credentials. The CLI never writes to GitHub. It runs the same review operation as the server (`@rook/reviewer`).
 
-A live review sends selected code and guidance to your endpoint. Use `--context-only` to inspect the numbered change inventory, policy and effective context settings without inference. This inventory can span several model calls and doesn't include later tool results. Only use repositories whose on-disk Git configuration you trust. See [security and privacy](../../docs/security.md) and [local development](../../docs/development.md) for prerequisites.
+A live review sends selected code and guidance to your endpoint. Use `--context-only` to inspect the numbered change inventory, policy and effective context settings without inference. This inventory can span several model calls and doesn't include later tool results. Only use repositories whose on-disk Git configuration you trust. See [security and privacy](../../docs/security.md) and [local development](../../docs/contributing/development.md) for prerequisites.
 
 ## Usage
 

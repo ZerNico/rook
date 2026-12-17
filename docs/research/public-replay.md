@@ -76,7 +76,7 @@ The subtitle review reports a possible double-centering jump during a drag in a 
 
 ## Reproduction
 
-The [manual runner](../benchmarks/public.ts) pins all commit IDs and original GitHub comment end lines. It fetches each public head into an isolated temporary bare Git repository. It checks the merge base, filters the inventory and exercises both added-line parsers. It never checks out or executes the repository. Neither the reference lines, review comments, PR descriptions nor later changes are supplied to the model. The public Git network is required even for preflight. This is intentionally not part of CI.
+The [manual runner](../../benchmarks/public.ts) pins all commit IDs and original GitHub comment end lines. It fetches each public head into an isolated temporary bare Git repository. It checks the merge base, filters the inventory and exercises both added-line parsers. It never checks out or executes the repository. Neither the reference lines, review comments, PR descriptions nor later changes are supplied to the model. The public Git network is required even for preflight. This is intentionally not part of CI.
 
 ```sh
 pnpm exec vpx ./benchmarks/public.ts

@@ -106,4 +106,4 @@ These variables don't configure the running server. The [CLI](../apps/cli/README
 | `ROOK_BUILD_CHANNEL` | `dev` | Public web build metadata, also accepts `edge` or `release` |
 | `ROOK_BUILD_REPOSITORY` | Empty | Public source repository for the build |
 | `ROOK_BUILD_REVISION` | Git `HEAD` if available, otherwise empty | Public build revision |
-| `ROOK_RELEASES` | Unset | Repository Actions variable. Only `true` enables the [release pipeline](releasing.md). |
+| `ROOK_RELEASES` | Unset | Repository Actions variable. Only `true` enables the [release pipeline](contributing/releasing.md). |

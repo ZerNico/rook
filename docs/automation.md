@@ -8,11 +8,11 @@ Turn on automatic reviews under **Repositories**. Rook follows pull requests **o
 | --- | --- | --- |
 | Manual only | You start a review in Rook | Nothing unless you publish a completed review |
 | Automatic · Private | Eligible PRs, pushes and maintainer commands | Nothing unless you publish a completed review |
-| Automatic · Publish to GitHub | Same triggers as private automation | [Progress and results](github-experience.md), including qualifying partial reviews |
+| Automatic · Publish to GitHub | Same triggers as private automation | [Progress and results](publishing.md), including qualifying partial reviews |
 
 For posting, grant the App **Pull requests: Read and write**, approve the installation change and confirm the publishing mode. No workflow runner, build or initial manual review is required. Keep untrusted contributions manual. Drafts and forks can only be reviewed privately from Rook.
 
-**Settings → Review defaults** sets the mode and summary placement for repositories Rook discovers in the future. The initial defaults are **Manual only** and **PR description**. [Setup](first-review.md) changes the mode to automatic private for **Read only** or automatic publishing for **Post reviews**. Check these settings before adding more repositories. A sync preserves existing choices.
+**Settings → Review defaults** sets the mode and summary placement for repositories Rook discovers in the future. The initial defaults are **Manual only** and **PR description**. [Setup](setup.md) changes the mode to automatic private for **Read only** or automatic publishing for **Post reviews**. Check these settings before adding more repositories. A sync preserves existing choices.
 
 For an automatic default, the cutoff is the time Rook discovers the repository. It survives restarts and switches between the two automatic modes. **Manual only** clears posting. Enabling automation again sets a new cutoff. Repositories enabled before Rook started recording cutoffs keep following existing PRs until you disable and re-enable them.
 
@@ -37,7 +37,7 @@ Under **Repositories → Skip pull requests**, enter author logins or title keyw
 
 Logins match exactly, including case. Title keywords ignore case. If the first or last character is a letter, digit or underscore, that edge must fall on a word boundary. For example, `WIP` matches `WIP: search` but not `swipe`. A match in either your lists or the supported repository lists skips the PR. Your lists work with both YAML versions.
 
-To skip a single PR, put `@rook ignore` or `@coderabbitai ignore` on its own line in the **PR description**, outside code. Remove the line to allow reviews again on the next push. Rook checks the description for eligibility but doesn't store it with the review, display it or send it to the model. The publisher separately checks the live description for [summary placement](github-experience.md#summary-placement).
+To skip a single PR, put `@rook ignore` or `@coderabbitai ignore` on its own line in the **PR description**, outside code. Remove the line to allow reviews again on the next push. Rook checks the description for eligibility but doesn't store it with the review, display it or send it to the model. The publisher separately checks the live description for [summary placement](publishing.md#summary-placement).
 
 Manual reviews and authorized review commands still work on skipped PRs. A label change can make a PR eligible, but doesn't rerun a head Rook has already reviewed for that target.
 

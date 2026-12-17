@@ -4,13 +4,13 @@ Rook is one deployable application with three entry points and four libraries. A
 
 | Package | Owns | Internal dependencies |
 | --- | --- | --- |
-| [`apps/server`](../apps/server/README.md) | Application lifetime, HTTP handlers, authentication, SQLite, polling, review queue and publication decisions | `api`, `core`, `github`, `reviewer` |
-| [`apps/web`](../apps/web/README.md) | React screens, TanStack Router and Query, live subscriptions | `api`, `core` |
-| [`apps/cli`](../apps/cli/README.md) | Local review, config inspection and provider checks without a running server | `reviewer`, `core` |
+| [`apps/server`](../../apps/server/README.md) | Application lifetime, HTTP handlers, authentication, SQLite, polling, review queue and publication decisions | `api`, `core`, `github`, `reviewer` |
+| [`apps/web`](../../apps/web/README.md) | React screens, TanStack Router and Query, live subscriptions | `api`, `core` |
+| [`apps/cli`](../../apps/cli/README.md) | Local review, config inspection and provider checks without a running server | `reviewer`, `core` |
 | `packages/core` | Shared domain data, model-limit resolution, coverage checks and walkthrough grouping | None |
 | `packages/api` | HTTP methods, paths, request and response schemas, error status mapping, stream frames and OpenAPI export | `core` |
 | `packages/reviewer` | Trusted repository policy, read-only snapshot tools, model calls, verification and budgets | `core` |
-| [`packages/github`](../packages/github/README.md) | App installation credentials, snapshot acquisition, PR eligibility, rendering and idempotent publishing | `core` |
+| [`packages/github`](../../packages/github/README.md) | App installation credentials, snapshot acquisition, PR eligibility, rendering and idempotent publishing | `core` |
 
 ## Why keep core small?
 

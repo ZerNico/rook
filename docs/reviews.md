@@ -8,7 +8,7 @@ The inbox groups reviews by repository and pull request. Open a PR to see the re
 
 A finding names the changed line, the failure it can cause and the code that supports it. For example, a lookup may now return `null` while an unchanged caller still reads a property from the result. Use **View in diff** to see the change in context.
 
-Rook checks candidate locations and sends each remaining claim to a fresh model conversation for verification. A verified finding is a judgment about the code, not a failing test. The model never runs the project. **Activity** shows the work Rook did, not private reasoning. **GitHub preview** shows the proposed [public output](github-experience.md).
+Rook checks candidate locations and sends each remaining claim to a fresh model conversation for verification. A verified finding is a judgment about the code, not a failing test. The model never runs the project. **Activity** shows the work Rook did, not private reasoning. **GitHub preview** shows the proposed [public output](publishing.md).
 
 Use `/` to search the inbox, `J` and `K` to move between reviews, and `Z` for focus mode. In the diff, use `F` to search paths, `{` and `}` to move between files, and `[` and `]` to move between findings. Press `?` for shortcuts.
 
@@ -28,7 +28,7 @@ Choose **Continue review**, then **Start another pass** to resume at the same re
 - **Review history → This pass** shows just that pass. Activity and usage always belong to one pass.
 - **Start over** starts a new private review from the beginning. Older reviews without a checkpoint must start over once. A changed provider or access policy can also require a fresh start.
 
-A continuation sends no live progress to GitHub. If the original review was automatic with posting enabled, Rook publishes the **completed series** once, provided posting is still on, the revision is current and the publication checks pass. This can replace a [partial review](github-experience.md#partial-reviews). Other continuations stay private. The completed GitHub preview includes findings from all passes.
+A continuation sends no live progress to GitHub. If the original review was automatic with posting enabled, Rook publishes the **completed series** once, provided posting is still on, the revision is current and the publication checks pass. This can replace a [partial review](publishing.md#partial-reviews). Other continuations stay private. The completed GitHub preview includes findings from all passes.
 
 ## Compare pushes
 

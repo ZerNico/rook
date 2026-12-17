@@ -26,13 +26,13 @@ docker compose up --build -d
 docker compose exec rook cat /data/setup-token
 ```
 
-To run without Docker, see [Run a production build from source](development.md#run-a-production-build-from-source).
+To run without Docker, see [Run a production build from source](contributing/development.md#run-a-production-build-from-source).
 
 ## Create the administrator
 
 Open <http://127.0.0.1:3000>. Enter the one-time setup token, choose a username and set a password of 12 to 256 characters. The token grants setup access. Don't paste it into a ticket or chat. While setup is pending, the startup log shows the command to retrieve it, never its value. Rook removes the file once setup succeeds.
 
-Rook opens [the four-step setup at `/welcome`](first-review.md) to connect GitHub, choose repositories and add a model. Start with a read-only App and one test repository.
+Rook opens [the four-step setup at `/welcome`](setup.md) to connect GitHub, choose repositories and add a model. Start with a read-only App and one test repository.
 
 ## Network and storage
 

@@ -15,7 +15,7 @@ Rook runs in one container with one persistent volume. It polls GitHub every 30 
 
 ## Quick start
 
-You need Docker with Compose v2 or newer and an OpenAI-compatible Chat Completions endpoint that supports tools and structured output.
+You need Docker with Compose v2 or newer and an OpenAI-compatible Chat Completions endpoint that supports tools and structured output. A private review sends selected code to that endpoint but posts nothing to GitHub. Your provider may charge for it.
 
 Download **`compose.yaml`** from the [latest release](https://github.com/ZerNico/rook/releases/latest) into a new directory. The file in the source checkout [builds the image locally](docs/installation.md#build-the-image-locally) instead.
 
@@ -27,32 +27,15 @@ docker compose up -d
 docker compose exec rook cat /data/setup-token
 ```
 
-Open <http://127.0.0.1:3000> and use the one-time token to create the administrator. Keep the token private.
-
-Rook opens [setup](docs/first-review.md) at `/welcome`. To try one review privately:
-
-1. Choose **Read only** and create a GitHub App.
-2. Install it on one repository and set that repository to **Manual only**.
-3. Connect your model and finish setup.
-4. Choose **New review**, select an open pull request and a model, then choose **Start private review**.
-
-A private review sends selected code to your model endpoint but posts nothing to GitHub. Your provider may charge for the review.
+Keep the one-time token private. Open <http://127.0.0.1:3000>, use the token to create the administrator, then follow [setup](docs/setup.md).
 
 ## Documentation
 
-[Browse all documentation](docs/README.md) or start with one of these guides:
-
-- [Install, back up and upgrade Rook](docs/installation.md)
-- [Read a review and continue unfinished work](docs/reviews.md)
-- [Set up automatic reviews and webhooks](docs/automation.md)
-- [Preview and publish on GitHub](docs/github-experience.md)
-- [Configure the server and review limits](docs/configuration.md)
-- [Use CodeRabbit settings and review commands](docs/coderabbit-config.md)
-- [Review local commits with the CLI](apps/cli/README.md)
+[Read the documentation](docs/README.md) or go straight to [Installation](docs/installation.md) or [Security](docs/security.md).
 
 ## Contributing
 
-See [Contributing](CONTRIBUTING.md) for how to propose a change and the [development guide](docs/development.md) to run Rook from source.
+See [Contributing](CONTRIBUTING.md) for how to propose a change and the [development guide](docs/contributing/development.md) to run Rook from source.
 
 ## Security
 

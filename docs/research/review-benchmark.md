@@ -1,6 +1,6 @@
 # Rook live review benchmarks
 
-These are historical runs on paired synthetic repositories. Each pair uses the same patch with different surrounding code. The [evaluation suite](../evals/README.md) describes the current fixtures and how to run them.
+These are historical runs on paired synthetic repositories. Each pair uses the same patch with different surrounding code. The [evaluation suite](../../evals/README.md) describes the current fixtures and how to run them.
 
 ## Suite v2 · 2026-12-13
 
@@ -8,11 +8,11 @@ These are historical runs on paired synthetic repositories. Each pair uses the s
 
 The unsupported-locale fallback regression was missed. The workspace control was flagged again for orphaned defaults when creation fails. The revised control makes those entries unreachable via `readWorkspace`, but still stores them. The finding is counted against the original v2 labels, not adjudicated away. Development titles were checked separately. Held-out results are anchor-based, not a human assessment of the explanation.
 
-Median 23.12 s, nearest-rank p95 38.93 s, 533,918 input and 55,185 output tokens, 153 tool calls. Cases were run sequentially alongside a separate [public replay](public-replay.md). The suite and prompts changed together, so these numbers do not isolate an improvement over v1. Neither synthetic run tests large-window recovery. See [large reviews](large-reviews.md).
+Median 23.12 s, nearest-rank p95 38.93 s, 533,918 input and 55,185 output tokens, 153 tool calls. Cases were run sequentially alongside a separate [public replay](public-replay.md). The suite and prompts changed together, so these numbers do not isolate an improvement over v1. Neither synthetic run tests large-window recovery. See [large reviews](../large-reviews.md).
 
 ## First live review benchmark · suite v1 · 2026-12-13
 
-These are the original **v1** results, not scores for the current model prompts or suite. [Suite v2](../evals/README.md) revises four pairs, moves the inspected workspace case to development and adds a fresh cache-key holdout. Do not compare v2 scores to this baseline as if the inputs were unchanged.
+These are the original **v1** results, not scores for the current model prompts or suite. [Suite v2](../../evals/README.md) revises four pairs, moves the inspected workspace case to development and adds a fresh cache-key holdout. Do not compare v2 scores to this baseline as if the inputs were unchanged.
 
 **8 of 12 pairs resolved.** One live pass with the operator-selected OpenAI-compatible endpoint, using Rook’s default investigation and separate verification passes. No real repository contents, no GitHub writes. Endpoint and model identifiers are omitted. This is a baseline for this configuration, not a general measure of code review quality.
 

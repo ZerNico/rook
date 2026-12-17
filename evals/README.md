@@ -8,7 +8,7 @@ Paired regression/clean cases on synthetic Git histories, a deterministic offlin
 
 | Use | What | Meaningful for model quality? |
 | --- | --- | --- |
-| **Quality measurement** | The 13 pairs in `pairs/` (26 cases), run with `--live` against a real endpoint. | Yes, once calibrated. They are designed for it: realistic small changes, neutral titles, no labels in any path, text or commit message, and tests that enforce those properties. The [first live run](../docs/review-benchmark.md) scored suite version 1; see [Suite versions](#suite-versions) before comparing anything to it. Treat results as exploratory, not calibrated. |
+| **Quality measurement** | The 13 pairs in `pairs/` (26 cases), run with `--live` against a real endpoint. | Yes, once calibrated. They are designed for it: realistic small changes, neutral titles, no labels in any path, text or commit message, and tests that enforce those properties. The [first live run](../docs/research/review-benchmark.md) scored suite version 1. See [Suite versions](#suite-versions) before comparing anything to it. Treat results as exploratory, not calibrated. |
 | **Scripted pipeline check** | The same 26 cases with the offline stand-in (`pnpm exec vpx ./evals/run.ts`, `evals.test.ts`). | **No.** It shows that tools, policy, validation, verification, scoring and replay work end to end and that the pairs are well formed. The stand-in is hand-written to recognize exactly these bug shapes. A pass says nothing about any model. |
 | **Scripted pipeline scenarios** | `scenarios.ts` (`--scenarios`). Fixed, deliberately misbehaving models: invented anchors, duplicates, wrong anchors, verifier rejections, a model that never stops, a provider outage. | **No**, and they refuse `--live`. They exist to test the scorer and the review pipeline's validation, not any reviewer. |
 
@@ -129,7 +129,7 @@ Scores are comparable only within one suite version. `suite.ts` holds the versio
 - `locale-fallback` and `receipt-retry`: a note in the repository, identical in both halves and before and after the change, states which callers must not fail on a tag and the mail service's de-duplication contract. The notes contain no labels and do not say which half is which.
 - Added held-out `cache-key`, a bug class no other pair covers, written independently of the version 1 failures. `undefined-flag`, `archive-route` and `paginate` are byte for byte unchanged (digests are pinned in the tests).
 
-**The scores in the [first benchmark](../docs/review-benchmark.md) belong to version 1 and are not results for version 2.** Those pairs, labels and one held-out pair no longer exist as they were. A version 2 number needs a new live run; do not average, subtract or chart across versions. The offline stand-in is unaffected by this: it measures nothing about a model in either version.
+**The scores in the [first benchmark](../docs/research/review-benchmark.md) belong to version 1 and are not results for version 2.** Those pairs, labels and one held-out pair no longer exist as they were. Use a separate live run for version 2. Do not average, subtract or chart across versions. The offline stand-in is unaffected by this: it measures nothing about a model in either version.
 
 ## Limitations
 

@@ -5,7 +5,7 @@ review picker, an inbox and a live review workspace. React 19, Vite+ 1.10, TanSt
 (file routes) and Query, Tailwind 4, Lucide, and shadcn's `ui-sdk-nova` style on `@ui-sdk/react` +
 `@ui-sdk/core` (no Base UI, Radix or Vercel AI SDK).
 
-See [local development](../../docs/development.md) for the shared server and [reading a review](../../docs/reviews.md) for inbox, keyboard and diff navigation.
+See [local development](../../docs/contributing/development.md) for the shared server and [reading a review](../../docs/reviews.md) for inbox, keyboard and diff navigation.
 
 ## Commands
 
@@ -24,13 +24,13 @@ pnpm exec vp test run apps/web     # from the repo root (jsdom is selected per t
 - `/reviews` is a grouped inbox: Needs attention, Reviewing, Done. On wide screens the first match opens beside the list. `/reviews/$id` selects a specific review. On phones selection replaces the list.
 - `/repositories/$repoId/reviews` is the searchable paged history of all runs. Unlike the inbox, this view is not limited to 200 records. The review header links back to the filtered archive.
 - `/new` is a route-backed private review dialog. Repositories, Providers and Settings are full pages. The theme, review filter and provider/repository pickers use UI SDK Select. Appearance and landscape preferences stay in the browser. Artwork is local. The browser requests GitHub photos only from the authenticated same-origin proxy.
-- Repository modes and [progress controls](../../docs/github-experience.md#live-progress) are independent. `setRepositoryProgress` always saves both switches. Missing `progressChecks` and `progressComment` values mean on. The posting confirmation restates the current choices. Only the server can authorize a write.
+- Repository modes and [progress controls](../../docs/publishing.md#live-progress) are independent. `setRepositoryProgress` always saves both switches. Missing `progressChecks` and `progressComment` values mean on. The posting confirmation restates the current choices. Only the server can authorize a write.
 - `src/lib`: API client, Query options and mutations, SSE handling, and pure view-models
   (`timeline.ts`, `diff.ts`, `review.ts`, `markdown.tsx`). The timeline components render
   `buildTimeline(review)`, never raw activity rows.
 - `src/components`: review workspace (timeline, findings, diff, GitHub preview), list, shell.
   `components/ui` holds the UI SDK primitive wrappers generated from the `ui-sdk-nova` registry.
-- [`/welcome`](../../docs/first-review.md) accepts an optional step such as `?step=model`. Otherwise `resumeStep` uses the connection, repository and provider counts. Step 1 saves repository defaults and submits the manifest with `returnTo: 'welcome'`. `appAccessList` from `@rook/core` shares permission definitions with the manifest. Step 2 syncs when the tab regains focus after installation. Step 3 saves the profile on **Save and test** or **Continue**.
+- [`/welcome`](../../docs/setup.md) accepts an optional step such as `?step=model`. Otherwise `resumeStep` uses the connection, repository and provider counts. Step 1 saves repository defaults and submits the manifest with `returnTo: 'welcome'`. `appAccessList` from `@rook/core` shares permission definitions with the manifest. Step 2 syncs when the tab regains focus after installation. Step 3 saves the profile on **Save and test** or **Continue**.
 
 ## Contract notes
 
@@ -55,7 +55,7 @@ Follow-up details show earlier findings separately from new verified issues. An 
 
 **Review history** uses the latest snapshot plus the open run if it is older. Active attempts take priority in the inbox. The server decides whether a saved incomplete result can [continue](../../docs/reviews.md#continue-an-incomplete-review). To show **Whole review**, the browser walks authenticated previous-pass links, checks both revisions, joins patches by file and original line coordinates, and validates counts against the ledger. It shows a line denominator only when a full first capture or the final ledger establishes one. Missing or inconsistent history leaves an explicit pass-only fallback.
 
-**Publish to GitHub** confirms an exact server-generated plan, not arbitrary Markdown. Cancel sends nothing. Only the server can authorize a one-time publication and the mutation never retries automatically. See [GitHub output](../../docs/github-experience.md).
+**Publish to GitHub** confirms an exact server-generated plan, not arbitrary Markdown. Cancel sends nothing. Only the server can authorize a one-time publication and the mutation never retries automatically. See [GitHub output](../../docs/publishing.md).
 
 **Providers** lists one row per provider: name, the default badge, model and endpoint host, with Test and Edit. The overflow menu contains Make default and Delete. A missing API key is normal, since local endpoints often need none. The server does not store test results, so the row shows a result with its time only after a test ran in this tab, and only while the endpoint and model match what was tested. Add provider offers the same endpoint presets as the setup wizard.
 

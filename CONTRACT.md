@@ -74,7 +74,7 @@ function review(input:ReviewInput): Effect.Effect<ReviewResult, Error> // no R, 
 function testProvider(config: ModelConfig): Effect.Effect<ProviderCheck[],Error>
 ```
 
-[CodeHost<Connection>](packages/core/src/code-host.ts) owns the complete provider contract. [The server registry](apps/server/src/hosts.ts) scopes IDs to trusted host instances and adapts authenticated operations. The GitHub adapter below implements this with Octokit; server lifetimes and durable delivery use Effect. See [code hosts](docs/code-hosts.md).
+[CodeHost<Connection>](packages/core/src/code-host.ts) owns the complete provider contract. [The server registry](apps/server/src/hosts.ts) scopes IDs to trusted host instances and adapts authenticated operations. The GitHub adapter below implements this with Octokit. The server uses Effect to manage lifetimes and durable delivery. See [code hosts](docs/contributing/code-hosts.md).
 
 ```ts
 interface AppConfig {appId:string;privateKey:string}

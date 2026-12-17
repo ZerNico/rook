@@ -5,7 +5,7 @@ Rook is a single-operator service. **Private** means Rook doesn't post to GitHub
 ## What leaves the instance
 
 - **Model provider:** Rook sends the selected diff, applicable guidance, review context such as the PR title and the results of permitted tool calls. The provider may retain logs. Treat those logs, credentials and repository content as sensitive. The PR description isn't model input.
-- **GitHub:** Rook uses a GitHub App to read repository and PR data. Only the publisher can post reviews. [Public output](github-experience.md) can include findings, comments, checks and edits to the PR description. Start with a read-only App installed on selected repositories and inspect a private preview before allowing writes.
+- **GitHub:** Rook uses a GitHub App to read repository and PR data. Only the publisher can post reviews. [Public output](publishing.md) can include findings, comments, checks and edits to the PR description. Start with a read-only App installed on selected repositories and inspect a private preview before allowing writes.
 - **Author pictures:** The browser requests photos from Rook. Rook requests them from `avatars.githubusercontent.com` by numeric ID without forwarding browser cookies or reviewer credentials. Missing pictures fall back to initials.
 
 Rook has no telemetry, license server or hosted account requirement. The update link opens GitHub only when you click it.

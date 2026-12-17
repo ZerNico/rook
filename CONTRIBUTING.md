@@ -1,6 +1,6 @@
 # Contributing to Rook
 
-Rook is a single-operator, self-hosted GitHub reviewer. Favor one process, one persistent volume, a private preview and a quiet, accessible review workspace. Read [AGENTS.md](AGENTS.md) for boundaries, [the workspace guide](docs/workspace.md) for package ownership and [CONTRACT.md](CONTRACT.md) for interfaces. The plan is not a list of shipped features.
+Rook is a single-operator, self-hosted GitHub reviewer. Favor one process, one persistent volume, a private preview and a quiet, accessible review workspace. Read [AGENTS.md](AGENTS.md) for boundaries, [the workspace guide](docs/contributing/workspace.md) for package ownership and [CONTRACT.md](CONTRACT.md) for interfaces. The plan is not a list of shipped features.
 
 ## Local development
 
@@ -25,6 +25,6 @@ pnpm exec playwright install chromium --only-shell
 pnpm test:e2e
 ```
 
-With Chrome installed you can use `PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e`. For packaging changes also run the [release checks](docs/releasing.md). Use the local Vite+ binary for focused tests, lint and formatting. No global Vite installation is needed.
+With Chrome installed you can use `PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e`. For packaging changes also run the [release checks](docs/contributing/releasing.md). Use the local Vite+ binary for focused tests, lint and formatting. No global Vite installation is needed.
 
 Contributions are provided under [AGPL-3.0-only](LICENSE). Keep third-party attributions and identify any new assets and their licenses.

@@ -88,7 +88,7 @@ Rook also reads `.coderabbit/instructions/**/*.md` documents, excluding `README.
 | `reviews.high_level_summary_placeholder` | `reviews.output.summary.placeholder` |
 | `reviews.high_level_summary_instructions` | `reviews.output.summary.instructions` |
 
-The placeholder defaults to `@coderabbitai summary`. Set a custom one-line value of at most 100 characters to replace it. `@rook summary` still works. A placeholder can request a summary even when YAML disables it, unless restricted to the walkthrough. **Only the operator can authorize PR edits.** See [summary placement](github-experience.md#summary-placement).
+The placeholder defaults to `@coderabbitai summary`. Set a custom one-line value of at most 100 characters to replace it. `@rook summary` still works. A placeholder can request a summary even when YAML disables it, unless restricted to the walkthrough. **Only the operator can authorize PR edits.** See [summary placement](publishing.md#summary-placement).
 
 Summary instructions replace grouped release notes with the requested format. Rook truncates them at 2,000 characters with a warning. They apply to the summary, not review rules, findings or the structured response format.
 
@@ -114,7 +114,7 @@ budget:
 
 ## Check the effective policy
 
-Run this from a [source checkout](development.md) to inspect a local target revision without inference:
+Run this from a [source checkout](contributing/development.md) to inspect a local target revision without inference:
 
 ```sh
 pnpm rook config explain -C ~/src/project --rev main --path src/generated/client.ts
