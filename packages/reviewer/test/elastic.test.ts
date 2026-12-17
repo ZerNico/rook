@@ -372,7 +372,8 @@ describe('second looks seeded with what the first look needed', () => {
   it.each([
     ['an excluded path', { kind: 'path', target: 'secrets/keys.ts' }],
     ['a path that climbs out of the repository', { kind: 'path', target: '../secrets/keys.ts' }],
-    ['a symbol that does not exist', { kind: 'symbol', target: 'noSuchSymbolAnywhere' }],
+    ['an excluded path with a line range', { kind: 'path', target: 'secrets/keys.ts:1-5' }],
+    ['a path that exists in neither revision', { kind: 'path', target: 'src/nowhere/gone.ts' }],
   ])(
     'ends at once with context unavailable for %s',
     async (_, need) => {
@@ -397,6 +398,41 @@ describe('second looks seeded with what the first look needed', () => {
     },
     60_000,
   )
+
+  it.each([
+    ['a symbol described in words', { kind: 'symbol', target: 'definition of computeTotal' }],
+    ['a caller described in words', { kind: 'caller', target: 'callers of computeTotal()' }],
+    ['a path with a line range', { kind: 'path', target: 'src/money/compute.ts:1-5' }],
+    ['a quoted path with a GitHub anchor', { kind: 'path', target: '`./src/money/compute.ts#L1`' }],
+  ])(
+    'still finds the code for %s',
+    async (_, need) => {
+      const path = 'src/orders/total.ts'
+      const { input } = await setup(needy(path, need, 'TOTAL_IMPL_MARKER'), [path], {
+        'src/money/compute.ts': 'export const computeTotal = () => 1 // TOTAL_IMPL_MARKER\n',
+      })
+      const result = await runEffect(reviewWith(input))
+      expect(result.complete).toBe(true)
+    },
+    60_000,
+  )
+
+  it('gives a need it cannot find a second look without seeded code', async () => {
+    const path = 'src/orders/total.ts'
+    const { provider, input } = await setup(
+      needy(path, { kind: 'symbol', target: 'whatever retries the request' }, 'NEVER_SHOWN'),
+      [path],
+    )
+    const result = await runEffect(reviewWith(input))
+    const recheck = provider.requests.find((r) => firstUser(r).includes('## Focused follow-up'))
+    expect(recheck).toBeDefined()
+    const prompt = recheck ? firstUser(recheck) : ''
+    expect(prompt).toContain(
+      'File 1: symbol "whatever retries the request", which Rook could not find',
+    )
+    expect(prompt).not.toContain('## Code Rook read for that need')
+    expect(result.skipped[0]?.reason).not.toContain('could not be read')
+  }, 60_000)
 
   it('quotes a need that looks like an instruction instead of following it', async () => {
     const path = 'src/orders/total.ts'
