@@ -19,12 +19,15 @@ export function PublicationPreview({
   files,
   preview,
   incomplete,
+  partial,
 }: {
   publication: Publication
   appSlug?: string
   files: Array<DiffFile>
   preview: boolean
   incomplete?: boolean
+  /** The unfinished review covered enough to be posted automatically, with a note on its gap. */
+  partial?: boolean
 }) {
   const [raw, setRaw] = useState(false)
   const [rawDescription, setRawDescription] = useState(false)
@@ -48,7 +51,9 @@ export function PublicationPreview({
           {incomplete
             ? preview
               ? 'This review is private and didn’t finish. Finish it before you publish.'
-              : 'Rook doesn’t post findings from a review that didn’t finish. Its progress update may still show on GitHub.'
+              : partial
+                ? 'This review didn’t finish, but it covered enough of the change to post. The post says what Rook didn’t review. Activity shows whether posting worked.'
+                : 'Rook doesn’t post findings from a review that didn’t finish. Its progress update may still show on GitHub.'
             : preview
               ? description
                 ? publication.descriptionAtPlaceholder

@@ -10,6 +10,7 @@ import {
   PATCH,
   REPO,
   finding,
+  gapResult,
   pr,
   pullPayload,
   result,
@@ -466,6 +467,38 @@ describe('publish: diff validation and failing closed', () => {
     // the suggestion text sits inside a longer plain-text fence, so GitHub cannot treat it as a native suggestion
     expect(posted).toContain('````text\n```suggestion')
     expect(posted.replaceAll(/(`{3,})text\n[\s\S]*?\n\1/g, '')).not.toMatch(/^`{3,}suggestion/m)
+  })
+})
+
+describe('publish: an unfinished review with a gap', () => {
+  it('posts an automatic review that names its gap, with its verified finding inline', async () => {
+    const { api, fake } = setup(world())
+    const r = review({ result: gapResult() })
+    await api.publish(CONFIG, REPO, r)
+    expect(fake.writes().map((c) => c.route)).toEqual([POST_COMMENT, POST_REVIEW])
+    expect(fake.issueComments[0].body).toBe(publication(r).body.trimEnd())
+    expect(fake.issueComments[0].body).toContain('**Not reviewed**')
+  })
+
+  it('refuses an automatic review whose gap is too large to post', async () => {
+    const { api, fake } = setup(world())
+    const thin = gapResult({ findings: [] })
+    await expect(api.publish(CONFIG, REPO, review({ result: thin }))).rejects.toMatchObject({
+      code: 'ineligible',
+    })
+    expect(fake.writes()).toHaveLength(0)
+  })
+
+  it('keeps one-time manual publication for complete reviews only', async () => {
+    const { api, fake } = setup(world())
+    const saved = review({ preview: true, result: gapResult() })
+    await expect(
+      api.publishOnce(CONFIG, { ...REPO, enabled: false, publish: false }, saved, {
+        plan: api.publication(saved),
+        onWrite: () => undefined,
+      }),
+    ).rejects.toMatchObject({ code: 'ineligible' })
+    expect(fake.writes()).toHaveLength(0)
   })
 })
 

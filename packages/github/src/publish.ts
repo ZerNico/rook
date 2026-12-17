@@ -1,4 +1,4 @@
-import { hasCompleteCoverage } from '@rook/core'
+import { hasCompleteCoverage, publishableGap } from '@rook/core'
 import type { Publication, PullRequest, Repository, Review, ReviewResult } from '@rook/core'
 import type { Context } from './context'
 import { placeDescription } from './description'
@@ -61,8 +61,14 @@ function eligibleResult(
   if (!result) {
     throw new IneligibleError('The review has no result')
   }
-  if (!hasCompleteCoverage(result)) {
-    throw new IneligibleError('Incomplete reviews are never published')
+  // An automatic review may be posted with a gap it names. An explicit one-time
+  // publication still requires a complete review.
+  if (!hasCompleteCoverage(result) && (approval || !publishableGap(result))) {
+    throw new IneligibleError(
+      approval
+        ? 'Incomplete reviews are never published'
+        : 'This review did not finish and covered too little of the change to post',
+    )
   }
   if (review.repo.toLowerCase() !== repo.fullName.toLowerCase()) {
     throw new IneligibleError('The review belongs to a different repository')

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { publication } from '../src/render'
-import { DIFF, finding, result, review } from './fake'
+import { DIFF, finding, gapResult, result, review } from './fake'
 
 function lines(n: number): string {
   return Array.from({ length: n }, (_, i) => `+line ${i + 1}`).join('\n')
@@ -224,5 +224,47 @@ describe('publication preview', () => {
     ).comments[0]
     expect(b.line).toBe(3)
     expect(b.body.match(/fp=([0-9a-f]+)/)![1]).toBe(a.body.match(/fp=([0-9a-f]+)/)![1])
+  })
+})
+
+describe('an unfinished automatic review posted with a gap', () => {
+  it('names every file and line count it did not cover, in plain words', () => {
+    const { body, comments } = publication(review({ result: gapResult() }))
+    expect(body).toContain(
+      '> **Partial review.** Rook reviewed 7 of 10 changed lines. It did not finish, so this is **not** a clean result.',
+    )
+    expect(body).toContain('**1 major finding**')
+    expect(body).toContain(
+      '- `src/stuck.ts` · 2 changed lines not reviewed. More context was needed and the planned tool rounds were used up.',
+    )
+    // A reason Rook did not word itself is never posted.
+    expect(body).toContain(
+      '- `src/flaky.ts` · 1 changed line not reviewed. Rook could not review it.',
+    )
+    expect(body).not.toContain('gateway.example.invalid')
+    expect(body).toContain('- 1 possible issue could not be verified, so it is not posted.')
+    expect(body).toContain('The next push reviews these again.')
+    // The gap is listed once. Policy exclusions stay under Coverage.
+    expect(body.split('src/stuck.ts')).toHaveLength(2)
+    expect(body).toContain('- `vendor/lib.js` · excluded: vendored code')
+    // The verified finding is posted inline as usual. The unverified one never is.
+    expect(comments).toHaveLength(1)
+    expect(body).not.toContain('Maybe')
+    const note = body.slice(body.indexOf('**Not reviewed**'), body.indexOf('The next push'))
+    expect(note).not.toMatch(/[;\u2013\u2014]/)
+  })
+
+  it('never edits the description for a partial review', () => {
+    const pub = publication(review({ result: gapResult() }), true)
+    expect(pub.description).toBeUndefined()
+  })
+
+  it('keeps the old incomplete notice when the gap cannot be posted', () => {
+    const { body, comments } = publication(
+      review({ result: gapResult({ findings: [], skipped: [] }) }),
+    )
+    expect(body).toContain('**Incomplete review.**')
+    expect(body).not.toContain('**Not reviewed**')
+    expect(comments).toEqual([])
   })
 })

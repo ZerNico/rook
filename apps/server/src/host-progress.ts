@@ -32,7 +32,10 @@ function counter(json: string | null) {
   return { completed, total }
 }
 
-function outcome(row: Row): HostProgress['outcome'] {
+/** The host's terminal outcome. A review posted with a gap stays `incomplete`, never success. */
+export function progressOutcome(
+  row: Pick<Row, 'phase' | 'publication' | 'result'>,
+): HostProgress['outcome'] {
   switch (row.phase) {
     case 'completed': {
       if (row.publication === 'ambiguous') {
@@ -69,7 +72,7 @@ function project(row: Row): HostProgress {
     ? { completed: coverage.filesCompleted, total: coverage.filesPlanned }
     : counter(row.files)
   const verifications = counter(row.verification)
-  const status = outcome(row)
+  const status = progressOutcome(row)
   return {
     runId: row.id,
     pr: { number, headSha, baseSha, base, draft, fork },

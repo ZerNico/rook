@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { groupWalkthrough, hasCompleteCoverage } from '@rook/core'
-import type { Finding, Publication, Review } from '@rook/core'
+import { groupWalkthrough, hasCompleteCoverage, publishableGap } from '@rook/core'
+import type { CoverageGap, Finding, Publication, Review } from '@rook/core'
 import { parseUnifiedDiff } from './diff'
 import type { DiffIndex } from './diff'
 import { codeSpan, fenced, inlineText, summaryText, truncate } from './markdown'
@@ -111,6 +111,53 @@ function commentBody(finding: Finding, fp: string): string {
   return parts.filter((part) => part !== '').join('\n\n')
 }
 
+const MAX_GAP_FILES = 30
+const count = (n: number) => n.toLocaleString('en-US')
+const lines = (n: number) => `${count(n)} changed line${n === 1 ? '' : 's'}`
+
+/**
+ * Reviewer reasons that are Rook's own wording and safe to post. Anything else (a provider error,
+ * for example) is summarized, so nothing from a model or endpoint reaches the pull request.
+ */
+const POSTED_REASONS = [
+  /^more context was needed and [a-z ,]+$/,
+  /^stopped early because [a-z ,]+$/,
+  /^the code it needs could not be read$/,
+  /^a changed line was longer than the source line limit$/,
+  /^request or token budget exhausted before review started$/,
+  /^the time limit was reached before review started$/,
+  /^the model sent invalid tool arguments$/,
+  /^it does not fit the context window[a-z ,]*$/,
+  /^a single line or file header is too large for the context window$/,
+]
+
+function gapReason(reason: string): string {
+  const plain = reason.replace(/^(?:partly|not) reviewed: /, '').trim()
+  const known = POSTED_REASONS.some((re) => re.test(plain)) ? plain : 'Rook could not review it'
+  return `${known[0]?.toUpperCase() ?? ''}${known.slice(1)}.`
+}
+
+/** The visible note of a review posted with a gap: exactly what was not covered and why. */
+function gapNote(gap: CoverageGap): string {
+  const rows = gap.files
+    .slice(0, MAX_GAP_FILES)
+    .map(
+      (f) => `- ${codeSpan(f.path, 200)} · ${lines(f.lines)} not reviewed. ${gapReason(f.reason)}`,
+    )
+  if (gap.files.length > MAX_GAP_FILES) {
+    const rest = gap.files.slice(MAX_GAP_FILES)
+    rows.push(
+      `- ${rest.length} more files · ${lines(rest.reduce((n, f) => n + f.lines, 0))} not reviewed.`,
+    )
+  }
+  if (gap.unverified > 0) {
+    rows.push(
+      `- ${gap.unverified} possible issue${gap.unverified === 1 ? '' : 's'} could not be verified, so ${gap.unverified === 1 ? 'it is' : 'they are'} not posted.`,
+    )
+  }
+  return `**Not reviewed**\n\n${rows.join('\n')}\n\nThe next push reviews these again.`
+}
+
 function listedFinding(finding: Finding): string {
   const where =
     Number.isInteger(finding.line) && finding.line > 0
@@ -138,11 +185,15 @@ function compose(
     status: string
     summary: string
     extra: Array<Finding>
+    gap?: CoverageGap
   },
   layout: Layout,
 ): string {
   const result = review.result
   const parts: Array<string> = [SUMMARY_MARKER, '## Rook review', state.status]
+  if (state.gap) {
+    parts.push(gapNote(state.gap))
+  }
   if (state.summary !== '') {
     parts.push(state.summary)
   }
@@ -174,34 +225,36 @@ function compose(
   }
 
   if (result && layout.coverage) {
-    const lines: Array<string> = []
+    const rows: Array<string> = []
     const coverage = result.coverage
     if (
       review.series?.previousId &&
       hasCompleteCoverage(result) &&
       review.series.completedFiles === review.series.totalFiles
     ) {
-      lines.push(
+      rows.push(
         `- ${review.series.completedFiles}/${review.series.totalFiles} eligible files · ${review.series.reviewedLines} changed lines reviewed across ${review.series.pass} passes`,
       )
     } else if (coverage && (coverage.groupsPlanned > 1 || !hasCompleteCoverage(result))) {
-      lines.push(
+      rows.push(
         `- ${coverage.filesCompleted}/${coverage.filesPlanned} eligible files · ${coverage.reviewedLines}/${coverage.changedLines} changed lines · ${coverage.groupsCompleted}/${coverage.groupsPlanned} review groups`,
       )
     }
-    for (const skipped of result.skipped.slice(0, MAX_SKIPPED)) {
-      lines.push(`- ${codeSpan(skipped.path, 200)} — ${inlineText(skipped.reason, 160, false)}`)
+    // A posted gap is listed above, in Rook's own words.
+    const skipped = state.gap ? result.skipped.filter((s) => s.lines === undefined) : result.skipped
+    for (const entry of skipped.slice(0, MAX_SKIPPED)) {
+      rows.push(`- ${codeSpan(entry.path, 200)} · ${inlineText(entry.reason, 160, false)}`)
     }
-    if (result.skipped.length > MAX_SKIPPED) {
-      lines.push(`- … and ${result.skipped.length - MAX_SKIPPED} more`)
+    if (skipped.length > MAX_SKIPPED) {
+      rows.push(`- … and ${skipped.length - MAX_SKIPPED} more`)
     }
     if (result.rejected.length > 0) {
-      lines.push(
+      rows.push(
         `- ${result.rejected.length} possible issue${result.rejected.length === 1 ? ' was' : 's were'} set aside during verification`,
       )
     }
-    if (lines.length > 0) {
-      parts.push(`<details>\n<summary>Coverage</summary>\n\n${lines.join('\n')}\n\n</details>`)
+    if (rows.length > 0) {
+      parts.push(`<details>\n<summary>Coverage</summary>\n\n${rows.join('\n')}\n\n</details>`)
     }
   }
 
@@ -235,6 +288,9 @@ export function render(
   }
 
   const complete = hasCompleteCoverage(result)
+  // An unfinished automatic review may still be posted with a note on what it did not cover.
+  const gap = complete ? undefined : publishableGap(result)
+  const anchored = complete || gap !== undefined
   const seen = new Set<string>()
   const findings = [...result.findings]
     .sort(
@@ -258,7 +314,7 @@ export function render(
   const fingerprints = new Set<string>()
   const inlineFindings: Array<Finding> = []
   for (const finding of findings) {
-    const lineText = complete ? anchor(finding.path, finding.line) : undefined
+    const lineText = anchored ? anchor(finding.path, finding.line) : undefined
     if (lineText === undefined || comments.length >= maxInline) {
       extra.push(finding)
       continue
@@ -278,8 +334,21 @@ export function render(
   }
 
   const total = comments.length + extra.length
+  const breakdown = ['critical', 'major', 'minor'].flatMap((severity) => {
+    const n = [...inlineFindings, ...extra].filter(
+      (finding) => finding.severity === severity,
+    ).length
+    return n ? [`${n} ${severity}`] : []
+  })
+  const inline = comments.length > 0 && extra.length > 0 ? ` · ${comments.length} inline` : ''
+  const tally =
+    breakdown.length === 1
+      ? `**${breakdown[0]} finding${total === 1 ? '' : 's'}**${inline}`
+      : `**${total} findings** · ${breakdown.join(' · ')}${inline}`
   let status: string
-  if (!complete) {
+  if (gap) {
+    status = `> **Partial review.** Rook reviewed ${count(gap.reviewedLines)} of ${lines(gap.changedLines)}. It did not finish, so this is **not** a clean result.${total ? `\n\n${tally}` : ''}`
+  } else if (!complete) {
     status =
       '> **Incomplete review.** Rook did not finish, so this is **not** a clean result and no inline comments were posted.'
   } else if (total === 0) {
@@ -289,17 +358,7 @@ export function render(
         : '**No issues found.**'
   } else {
     // A summary can be previewed, or written before the batched review succeeds.
-    const inline = comments.length > 0 && extra.length > 0 ? ` · ${comments.length} inline` : ''
-    const breakdown = ['critical', 'major', 'minor'].flatMap((severity) => {
-      const count = [...inlineFindings, ...extra].filter(
-        (finding) => finding.severity === severity,
-      ).length
-      return count ? [`${count} ${severity}`] : []
-    })
-    status =
-      breakdown.length === 1
-        ? `**${breakdown[0]} finding${total === 1 ? '' : 's'}**${inline}`
-        : `**${total} findings** · ${breakdown.join(' · ')}${inline}`
+    status = tally
   }
 
   if (complete && result.followUp) {
@@ -353,7 +412,7 @@ export function render(
     !review.pr.fork
       ? `## Summary by Rook\n\n${text}`
       : undefined
-  const state = { status, summary: description ? '' : summary, extra }
+  const state = { status, summary: description ? '' : summary, extra, ...(gap ? { gap } : null) }
   const layouts: Array<Layout> = [
     { walkthrough: true, extra: MAX_EXTRA, coverage: true },
     { walkthrough: false, extra: MAX_EXTRA, coverage: true },
@@ -372,7 +431,7 @@ export function render(
 
   return {
     body,
-    comments: complete ? comments : [],
+    comments: anchored ? comments : [],
     ...(description
       ? {
           description,

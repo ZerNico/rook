@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { publishableGap } from '@rook/core'
 import type { Finding, Publication, Review, PullStatus } from '@rook/core'
 import { AlertCircleIcon } from 'lucide-react'
 import { Button } from './ui/button'
@@ -449,6 +450,7 @@ function GithubPlan({
       files={files}
       preview={review.preview && !publishing}
       incomplete={review.phase === 'incomplete'}
+      partial={review.result ? publishableGap(review.result) !== undefined : false}
     />
   )
 }

@@ -1163,7 +1163,12 @@ export const makeStore = Effect.gen(function* () {
               eq(t.trigger, 'automatic'),
               eq(t.providerId, row.providerId),
               eq(t.model, row.model),
-              eq(t.phase, 'completed'),
+              // A review posted with a gap is the latest published state of the PR. It is never a
+              // baseline itself, and it hides older ones, so the next push reviews everything.
+              or(
+                eq(t.phase, 'completed'),
+                and(eq(t.phase, 'incomplete'), eq(t.publication, 'published')),
+              ),
               eq(t.preview, row.preview),
               eq(t.publication, row.preview ? 'none' : 'published'),
             ),
@@ -1712,7 +1717,8 @@ export const makeStore = Effect.gen(function* () {
             let message: string
             let phase: Phase
             if (row.phase === 'publishing') {
-              phase = 'completed'
+              // A review posted with a gap stays incomplete either way.
+              phase = row.result && !hasCompleteCoverage(row.result) ? 'incomplete' : 'completed'
               update = {
                 phase,
                 publication: 'ambiguous',

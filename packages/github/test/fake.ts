@@ -433,3 +433,51 @@ export function setup(
   })
   return { fake, api, sleeps }
 }
+
+/**
+ * An unfinished automatic review that may be posted with a gap: 7 of 10 changed lines checked,
+ * one verified finding, one possible issue left unverified.
+ */
+export function gapResult(overrides: Partial<ReviewResult> = {}): ReviewResult {
+  return result({
+    complete: false,
+    findings: [finding()],
+    rejected: [{ title: 'Maybe', reason: 'Not verified because the time limit was reached' }],
+    skipped: [
+      {
+        path: 'src/stuck.ts',
+        reason: 'not reviewed: more context was needed and the planned tool rounds were used up',
+        lines: 2,
+      },
+      {
+        path: 'src/flaky.ts',
+        reason: 'not reviewed: Provider said https://gateway.example.invalid/v1 failed',
+        lines: 1,
+      },
+      { path: 'vendor/lib.js', reason: 'excluded: vendored code' },
+    ],
+    coverage: {
+      groupsPlanned: 3,
+      groupsCompleted: 1,
+      filesPlanned: 3,
+      filesCompleted: 1,
+      changedLines: 10,
+      reviewedLines: 7,
+      contextRetries: 0,
+      contextWindowTokens: 32_768,
+      unverified: 1,
+    },
+    diagnostics: {
+      stages: {
+        investigation: { requests: 4, toolCalls: 2, inputTokens: 10, outputTokens: 5 },
+        synthesis: { requests: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0 },
+        verification: { requests: 2, toolCalls: 1, inputTokens: 10, outputTokens: 5 },
+      },
+      stops: [
+        { stage: 'investigation', code: 'needs-context' },
+        { stage: 'investigation', code: 'rounds' },
+      ],
+    },
+    ...overrides,
+  })
+}

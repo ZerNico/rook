@@ -10,6 +10,7 @@ export type {
   WebhookWake,
 } from './code-host'
 export * from './model-limits'
+export * from './coverage-gap'
 export * from './github-app'
 export { groupWalkthrough, type ChangeGroup } from './walkthrough'
 export * from './release-notes'

@@ -1,0 +1,71 @@
+// When an automatic review that did not finish may still be posted. Browser-safe, plain TS. The
+// server, the publisher and the web preview share this rule so they never disagree.
+import { hasCompleteCoverage } from './model-limits'
+import type { ReviewCoverage } from './model-limits'
+
+/**
+ * Share of the changed lines an unfinished automatic review must have checked to be posted with
+ * a note on its gap, when it has no verified finding. With at least one verified finding the
+ * review is posted whatever the share, so the finding is not lost.
+ */
+export const GAP_PUBLISH_SHARE = 0.8
+
+export interface CoverageGap {
+  reviewedLines: number
+  changedLines: number
+  /** Files with changed lines that earned no coverage, with Rook's own reason. */
+  files: Array<{ path: string; lines: number; reason: string }>
+  /** Possible issues that could not be verified, so they are not posted. */
+  unverified: number
+}
+
+interface GapSource {
+  complete: boolean
+  coverage?: ReviewCoverage
+  findings: ReadonlyArray<unknown>
+  rejected: ReadonlyArray<{ reason: string }>
+  skipped: ReadonlyArray<{ path: string; reason: string; lines?: number }>
+  diagnostics?: { stops: ReadonlyArray<{ code: string }> }
+}
+
+const count = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+
+/**
+ * The gap of an unfinished review that may still be posted automatically, or undefined when it
+ * may not. Every missing line must belong to a listed file, so the note can name all of it. A
+ * review that left files out for size limits has gaps without a line count and never qualifies.
+ */
+export function publishableGap(result: GapSource): CoverageGap | undefined {
+  const c = result.coverage
+  if (hasCompleteCoverage(result) || !c || !result.diagnostics) {
+    return undefined
+  }
+  if (
+    ![c.changedLines, c.reviewedLines, c.filesPlanned, c.filesCompleted].every(count) ||
+    c.changedLines === 0 ||
+    c.reviewedLines > c.changedLines ||
+    c.filesCompleted > c.filesPlanned ||
+    result.diagnostics.stops.some((s) => s.code === 'coverage')
+  ) {
+    return undefined
+  }
+  const files = result.skipped.flatMap((s) =>
+    s.lines !== undefined && count(s.lines) && s.lines > 0
+      ? [{ path: s.path, lines: s.lines, reason: s.reason }]
+      : [],
+  )
+  if (files.reduce((n, f) => n + f.lines, 0) !== c.changedLines - c.reviewedLines) {
+    return undefined
+  }
+  if (result.findings.length === 0 && c.reviewedLines < GAP_PUBLISH_SHARE * c.changedLines) {
+    return undefined
+  }
+  return {
+    reviewedLines: c.reviewedLines,
+    changedLines: c.changedLines,
+    files,
+    unverified:
+      c.unverified ?? result.rejected.filter((r) => r.reason.startsWith('Not verified')).length,
+  }
+}

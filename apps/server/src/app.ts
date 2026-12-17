@@ -1,5 +1,5 @@
 import { progressPump } from './host-progress'
-import { isGithubLogin, modelLimitsError, webhookReachable } from '@rook/core'
+import { isGithubLogin, modelLimitsError, publishableGap, webhookReachable } from '@rook/core'
 import type {
   AutoContinue,
   ModelLimits,
@@ -1529,8 +1529,13 @@ export const makeRook = (deps: RookDeps) => {
               },
             }
           : {}
-        // A partial result is still useful, but never eligible for publication.
-        if (result._tag === 'Success' && !result.success.complete && !stopping) {
+        // An unfinished automatic review that covered most of the change, or found a verified
+        // issue, may still post with a note on its gap. Every other partial result stays here.
+        const gap =
+          result._tag === 'Success' && !result.success.complete
+            ? publishableGap(result.success)
+            : undefined
+        if (result._tag === 'Success' && !result.success.complete && !stopping && !gap) {
           if (nextAuto?.status === 'active') {
             // Commit this pass and queue the next one atomically; a cancel that lands first wins.
             yield* notify(q(store.continueAutomatically(id, committed, nextAuto, randomUUID())))
@@ -1587,6 +1592,14 @@ export const makeRook = (deps: RookDeps) => {
           !mayPublish(latest, repoNow) ||
           (yield* q(store.newerReviewExists(latest)))
         ) {
+          if (gap) {
+            return yield* finish(
+              id,
+              { ...committed, ...(nextAuto ? { autoContinue: nextAuto } : null) },
+              'Review incomplete, so nothing will be published',
+              'incomplete',
+            )
+          }
           const done = yield* finish(
             id,
             { ...committed, ...(nextAuto ? { autoContinue: nextAuto } : null) },
@@ -1642,6 +1655,9 @@ export const makeRook = (deps: RookDeps) => {
             ),
           catch: (error) => error,
         }).pipe(Effect.result)
+        // A review posted with a gap stays incomplete: its status check is neutral and it is
+        // never a baseline, so the next push reviews the gap again.
+        const outcome: Phase = gap ? 'incomplete' : 'completed'
         if (published._tag === 'Failure') {
           const message = safeMessage(published.failure, secrets)
           // Never retry a write blindly: the request may have succeeded.
@@ -1649,10 +1665,17 @@ export const makeRook = (deps: RookDeps) => {
             id,
             { publication: 'ambiguous', error: `Publishing failed. ${message}` },
             'Publishing failed. Check the pull request on GitHub before trying again.',
-            'completed',
+            outcome,
           )
         }
-        return yield* finish(id, { publication: 'published' }, 'Published', 'completed')
+        return yield* finish(
+          id,
+          { publication: 'published' },
+          gap
+            ? 'Published with a note on what Rook did not review. The next push reviews it again.'
+            : 'Published',
+          outcome,
+        )
       } finally {
         clearTimeout(timeout)
         running.delete(id)

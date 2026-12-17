@@ -1958,6 +1958,7 @@ const inference = (
       reviewedLines: covered.reviewedLines + reusedLines,
       contextRetries: ctx.retries,
       contextWindowTokens: ctx.limits.contextWindowTokens,
+      ...(unverified ? { unverified } : null),
     }
     const { complete, notes } = completion({
       done,
