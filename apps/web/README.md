@@ -5,6 +5,8 @@ review picker, an inbox and a live review workspace. React 19, Vite+ 1.10, TanSt
 (file routes) and Query, Tailwind 4, Lucide, and shadcn's `ui-sdk-nova` style on `@ui-sdk/react` +
 `@ui-sdk/core` (no Base UI, Radix or Vercel AI SDK).
 
+See [local development](../../docs/development.md) for the shared server and [reading a review](../../docs/reviews.md) for inbox, keyboard and diff navigation.
+
 ## Commands
 
 ```sh
@@ -18,53 +20,48 @@ pnpm exec vp test run apps/web     # from the repo root (jsdom is selected per t
 
 ## Shape
 
-- `src/routes` — file routes. `_app` owns the top navigation, phone menu, one SSE stream and the command palette. `login` and `setup` are public. `/welcome` is the setup wizard.
-- `/reviews` is a grouped inbox: Needs attention, Reviewing, Done. On wide screens the first match opens beside the list. `/reviews/$id` selects a specific review. On phones selection replaces the list. Use `/` to search, `J` / `K` to move between reviews, `Z` for focus mode, `[` / `]` for findings, and `?` for shortcuts.
+- `src/routes`: file routes. `_app` owns the top navigation, phone menu, one SSE stream and the command palette. `login` and `setup` are public. `/welcome` is the setup wizard.
+- `/reviews` is a grouped inbox: Needs attention, Reviewing, Done. On wide screens the first match opens beside the list. `/reviews/$id` selects a specific review. On phones selection replaces the list.
 - `/repositories/$repoId/reviews` is the searchable paged history of all runs. Unlike the inbox, this view is not limited to 200 records. The review header links back to the filtered archive.
 - `/new` is a route-backed private review dialog. Repositories, Providers and Settings are full pages. The theme, review filter and provider/repository pickers use UI SDK Select. Appearance and landscape preferences stay in the browser. Artwork is local. The browser requests GitHub photos only from the authenticated same-origin proxy.
-- Repositories offers Manual only, Automatic · Private and Automatic · Publish to GitHub. Posting requires confirmation. Choosing Manual only clears posting. Manual runs and retries stay private and never write to GitHub, not even a status.
-- Each repository row also has **Progress on GitHub**: a Status check and a Progress comment switch, both on when the server omits `progressChecks` / `progressComment`. They are editable before posting is turned on, save with `setRepositoryProgress` (both values every time) and apply only to automatic publishing. Progress is status only: an incomplete review may leave a status, never findings. Status checks need the App's Checks: write permission; when GitHub refuses them, automatic comments still post. The posting confirmation restates the current choices. The write-capable App registration link requests Checks: write; the read-only link does not.
-- `src/lib` — API client, Query options and mutations, SSE handling, and pure view-models
+- Repository modes and [progress controls](../../docs/github-experience.md#live-progress) are independent. `setRepositoryProgress` always saves both switches. Missing `progressChecks` and `progressComment` values mean on. The posting confirmation restates the current choices. Only the server can authorize a write.
+- `src/lib`: API client, Query options and mutations, SSE handling, and pure view-models
   (`timeline.ts`, `diff.ts`, `review.ts`, `markdown.tsx`). The timeline components render
   `buildTimeline(review)`, never raw activity rows.
-- `src/components` — review workspace (timeline, findings, diff, GitHub preview), list, shell.
+- `src/components`: review workspace (timeline, findings, diff, GitHub preview), list, shell.
   `components/ui` holds the UI SDK primitive wrappers generated from the `ui-sdk-nova` registry.
-- `/welcome` is the first-run wizard: Connect GitHub, Choose repositories, Add a model, Done. The address may name a step (`?step=model`); without one the wizard resumes at the first step the server doesn't consider finished (no host, no repositories, no provider). Back and Continue (or Skip) stay in the card footer. Step 1 saves the Post reviews / Read only choice as the repository defaults, then starts the manifest flow with `returnTo: 'welcome'`, so GitHub's return finishes registration here and moves on to step 2. Its access list is `appAccessList` from `@rook/core`, the same source as the manifest. Step 2 syncs once when the tab regains focus after Choose on GitHub. Step 3 saves through the provider endpoint only on Test or Continue and tests with the provider test endpoint. Rook goes there after the administrator is created, from the empty inbox's Set up Rook button and from Settings → General → Run setup again. Automatic reviews do not require a manual run first.
+- [`/welcome`](../../docs/first-review.md) accepts an optional step such as `?step=model`. Otherwise `resumeStep` uses the connection, repository and provider counts. Step 1 saves repository defaults and submits the manifest with `returnTo: 'welcome'`. `appAccessList` from `@rook/core` shares permission definitions with the manifest. Step 2 syncs when the tab regains focus after installation. Step 3 saves the profile on **Save and test** or **Continue**.
 
 ## Contract notes
 
 State always comes from `/api/snapshot` and `/api/reviews/:id`. SSE messages only say what changed
-(`review`, `snapshot`, `reset`); bursts are coalesced, ids are de-duplicated, and a late response
+(`review`, `snapshot`, `reset`). Bursts are coalesced, ids are de-duplicated, and a late response
 never overwrites a newer `updatedAt`. If the stream drops, the UI shows "reconnecting", polls
 slowly, and never marks a run failed because of it.
 
 **Settings** has four sections, General, Review defaults, Review limits and Account, chosen with
-`?section=` (`defaults`, `limits`, `account`; General when absent). Wide screens show them as a
+`?section=` (`defaults`, `limits`, `account`, or General when absent). Wide screens show them as a
 side list, phones as one row of four above the section.
 
-**Review limits** (Settings → Review limits) read `GET /api/settings` and save with
-`PATCH /api/settings`, sending only the fields that changed. Each limit that Rook sizes to the review
-has an explicit Automatic or Custom choice, and the others Default or Custom. Typing a number never
-changes the choice. Choosing Automatic or Default for a saved custom value sends `null`. Allowed ranges come from `limitRanges` in `@rook/core`. Edits are held
-as per-field drafts, so a live refresh (a `snapshot` stream event refetches settings) never
-overwrites unsaved input. Leaving the page or the section with unsaved edits asks first, and Discard changes drops them. Fields whose source is
-`file` or `environment` are read-only and show their provenance, including the `ROOK_REVIEW_*`
-variable name (`maxFiles` is `ROOK_REVIEW_MAX_FILES`). The UI never writes those values to the
-database. The settings form labels each effective value with its source. For an overridden review limit, the API returns only the active value, not the underlying default.
+**[Review limits](../../docs/configuration.md#review-limits)** use `GET /api/settings` and send only changed fields to `PATCH /api/settings`. Each input keeps a local draft through snapshot refreshes. Typing a number doesn't change the selected mode. Choosing Automatic or Default for a saved custom value sends `null`. Ranges come from `limitRanges` in `@rook/core`.
 
-PR state is live data, not a review phase. Visible rows and the open review share a query per PR. Open, draft, closed and merged have different icons and text. A reported merge conflict is shown separately from Rook’s outcome. If GitHub cannot be reached the review stays readable without guessing whether it was merged. Author images use the authenticated same-origin avatar route with initials as a fallback. Local operator profiles stay local. A five-minute, per-tab cache can paint the last PR badge and avatar ID during revalidation; it holds no titles, source, tokens or revision SHAs, and is cleared on session loss. Never use cached badges for publication checks.
+Leaving the page or switching sections with unsaved edits asks first. **Discard changes** drops them. Each field shows its active source, not a hidden default. Fields managed by `file` or `environment` are read-only and show the corresponding file or variable. The browser never copies those values into SQLite.
 
-**New review** is a quick action: a repository you can search, a pull request, then the model, which names the endpoint host and that the provider may charge. It starts one private pass. Closing it returns to where it was opened.
+PR state is live data, not a review phase. Visible rows and the open review share a query per PR. Open, draft, closed and merged have different icons and text. A reported merge conflict is shown separately from Rook’s outcome. If GitHub cannot be reached the review stays readable without guessing whether it was merged. Author images use the authenticated same-origin avatar route with initials as a fallback. Local operator profiles stay local. A five-minute, per-tab cache can paint the last PR badge and avatar ID during revalidation. It holds no titles, source, tokens or revision SHAs, and is cleared on session loss. Never use cached badges for publication checks.
+
+**New review** shows the endpoint host and warns about provider charges before starting a private pass. Closing the dialog returns to the previous route.
 
 Follow-up details show earlier findings separately from new verified issues. An old concern is not automatically considered resolved.
 
-**Continue review** is offered only for saved incomplete results marked continuable by the server. Confirming starts one billable private pass. Review options → Start over requires confirmation and starts from scratch. The inbox has one entry per repository and PR across pushes, retries and continuations. The latest active attempt takes priority, otherwise the most recent attempt opens. **History** lists attempts from the latest 200-run snapshot, plus the open run if it is older. Running, incomplete and completed continuations default to Whole review for findings and diff, with This pass available inside Review history. The browser walks authenticated previous-pass links, checks both revisions, joins patches by file and original line coordinates, and validates its combined counts against the ledger. An unfinished series may have captured more lines than were checked. It shows a line denominator only when a full first capture or the final ledger establishes one. Missing or inconsistent history leaves an explicit pass-only fallback. Activity, usage and pass summaries remain per pass. The GitHub preview uses the whole completed series; its **Publish to GitHub** action confirms an exact server-generated plan, not arbitrary Markdown. Cancel does not send anything. Only the server can authorize a one-time publication and the mutation never retries automatically. Repositories → Path filters saves CodeRabbit-style globs; the server enforces both those filters and the trusted project policy.
+**Review history** uses the latest snapshot plus the open run if it is older. Active attempts take priority in the inbox. The server decides whether a saved incomplete result can [continue](../../docs/reviews.md#continue-an-incomplete-review). To show **Whole review**, the browser walks authenticated previous-pass links, checks both revisions, joins patches by file and original line coordinates, and validates counts against the ledger. It shows a line denominator only when a full first capture or the final ledger establishes one. Missing or inconsistent history leaves an explicit pass-only fallback.
 
-**Providers** lists one row per provider: name, the default badge, model and endpoint host, with Test and Edit. Make default and Delete sit in the row's overflow menu. A missing API key is normal, since local endpoints often need none. The server does not store test results, so the row shows a result with its time only after a test ran in this tab, and only while the endpoint and model match what was tested. Add provider offers the same endpoint presets as the setup wizard.
+**Publish to GitHub** confirms an exact server-generated plan, not arbitrary Markdown. Cancel sends nothing. Only the server can authorize a one-time publication and the mutation never retries automatically. See [GitHub output](../../docs/github-experience.md).
 
-**Provider limits** live in the provider editor and show effective values even when the fields are blank. Rook distinguishes manual, detected, calculated and default values. A blank field never writes its placeholder as an override. The context window applies to a single request; the review budget applies across requests.
+**Providers** lists one row per provider: name, the default badge, model and endpoint host, with Test and Edit. The overflow menu contains Make default and Delete. A missing API key is normal, since local endpoints often need none. The server does not store test results, so the row shows a result with its time only after a test ran in this tab, and only while the endpoint and model match what was tested. Add provider offers the same endpoint presets as the setup wizard.
 
-**Diff navigation.** All files share one scrollable document. Large diffs use TanStack Virtual to mount only nearby rows, including inside large hunks. Use `F` to search paths, `{` / `}` to step through files, and `[` / `]` for findings. Wrapping defaults on in narrow panels. Virtualization affects display, not which lines the reviewer receives.
+**Provider limits** live in the provider editor and show effective values even when the fields are blank. Rook distinguishes manual, detected, calculated and default values. A blank field never writes its placeholder as an override. The context window applies to a single request. The review budget applies across requests.
+
+**Diff navigation.** All files share one scrollable document. Large diffs use TanStack Virtual to mount only nearby rows, including inside large hunks. Wrapping defaults on in narrow panels. Virtualization affects display, not which lines the reviewer receives.
 
 The app serves one theme script (`/theme.js`) and UI SDK injects a small amount of runtime CSS. A
 strict CSP needs `style-src 'unsafe-inline'` or a nonce (see UI SDK's `html.cspNonce` note).

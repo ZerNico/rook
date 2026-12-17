@@ -1,0 +1,123 @@
+# CodeRabbit settings and review commands
+
+Rook reads a subset of CodeRabbit configuration. It uses `.coderabbit.yaml` at the root of the **target commit**, or `.coderabbit.yml` if the first file is absent. A PR can't change the rules for its own review. Omit `version` or set `version: 2` for V2. Use the number `3` for V3.
+
+## Review commands
+
+Where you write a command matters. Put it on a line by itself outside code.
+
+| Where | Text | Effect |
+| --- | --- | --- |
+| PR conversation comment | `/rook review` or `@<app-slug> review` | Request a new review, even on the same commit |
+| PR description | `@rook ignore` or `@coderabbitai ignore` | Skip automatic reviews while the line is present |
+| PR description | `@rook summary` or `@coderabbitai summary` | Choose where an authorized description summary goes |
+
+Use the connected GitHub App slug without `[bot]`. For example, an App named `northwind-review` responds to `@northwind-review review`. The server doesn't add a separate `@coderabbitai review` alias. Review commands ignore case. Quoted text, code, HTML comments and lines with extra prose don't trigger a review.
+
+The repository must be in an [automatic mode](automation.md#repository-modes). Rook checks that the commenter is a human owner, member or collaborator with **write**, **maintain** or **admin** permission. A new comment can request a review of an older open PR or one skipped by automatic rules, including `enabled: false`. Commands don't override file access, permit drafts or forks, or change private versus public mode. Rook processes each comment ID once. Separate comments can incur separate charges.
+
+## Automatic review rules
+
+This V2 example adds two target branch patterns, requires either `ready` or `urgent`, and skips blocked PRs, a bot and work in progress.
+
+```yaml
+reviews:
+  auto_review:
+    base_branches: ["^release/.*$", "^develop$"]
+    labels: ["ready", "urgent", "!blocked"]
+    ignore_usernames: ["example-bot[bot]"]
+    ignore_title_keywords: ["WIP", "[skip review]"]
+```
+
+All keys below are under `reviews.auto_review` in both versions unless noted.
+
+| Key | How Rook uses it |
+| --- | --- |
+| `enabled` | Defaults to enabled within an automatic repository. `false` wins over labels. YAML can't enable a manual repository. |
+| `description_keyword` | With `enabled: false`, an exact, case-sensitive substring in the PR description lets that PR through. Other filters still apply, including `@rook ignore`. |
+| `base_branches` | RE2 patterns in addition to the repository's default branch. [Target branches](automation.md#target-branches) can override the list. |
+| `labels` | At least one positive label must match if given. A matching `!` exclusion always wins. Matches are exact and case-sensitive. |
+| `ignore_usernames` (V2 only) | Skip exact, case-sensitive author logins. |
+| `ignore_title_keywords` (V2 only) | Skip literal keywords regardless of case, with boundaries at word-character edges. |
+| `drafts` | Recognized, but drafts stay manual even when set to `true`. |
+
+Label, username and title lists accept up to 100 nonempty strings of up to 256 characters each. Invalid lists block automatic review. Invalid branch patterns add no extra branches. Your [operator skip lists](automation.md#skip-pull-requests) apply alongside repository rules, including in V3.
+
+## Review scope and instructions
+
+| V2 | V3 | Effect |
+| --- | --- | --- |
+| `language` | `language` | Ask for summaries and findings in this language |
+| `reviews.profile` | `reviews.behavior.profile` | `chill` omits minor findings. `assertive` allows them. |
+| `reviews.path_filters` | `reviews.behavior.path_filters` | Filter diffs and repository tool access |
+| `reviews.path_instructions` | Use instruction documents | V2 takes a list of objects with `path` and `instructions` |
+
+For example, in V2:
+
+```yaml
+reviews:
+  path_filters:
+    - "!**/generated/**"
+    - "!**/*.snap"
+```
+
+In V3, use `reviews.behavior`:
+
+```yaml
+version: 3
+reviews:
+  behavior:
+    path_filters:
+      - "src/**"
+      - "!**/generated/**"
+```
+
+Filters use case-insensitive minimatch globs and include dotfiles. `!` excludes a path. Positive patterns form an allowlist. Exclusions win, with one exception: a positive CodeRabbit pattern identical to a built-in generated-file exclusion removes that default instead of adding an allowlist entry. Generated files, vendored code and lockfiles including `bun.lock` and `bun.lockb` are excluded by default. [Secret exclusions](security.md#repository-access) can't be removed.
+
+Under **Repositories → Path filters**, enter one relative glob per line without YAML quotes or list markers. Use up to 100 patterns of at most 256 characters each. This separate allowlist can only narrow access. Clear it to return to repository rules and built-ins. An excluded file is unavailable to the model's tools as well as absent from the diff.
+
+Rook also reads `.coderabbit/instructions/**/*.md` documents, excluding `README.md`. Frontmatter must include a string `id`. Optional keys are `name`, `paths`, `exclude` and `enabled`. Globs are relative to the directory containing `.coderabbit/`. Set `enabled: false` to skip a document. Unknown frontmatter fields cause Rook to ignore that document.
+
+## Summary settings
+
+| V2 | V3 equivalent |
+| --- | --- |
+| `reviews.high_level_summary: false` | `reviews.output.summary.placement: off` |
+| `reviews.high_level_summary_in_walkthrough: true` | `reviews.output.summary.placement: walkthrough` |
+| Summary on and not restricted to the walkthrough | `reviews.output.summary.placement: description` |
+| `reviews.high_level_summary_placeholder` | `reviews.output.summary.placeholder` |
+| `reviews.high_level_summary_instructions` | `reviews.output.summary.instructions` |
+
+The placeholder defaults to `@coderabbitai summary`. Set a custom one-line value of at most 100 characters to replace it. `@rook summary` still works. A placeholder can request a summary even when YAML disables it, unless restricted to the walkthrough. **Only the operator can authorize PR edits.** See [summary placement](github-experience.md#summary-placement).
+
+Summary instructions replace grouped release notes with the requested format. Rook truncates them at 2,000 characters with a warning. They apply to the summary, not review rules, findings or the structured response format.
+
+## Rook-specific policy
+
+An optional `.rook.yaml` at the target root can add filters, guidance and lower budgets. This is separate from the server's [operator configuration](configuration.md).
+
+```yaml
+exclude: ["fixtures/**"]
+include: ["src/**"]
+instructions:
+  - "Prefer explicit null checks."
+  - path: "src/api/**"
+    text: "Every handler must validate its input."
+budget:
+  maxToolCalls: 40
+  wallSeconds: 300
+```
+
+`include` adds to the repository's positive patterns. `exclude` is case-sensitive. Neither overrides operator restrictions. The `budget` keys are `wallSeconds`, `maxRequests`, `maxToolCalls`, `maxTokens`, `maxVerifications`, `maxFindings`, `maxFiles`, `maxDiffBytes` and `maxFileDiffBytes`.
+
+`AGENTS.md`, `REVIEW.md` and `CLAUDE.md` apply to changed files in their directory and below. Rook includes identical guidance once, with narrower scopes last. It doesn't follow includes inside these files.
+
+## Check the effective policy
+
+Run this from a [source checkout](development.md) to inspect a local target revision without inference:
+
+```sh
+pnpm rook config explain -C ~/src/project --rev main --path src/generated/client.ts
+```
+
+The [CLI](../apps/cli/README.md#explain-the-effective-policy) shows sources, filters and warnings. It doesn't read the server's settings. Rook warns about unsupported CodeRabbit keys. Access errors such as malformed path filters, filters under the wrong version's key, unsupported versions and unknown `.rook.yaml` keys block reviews rather than risking a wider scope.

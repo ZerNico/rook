@@ -2,11 +2,12 @@
 
 ## Install an image
 
-Use Docker with Compose v2 or newer on Linux amd64 or arm64, or Docker Desktop. Allow outbound HTTPS to GitHub and your provider. No public inbound endpoint is needed. The default container limit is 2 CPUs and 2 GiB of RAM; allow space for the database and temporary Git objects.
+Use Docker with Compose v2 or newer on Linux amd64 or arm64, or Docker Desktop. Allow outbound access to GitHub over HTTPS and to your model endpoint. Rook polls GitHub, so it doesn't need a public inbound endpoint. The container defaults to two CPUs and 2 GiB of RAM. Allow space for SQLite and temporary Git objects. No separate database or worker service is needed.
 
-1. In GitHub **Releases**, choose a release. Download `compose.yaml` for the moving `latest` channel, or `compose.pinned.yaml` for that exact multi-platform image digest. Put just the file you chose in a new directory. Rename the pinned file to `compose.yaml` if using it. The source checkout’s Compose file **builds** instead of pulling.
-2. Optionally compare `sha256sum` of each downloaded file against the release’s `SHA256SUMS` before renaming it. Inspect the file before running it. For the moving file, `ROOK_VERSION=0.1.0` in a Compose `.env` selects an exact version instead of `latest`; omit the leading `v`. The pinned file ignores this setting.
-3. From that directory:
+1. Download one file from a [GitHub release](https://github.com/ZerNico/rook/releases/latest) into a new directory. `compose.yaml` pulls `ghcr.io/zernico/rook:latest`. `compose.pinned.yaml` selects that release’s exact multi-platform image digest. If release assets aren't available, [build locally](#build-the-image-locally).
+2. Inspect the file before running it. You can compare its `sha256sum` against the release’s `SHA256SUMS` before renaming it. Rename the pinned file to `compose.yaml` if you chose it.
+3. For the moving file, set `ROOK_VERSION` in a Compose `.env` to select an exact version instead of `latest`, for example `ROOK_VERSION=0.8.0`. Omit the leading `v`. The pinned file ignores this setting.
+4. From that directory, run:
 
 ```sh
 docker compose pull
@@ -14,11 +15,44 @@ docker compose up -d
 docker compose exec rook cat /data/setup-token
 ```
 
-Open <http://127.0.0.1:3000>. The setup token is a secret, not the password. It disappears after you create the administrator. The [first review guide](../README.md#before-reviewing-your-first-pr) covers the GitHub App and model connection. Start with a read-only App and one test repository. Previewing a saved result is free of inference; starting a review can incur model charges.
+Continue with [Create the administrator](#create-the-administrator).
 
-**Keep the service private.** The server binds to all interfaces *inside* the container. Publish only to `127.0.0.1:3000:3000`, never plain `-p 3000:3000`. To reach a remote host use an SSH tunnel or an authenticated TLS proxy. Set `ROOK_SECURE_COOKIES=true` when serving over HTTPS. For exact origin and proxy requirements see [server configuration](../apps/server/README.md).
+## Build the image locally
+
+The [Compose file in the source checkout](../compose.yaml) builds the image instead of pulling it. With Docker Compose and BuildKit, run from the repository root:
+
+```sh
+docker compose up --build -d
+docker compose exec rook cat /data/setup-token
+```
+
+To run without Docker, see [Run a production build from source](development.md#run-a-production-build-from-source).
+
+## Create the administrator
+
+Open <http://127.0.0.1:3000>. Enter the one-time setup token, choose a username and set a password of 12 to 256 characters. The token grants setup access. Don't paste it into a ticket or chat. While setup is pending, the startup log shows the command to retrieve it, never its value. Rook removes the file once setup succeeds.
+
+Rook opens [the four-step setup at `/welcome`](first-review.md) to connect GitHub, choose repositories and add a model. Start with a read-only App and one test repository.
+
+## Network and storage
+
+**Keep the service private.** The server binds to all interfaces *inside* the container. Publish only to `127.0.0.1:3000:3000`, never plain `-p 3000:3000`. To reach a remote host use an SSH tunnel or an authenticated TLS proxy. Set `ROOK_SECURE_COOKIES=true` when serving over HTTPS. For exact origin and proxy requirements see [server configuration](configuration.md#authentication-and-origins).
+
+Compose stores `/data` in one named volume. `docker compose down` stops the instance without deleting that volume. Use a local filesystem, not a network share. Read about [root secrets](security.md#root-secret) before managing the key separately.
 
 Keep the Compose directory and project name stable: Compose derives the volume name from them. Renaming the directory can appear to create a fresh installation. If you see unexpected setup, stop and locate the original volume. Never initialize over the old instance, run two instances against one volume or use `docker compose down -v` to update.
+
+## Reset a local password
+
+Stop the server first. With Compose, replace `operator` with the administrator's username and run:
+
+```sh
+docker compose stop rook
+docker compose run --rm --no-deps rook node apps/server/src/main.mjs reset-password operator
+docker compose up -d
+```
+
+For a source installation, use `pnpm --filter @rook/server reset-password operator` with the same data directory and root secret. The command prompts without echoing the password, or reads the first line of standard input when piped. It revokes all sessions for that user. It doesn't apply to trusted proxy mode.
 
 ## Backup and upgrade
 
@@ -43,7 +77,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Sign in, verify your repositories and settings, and check Activity for interrupted work before enabling new jobs. **Settings → Account** shows the build. **Check for updates** opens GitHub only when clicked; Rook does not self-update.
+Sign in, verify your repositories and settings, and check Activity for interrupted work before enabling new jobs. **Settings → Account** shows the build. **Check for updates** opens GitHub only when clicked. Rook does not self-update.
 
 ## Restore or roll back
 

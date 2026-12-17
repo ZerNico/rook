@@ -1,5 +1,7 @@
 # Public PR replay
 
+These runs compare Rook with comments on three pinned public pull requests. The [preflight](#reproduction) fetches public Git objects without calling a model or writing to GitHub. It checks whether Rook could comment on a reference line, not whether Rook found the defect. See the [reference set](#reference-set) for the commits and [synthetic benchmarks](review-benchmark.md) for controlled comparisons.
+
 ## Adaptive verification rerun · 2026-12-13
 
 **2/3 completed, 2 verified findings.** One live pass with the same saved profile, pinned commits, 32,768-token fallback window, 4,096-token output cap, and unchanged limits of 16 requests, 32 tool calls, 300 seconds and 180,000 cumulative reported tokens per PR. No GitHub writes. One completion is not an assertion that all defects were caught.
@@ -10,8 +12,8 @@
 | Open-LLM-VTuber-Web #26 | 1/1 | 3 / 0 / 2 | 42,551 / 3,497 | 9 | 33.9 s |
 | cmux #1909 | 0/4 | 4 / 5 / 0 | 152,318 / 6,327 | 17 | 62.9 s |
 
-- **Audio:** The batch-format error at `infer_batch.py:398` was confirmed again; the primary channel-shape defect was missed. One candidate, one verified finding.
-- **Subtitles:** Rook again reported the drag offset at `App.tsx:145`, matching CodeRabbit’s non-inline concern. It did not return the three inline reference issues. One candidate, one verified finding. Five eligible files were covered; one lockfile was excluded.
+- **Audio:** The batch-format error at `infer_batch.py:398` was confirmed again. The primary channel-shape defect was missed. One candidate, one verified finding.
+- **Subtitles:** Rook again reported the drag offset at `App.tsx:145`, matching CodeRabbit’s non-inline concern. It did not return the three inline reference issues. One candidate, one verified finding. Five eligible files were covered. One lockfile was excluded.
 - **Drawer:** Incomplete. The investigation reported request and token allocation stops. None of the four groups finished and no candidate reached verification. Cross-group synthesis nevertheless consumed 71,645 reported tokens. After this measurement, synthesis was restricted to at least two finished parts and progress now counts finished investigations, not attempts. Those follow-up changes passed offline checks only. The drawer geometry defect and other cmux fixes remain unassessed.
 
 The three runs consumed 269,106 input and 14,602 output tokens, 37 tool calls and 145.5 seconds of review time. Against the preceding multi-window run, that is 47.8% fewer reported tokens and 40.7% less summed review time. A single pass cannot separate model variance from scheduler improvements. Neither primary reference defect was returned, so the improvement is in completion and resource usage, not demonstrated general recall. A stopped investigation may have remaining overall budget because verification is reserved separately.
@@ -28,21 +30,21 @@ The original per-PR limits were unchanged: 16 model requests, 32 tool calls, 300
 | Open-LLM-VTuber-Web #26 | 1/1 | 150/150 | 2 / 2 | 177,958 / 6,549 | 12 | 62.7 s |
 | cmux #1909 | 0/4 | 0/1,690 | 4 / 4 | 174,130 / 9,019 | 11 | 90.0 s |
 
-- **Audio:** The accepted finding points to [line 398](https://github.com/k2-fsa/OmniVoice/blob/c76998a3cb09a3e7ee95425a7ce00c9df61c7003/omnivoice/cli/infer_batch.py#L398), where the output extension uses Python's built-in `format` rather than the parsed format. It matches [CodeRabbit’s batch-format finding](https://github.com/k2-fsa/OmniVoice/pull/179#discussion_r3771373868) despite a different anchor. This is separate from the primary audio-shape issue. At 175,697 reported tokens, the run was below its token threshold; the runner did not capture why the second candidate was unverified.
+- **Audio:** The accepted finding points to [line 398](https://github.com/k2-fsa/OmniVoice/blob/c76998a3cb09a3e7ee95425a7ce00c9df61c7003/omnivoice/cli/infer_batch.py#L398), where the output extension uses Python's built-in `format` rather than the parsed format. It matches [CodeRabbit’s batch-format finding](https://github.com/k2-fsa/OmniVoice/pull/179#discussion_r3771373868) despite a different anchor. This is separate from the primary audio-shape issue. At 175,697 reported tokens, the run was below its token threshold. The runner did not capture why the second candidate was unverified.
 - **Subtitles:** The model reached 184,507 cumulative tokens. Neither candidate was verified. The previously reported drag offset was not returned as a verified result on this run.
 - **Drawer:** The model reached 183,149 cumulative tokens. Four groups were planned, but no group finished its investigation within the allocation. Zero credited lines does not mean zero lines were sent. Four candidate claims remained unverified.
 
-Across the three runs the endpoint reported 519,533 input and 23,820 output tokens, 39 tool calls and 245.4 seconds of review time. Two runs crossed the cumulative token limit; increasing the per-request window alone would not raise it. This small, nonrandom sample does not establish a quality ranking.
+Across the three runs the endpoint reported 519,533 input and 23,820 output tokens, 39 tool calls and 245.4 seconds of review time. Two runs crossed the cumulative token limit. Increasing the per-request window alone would not raise it. This small, nonrandom sample does not establish a quality ranking.
 
 ## First comparison, before multi-window reviews
 
-**Live pass · 2026-12-13.** One of three reviews completed. One was incomplete and one failed without a result. Rook prepared 25 files in preflight; all nine reference inline endpoints were accessible to both the reviewer and GitHub preview parser. No GitHub writes. The model was not given the reference comments or fixes.
+**Live pass · 2026-12-13.** One of three reviews completed. One was incomplete and one failed without a result. Rook prepared 25 files in preflight. All nine reference inline endpoints were accessible to both the reviewer and GitHub preview parser. No GitHub writes. The model was not given the reference comments or fixes.
 
-## Live results
+### Live results
 
-- **Subtitles — complete, 52.1 s.** Rook reported one finding at `src/renderer/src/App.tsx:146`: dragging the subtitle applies a second horizontal translation and the element jumps by half its width. This independently matches CodeRabbit’s *outside-diff* concern, not its three inline comments. The [parent wrapper](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber-Web/blob/8245c6f2df29c70f9b98af3ea473b0d472f574f0/src/renderer/src/App.tsx#L135-L151) and [drag hook](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber-Web/blob/8245c6f2df29c70f9b98af3ea473b0d472f574f0/src/renderer/src/hooks/electron/use-draggable.ts#L76) both apply `translateX(-50%)`. The behavior was not reproduced in the running project or confirmed by the author. Rook did not report drag-position persistence, localization or save/cancel consistency. Usage: 94,350 input / 5,169 output tokens, 10 tool calls.
-- **Audio — incomplete, 82.3 s.** No verified finding was returned. The run reported 176,233 input / 8,157 output tokens across requests and 18 tool calls. The cumulative total (184,390) crossed the configured 180,000-token stop threshold. This does not demonstrate a context-window overflow. Treat the audio-shape issue as unassessed, not a clean result.
-- **Drawer — failed, unscored.** The runner reported `Review or preparation failed` and returned no result. There was no detailed cause or usage report, so we cannot attribute it to a context limit, quota or provider error. The earlier preflight succeeded. No retry was made.
+- **Subtitles: complete, 52.1 s.** Rook reported one finding at `src/renderer/src/App.tsx:146`: dragging the subtitle applies a second horizontal translation and the element jumps by half its width. This independently matches CodeRabbit’s *outside-diff* concern, not its three inline comments. The [parent wrapper](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber-Web/blob/8245c6f2df29c70f9b98af3ea473b0d472f574f0/src/renderer/src/App.tsx#L135-L151) and [drag hook](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber-Web/blob/8245c6f2df29c70f9b98af3ea473b0d472f574f0/src/renderer/src/hooks/electron/use-draggable.ts#L76) both apply `translateX(-50%)`. The behavior was not reproduced in the running project or confirmed by the author. Rook did not report drag-position persistence, localization or save/cancel consistency. Usage: 94,350 input / 5,169 output tokens, 10 tool calls.
+- **Audio: incomplete, 82.3 s.** No verified finding was returned. The run reported 176,233 input / 8,157 output tokens across requests and 18 tool calls. The cumulative total (184,390) crossed the configured 180,000-token stop threshold. This does not demonstrate a context-window overflow. Treat the audio-shape issue as unassessed, not a clean result.
+- **Drawer: failed, unscored.** The runner reported `Review or preparation failed` and returned no result. There was no detailed cause or usage report, so we cannot attribute it to a context limit, quota or provider error. The earlier preflight succeeded. No retry was made.
 
 Neither PR containing a primary reference defect completed. There is no defensible accuracy comparison against CodeRabbit from this pass. Token totals exclude the failed run and are not a billing estimate.
 
@@ -74,7 +76,7 @@ The subtitle review reports a possible double-centering jump during a drag in a 
 
 ## Reproduction
 
-The [manual runner](../benchmarks/public.ts) pins all commit IDs and original GitHub comment end lines. It fetches each public head into an isolated temporary bare Git repository. It checks the merge base, filters the inventory and exercises both added-line parsers. It never checks out or executes the repository. Neither the reference lines, review comments, PR descriptions nor later changes are supplied to the model. The public Git network is required even for preflight; this is intentionally not part of CI.
+The [manual runner](../benchmarks/public.ts) pins all commit IDs and original GitHub comment end lines. It fetches each public head into an isolated temporary bare Git repository. It checks the merge base, filters the inventory and exercises both added-line parsers. It never checks out or executes the repository. Neither the reference lines, review comments, PR descriptions nor later changes are supplied to the model. The public Git network is required even for preflight. This is intentionally not part of CI.
 
 ```sh
 pnpm exec vpx ./benchmarks/public.ts
