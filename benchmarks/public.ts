@@ -217,6 +217,8 @@ async function main() {
   }
 }
 await main().catch(() => {
-  process.stderr.write('Check arguments and provider environment. See docs/public-replay.md.\n')
+  process.stderr.write(
+    'Check arguments and provider environment. See docs/research/public-replay.md.\n',
+  )
   process.exitCode = 1
 })
