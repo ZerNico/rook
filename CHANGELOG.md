@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.9.0](https://github.com/ZerNico/rook/compare/v0.8.0...v0.9.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* POST /api/reviews and POST /api/reviews/:id/continue no longer accept a token allowance, and Review no longer has autoContinue.
+
+### Features
+
+* post automatic reviews that leave a small, named gap ([c23db32](https://github.com/ZerNico/rook/commit/c23db32e89f51c207d4b3aae2d280c69cf77e9bb))
+* remove budgeted automatic continuation ([433c335](https://github.com/ZerNico/rook/commit/433c3356908cea83abb43063aef483714add0278))
+* **reviewer:** let groups read past their planned rounds ([47db7b8](https://github.com/ZerNico/rook/commit/47db7b8dba63eac60f983932ac7f2fbf06b29c50))
+* **reviewer:** record what stopped an investigation with open files ([ab27daf](https://github.com/ZerNico/rook/commit/ab27daf6385dc5eac789e65a163929515cdb183c))
+* **reviewer:** require a disposition for every assessed file ([ee31cf3](https://github.com/ZerNico/rook/commit/ee31cf3c2b9feca474549ca41fb3dded62df1570))
+* **reviewer:** seed second looks with what the first look needed ([d939bd2](https://github.com/ZerNico/rook/commit/d939bd2f16b254dd00ec022afa72fa80cbeb4b9c))
+* **web:** point older runs to the newer review of their pull request ([5c3ca08](https://github.com/ZerNico/rook/commit/5c3ca08bf297f5604d6795ede9f22fedb952ff1b))
+
+
+### Bug Fixes
+
+* keep provider error text out of posted reviews ([04741b9](https://github.com/ZerNico/rook/commit/04741b96b4cecf6a2f34d52d15bf0e374ed64d79))
+* measure a posted gap over the run's own lines and name every file ([f36de29](https://github.com/ZerNico/rook/commit/f36de29ef604f78140ee7a921d618692aba7e4e6))
+* **reviewer:** give loosely worded needs their second look ([2822a9c](https://github.com/ZerNico/rook/commit/2822a9c663ca15698b613fa59efcf9b8aedbc129))
+* **reviewer:** never let reading past a share starve later groups ([7ca9960](https://github.com/ZerNico/rook/commit/7ca99605ca4aa9e54a44396463cf70501569491c))
+* **server:** post a completed series over a review posted with a gap ([0b54615](https://github.com/ZerNico/rook/commit/0b546154bbd0d1530b41d6650a647b59fd0b4506))
+
 ## [0.8.0](https://github.com/ZerNico/rook/compare/v0.7.1...v0.8.0) (2026-12-16)
 
 
