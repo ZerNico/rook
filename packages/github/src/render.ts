@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { groupWalkthrough, hasCompleteCoverage, publishableGap } from '@rook/core'
-import type { CoverageGap, Finding, Publication, Review } from '@rook/core'
+import { checkReplacement, groupWalkthrough, hasCompleteCoverage, publishableGap } from '@rook/core'
+import type { CoverageGap, Finding, Publication, Replacement, Review } from '@rook/core'
 import { parseUnifiedDiff } from './diff'
 import type { DiffIndex } from './diff'
 import { codeSpan, fenced, inlineText, summaryText, truncate } from './markdown'
@@ -24,6 +24,8 @@ export type AnchorLookup = (path: string, line: number) => string | undefined
 export interface InlineComment {
   path: string
   line: number
+  /** First line of a multi-line committable suggestion. */
+  startLine?: number
   body: string
   fingerprint: string
 }
@@ -87,7 +89,12 @@ export function reviewBody(review: Review, count: number): string {
   return `${reviewMarker(review)}\nRook left ${count} inline comment${count === 1 ? '' : 's'}. The summary comment has the full picture.`
 }
 
-function commentBody(finding: Finding, fp: string): string {
+/** Exactly what GitHub needs for a committable suggestion. Never trimmed or truncated. */
+function suggestionBlock(edit: Replacement): string {
+  return `\`\`\`suggestion\n${edit.after.join('\n')}\n\`\`\``
+}
+
+function commentBody(finding: Finding, fp: string, edit?: Replacement): string {
   const parts = [`**${label(finding)}** · ${inlineText(finding.title, 120, false)}`]
   parts.push(inlineText(finding.explanation, 1500))
   if (finding.failureScenario.trim() !== '') {
@@ -102,9 +109,16 @@ function commentBody(finding: Finding, fp: string): string {
       `<details>\n<summary>Evidence</summary>\n\n${evidence.map((item) => `- ${item}`).join('\n')}\n\n</details>`,
     )
   }
-  if (finding.suggestion && finding.suggestion.trim() !== '') {
+  const fallback = checkReplacement(finding.replacement)
+  if (edit) {
+    parts.push(suggestionBlock(edit))
+  } else if (finding.suggestion && finding.suggestion.trim() !== '') {
     parts.push(
       `<details>\n<summary>Suggested fix (not applied)</summary>\n\n${fenced(finding.suggestion, 1500)}\n\n</details>`,
+    )
+  } else if (fallback) {
+    parts.push(
+      `<details>\n<summary>Suggested fix (not applied)</summary>\n\n${fenced(fallback.after.join('\n'), 1500)}\n\n</details>`,
     )
   }
   parts.push(`<!-- rook:finding:v1 fp=${fp} -->`)
@@ -314,6 +328,25 @@ export function render(
   const extra: Array<Finding> = []
   const fingerprints = new Set<string>()
   const inlineFindings: Array<Finding> = []
+  const edited: Array<{ path: string; start: number; end: number }> = []
+  // A committable suggestion only for a complete review, and only when GitHub's own patch has
+  // exactly the replaced lines as consecutive added lines. Overlapping edits keep the first.
+  const nativeEdit = (finding: Finding): Replacement | undefined => {
+    const edit = complete ? checkReplacement(finding.replacement) : undefined
+    if (!edit) {
+      return undefined
+    }
+    const start = finding.line - edit.before.length + 1
+    if (
+      start < 1 ||
+      edit.before.some((text, i) => anchor(finding.path, start + i) !== text) ||
+      edited.some((r) => r.path === finding.path && r.start <= finding.line && start <= r.end)
+    ) {
+      return undefined
+    }
+    edited.push({ path: finding.path, start, end: finding.line })
+    return edit
+  }
   for (const finding of findings) {
     const lineText = anchored ? anchor(finding.path, finding.line) : undefined
     if (lineText === undefined || comments.length >= maxInline) {
@@ -326,10 +359,13 @@ export function render(
     }
     fingerprints.add(fp)
     inlineFindings.push(finding)
+    const edit = nativeEdit(finding)
+    const start = edit ? finding.line - edit.before.length + 1 : finding.line
     comments.push({
       path: finding.path,
       line: finding.line,
-      body: commentBody(finding, fp),
+      ...(start < finding.line ? { startLine: start } : null),
+      body: commentBody(finding, fp, edit),
       fingerprint: fp,
     })
   }
@@ -465,6 +501,11 @@ export function publication(review: Review, descriptionSummary = false): Publica
     body: rendered.body,
     ...(rendered.description ? { description: rendered.description } : null),
     ...(rendered.descriptionAtPlaceholder ? { descriptionAtPlaceholder: true } : null),
-    comments: rendered.comments.map(({ path, line, body }) => ({ path, line, body })),
+    comments: rendered.comments.map(({ path, line, startLine, body }) => ({
+      path,
+      line,
+      ...(startLine === undefined ? null : { startLine }),
+      body,
+    })),
   }
 }

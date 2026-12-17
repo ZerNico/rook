@@ -303,3 +303,88 @@ describe('an unfinished automatic review posted with a gap', () => {
     expect(comments).toEqual([])
   })
 })
+
+const edit = (before: Array<string>, after: Array<string>) => ({ replacement: { before, after } })
+
+describe('committable suggestions', () => {
+  const MULTI = [
+    'diff --git a/src/b.ts b/src/b.ts',
+    '--- a/src/b.ts',
+    '+++ b/src/b.ts',
+    '@@ -1,2 +1,4 @@',
+    ' const a = 1',
+    '+const b = a',
+    '+\tconst c = b ?? null',
+    '+const d = "ü"',
+    ' export {}',
+    '',
+  ].join('\n')
+  const suggest = (f: Parameters<typeof finding>[0], diff = MULTI, extra = {}) =>
+    publication(review({ diff, result: result({ findings: [finding(f)] }), ...extra })).comments
+
+  it('posts one exact literal block over the replaced added lines', () => {
+    const [single] = suggest({
+      path: 'src/b.ts',
+      line: 3,
+      ...edit(['\tconst c = b ?? null'], ['\tconst c = b ?? fallback']),
+    })
+    expect(single.startLine).toBeUndefined()
+    expect(single.body).toContain(
+      '\n\n```suggestion\n\tconst c = b ?? fallback\n```\n\n<!-- rook:finding',
+    )
+    expect(single.body).not.toContain('not applied')
+    const [multi] = suggest({
+      path: 'src/b.ts',
+      line: 4,
+      ...edit(['const b = a', '\tconst c = b ?? null', 'const d = "ü"'], ['const d = "ü"']),
+    })
+    expect(multi).toMatchObject({ line: 4, startLine: 2 })
+    expect(multi.body).toContain('```suggestion\nconst d = "ü"\n```')
+  })
+
+  it('falls back to the collapsed text when the edit does not match GitHub’s patch', () => {
+    for (const bad of [
+      // Text differs from the added line.
+      edit(['const c = b ?? null'], ['x']),
+      // Line 1 is context, not an added line.
+      edit(['const a = 1', 'const b = a'], ['x']),
+      // A fence would break out of the block.
+      edit(['const b = a'], ['```', 'x']),
+      // No change at all.
+      edit(['const b = a'], ['const b = a']),
+    ]) {
+      const [comment] = suggest({
+        path: 'src/b.ts',
+        line: bad.replacement.before.length + 1,
+        ...bad,
+      })
+      expect(comment.startLine).toBeUndefined()
+      expect(comment.body).not.toContain('```suggestion')
+    }
+    const [prose] = suggest({
+      path: 'src/b.ts',
+      line: 2,
+      suggestion: 'Check for undefined first.',
+      ...edit(['const a = 1'], ['x']),
+    })
+    expect(prose.body).toContain('Suggested fix (not applied)')
+    expect(prose.body).toContain('Check for undefined first.')
+  })
+
+  it('keeps only the first of two overlapping edits and none in a partial post', () => {
+    const findings = [
+      finding({
+        path: 'src/b.ts',
+        line: 3,
+        ...edit(['const b = a', '\tconst c = b ?? null'], ['y']),
+      }),
+      finding({ path: 'src/b.ts', line: 2, title: 'Other', ...edit(['const b = a'], ['z']) }),
+    ]
+    const pub = publication(review({ diff: MULTI, result: result({ findings }) }))
+    expect(pub.comments.filter((c) => c.body.includes('```suggestion'))).toHaveLength(1)
+    const partial = publication(
+      review({ diff: MULTI, result: { ...gapResult(), findings: [findings[1]] } }),
+    )
+    expect(partial.comments.every((c) => !c.body.includes('```suggestion'))).toBe(true)
+  })
+})

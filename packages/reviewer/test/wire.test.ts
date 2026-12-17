@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { toCodecOpenAI } from 'effect/ai/OpenAiStructuredOutput'
 import { describe, expect, it } from 'vitest'
-import { Investigation, PartAssessment } from '../src/prompts'
+import { Investigation, PartAssessment, PlainVerdict, Verdict } from '../src/prompts'
 import { WireInt } from '../src/wire'
 
 it('keeps strict local integer validation without sending unsupported bounds', () => {
@@ -58,6 +58,20 @@ function strictProblems(schema: unknown, at = '$'): Array<string> {
     ...[...node].flatMap(([key, value]) => strictProblems(value, `${at}.${key}`)),
   ]
 }
+
+describe('verdict wire schema', () => {
+  it('passes the strict rules with and without the optional edit', () => {
+    for (const schema of [Verdict, PlainVerdict]) {
+      expect(strictProblems(toCodecOpenAI(schema).jsonSchema)).toEqual([])
+    }
+    const { codec } = toCodecOpenAI(Verdict)
+    const base = { verdict: 'confirmed', reason: 'r', evidence: [] }
+    expect(Schema.decodeUnknownSync(codec)({ ...base, replacement: null })).toEqual(base)
+    expect(
+      Schema.decodeUnknownSync(codec)({ ...base, replacement: { before: ['a'], after: ['b'] } }),
+    ).toEqual({ ...base, replacement: { before: ['a'], after: ['b'] } })
+  })
+})
 
 describe('final answer wire schema', () => {
   for (const [name, schema] of [

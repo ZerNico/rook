@@ -17,6 +17,8 @@ export interface Plan {
   rawFinals?: Array<string>
   verdict?: 'confirmed' | 'rejected' | ((req: ChatRequest) => 'confirmed' | 'rejected')
   verifierTurns?: Array<Array<Call>>
+  /** Sent with each verdict as `replacement`, malformed values included. */
+  replacement?: Json
   usage?: null
 }
 
@@ -42,7 +44,12 @@ export const planned = (plan: Plan): Script => {
       const v =
         typeof plan.verdict === 'function' ? plan.verdict(req) : (plan.verdict ?? 'confirmed')
       return {
-        content: JSON.stringify({ verdict: v, reason: `scripted ${v}`, evidence: [] }),
+        content: JSON.stringify({
+          verdict: v,
+          reason: `scripted ${v}`,
+          evidence: [],
+          ...(plan.replacement === undefined ? null : { replacement: plan.replacement }),
+        }),
         ...usage,
       }
     }

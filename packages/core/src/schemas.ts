@@ -30,6 +30,11 @@ export const Finding = S.Struct({
   failureScenario: S.String,
   evidence: list(S.String),
   suggestion: optionalString,
+  /**
+   * A checked, committable edit: `before` is the exact current text of the added lines that end
+   * at `line`, `after` replaces them. Rook never applies it.
+   */
+  replacement: S.optionalKey(S.Struct({ before: list(S.String), after: list(S.String) })),
 })
 export const ReviewStage = S.Literals(['investigation', 'synthesis', 'verification'])
 export const ReviewStopCode = S.Literals([
@@ -279,7 +284,10 @@ export const Publication = S.Struct({
   confirmation: optionalString,
   passes: optionalCount,
   body: S.String,
-  comments: list(S.Struct({ path: S.String, line: S.Int, body: S.String })),
+  /** `startLine` marks a multi-line comment, which a committable suggestion can be. */
+  comments: list(
+    S.Struct({ path: S.String, line: S.Int, startLine: S.optionalKey(S.Int), body: S.String }),
+  ),
 })
 const setting = S.Struct({
   value: count,

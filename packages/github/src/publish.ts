@@ -259,6 +259,7 @@ export async function publish(
             !expected ||
             expected.path !== comment.path ||
             expected.line !== comment.line ||
+            expected.startLine !== comment.startLine ||
             expected.body !== comment.body
           )
         })
@@ -406,6 +407,9 @@ export async function publish(
               path: c.path,
               line: c.line,
               side: 'RIGHT',
+              ...(c.startLine === undefined
+                ? null
+                : { start_line: c.startLine, start_side: 'RIGHT' }),
               body: c.body,
             })),
           }),

@@ -606,3 +606,68 @@ describe('one-time confirmed publication', () => {
     },
   )
 })
+
+describe('publish: committable suggestions', () => {
+  const MULTI =
+    '@@ -1,2 +1,4 @@\n const a = 1\n+const b = a\n+const c = b\n+const d = c\n export {}'
+  const suggested = (diffLines = MULTI) =>
+    review({
+      diff: `diff --git a/src/b.ts b/src/b.ts\n--- a/src/b.ts\n+++ b/src/b.ts\n${diffLines}\n`,
+      result: result({
+        findings: [
+          finding({
+            path: 'src/b.ts',
+            line: 3,
+            replacement: { before: ['const b = a', 'const c = b'], after: ['const c = a'] },
+          }),
+        ],
+      }),
+    })
+
+  it('posts a multi-line range on the right side with the literal block', async () => {
+    const fake = new FakeGitHub()
+    fake.files = [{ filename: 'src/b.ts', patch: MULTI }]
+    const { api } = setup(fake)
+    await api.publish(CONFIG, REPO, suggested())
+    const posted = fake.writes().find((c) => c.route === POST_REVIEW)
+    expect(posted?.params.comments).toEqual([
+      expect.objectContaining({
+        path: 'src/b.ts',
+        line: 3,
+        side: 'RIGHT',
+        start_line: 2,
+        start_side: 'RIGHT',
+        body: expect.stringContaining('```suggestion\nconst c = a\n```'),
+      }),
+    ])
+  })
+
+  it('posts plain text when GitHub’s patch no longer has the exact lines', async () => {
+    const fake = new FakeGitHub()
+    fake.files = [{ filename: 'src/b.ts', patch: MULTI.replace('+const b = a', '+const b = a2') }]
+    const { api } = setup(fake)
+    await api.publish(CONFIG, REPO, suggested())
+    const [comment] = fake.reviewComments
+    expect(String(comment.body)).not.toContain('```suggestion')
+    expect(String(comment.body)).toContain('Suggested fix (not applied)')
+    const posted = fake.writes().find((c) => c.route === POST_REVIEW)
+    expect(JSON.stringify(posted?.params.comments)).not.toContain('start_line')
+  })
+
+  it('refuses a confirmed one-time plan when the suggestion would change, before any write', async () => {
+    const fake = new FakeGitHub()
+    fake.files = [{ filename: 'src/b.ts', patch: MULTI.replace('+const b = a', '+const b = a2') }]
+    const { api } = setup(fake)
+    const target = { ...suggested(), preview: true }
+    const plan = publication(target)
+    expect(plan.comments[0].startLine).toBe(2)
+    const error = await rejection(
+      api.publishOnce(CONFIG, { ...REPO, enabled: false, publish: false }, target, {
+        plan,
+        onWrite: () => undefined,
+      }),
+    )
+    expect(error.code).toBe('stale')
+    expect(fake.writes()).toEqual([])
+  })
+})

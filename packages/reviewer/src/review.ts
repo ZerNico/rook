@@ -13,6 +13,7 @@ import type {
   ReviewResult,
   ReviewStopCode,
 } from '@rook/core'
+import { checkReplacement } from '@rook/core'
 import { Effect, Option, Ref, Schema } from 'effect'
 import { AiError, Chat } from 'effect/ai'
 import type { LanguageModel, Response } from 'effect/ai'
@@ -82,6 +83,7 @@ import {
   guidanceSection,
   Investigation,
   VERIFIER_SYSTEM,
+  PlainVerdict,
   Verdict,
   budgetSection,
   changeOutline,
@@ -492,7 +494,11 @@ const investigatorSystem = (ctx: ContextBudget) =>
   ctx.inputLimit < 6000 || ctx.retries >= 2 ? COMPACT_INVESTIGATOR : INVESTIGATOR_SYSTEM
 const decodeAssessment = Schema.decodeUnknownOption(PartAssessment)
 const decodeInvestigation = Schema.decodeUnknownOption(Investigation)
-const decodeVerdict = Schema.decodeUnknownOption(Verdict)
+const decodeFullVerdict = Schema.decodeUnknownOption(Verdict)
+const decodePlainVerdict = Schema.decodeUnknownOption(PlainVerdict)
+/** A malformed optional edit never costs a verdict: the rest still decodes without it. */
+const decodeVerdict = (input: unknown): Option.Option<Verdict> =>
+  Option.orElse(decodeFullVerdict(input), () => decodePlainVerdict(input))
 
 /**
  * A final answer given directly as JSON text, when it is a single object that passes the schema.
@@ -1968,6 +1974,7 @@ const inference = (
         label = VERDICT_LABEL[v.verdict]
         if (v.verdict === 'confirmed' && v.reason.trim()) {
           const evidence = yield* publishedEvidence(snap, reader, c.evidence, v.evidence)
+          const replacement = yield* replacementAt(snap, reader, c.path, c.line, v.replacement)
           findings.push({
             path: c.path,
             line: c.line,
@@ -1977,6 +1984,7 @@ const inference = (
             failureScenario: `${c.trigger.trim()} ${c.consequence.trim()}`.trim(),
             evidence: [...evidence, `Verification: ${v.reason.trim()}`],
             ...(c.suggestion?.trim() ? { suggestion: c.suggestion.trim() } : null),
+            ...(replacement ? { replacement } : null),
           })
         } else if (v.verdict === 'confirmed') {
           label = 'Not verified'
@@ -2106,6 +2114,37 @@ const inference = (
       message: `${complete ? 'Review finished' : 'Review incomplete'} with ${plural(findings.length, 'finding')} and ${rejected.length} set aside`,
     })
     return result
+  })
+
+/**
+ * The verifier's edit, only when it replaces exactly the changed lines that end at the finding,
+ * byte for byte as they are at head. Anything else is dropped. The finding stays either way.
+ */
+const replacementAt = (
+  snap: Snapshot,
+  reader: Reader,
+  path: string,
+  line: number,
+  value: unknown,
+) =>
+  Effect.gen(function* () {
+    const replacement = checkReplacement(value)
+    const file = snap.files.find((f) => f.path === path)
+    if (!replacement || !file || !Number.isInteger(line)) {
+      return undefined
+    }
+    const start = line - replacement.before.length + 1
+    const lines = yield* reader.lines('head', path)
+    // Line endings other than LF can't be suggested safely.
+    if (start < 1 || typeof lines === 'string' || lines.some((l) => l.endsWith('\r'))) {
+      return undefined
+    }
+    for (const [i, text] of replacement.before.entries()) {
+      if (!file.added.has(start + i) || lines[start - 1 + i] !== text) {
+        return undefined
+      }
+    }
+    return replacement
   })
 
 /** `b` plus twice the distance to `a`: twice a fair share measured from current usage. */
@@ -2426,6 +2465,29 @@ const verify = (
     const ask = (text: string) =>
       structured(e, vchat, VERDICT_TOKENS, text, 'verdict', ceiling, (t) =>
         vchat.generateObject({ prompt: t, schema: Verdict, objectName: 'verdict' }),
+      ).pipe(
+        // The edit is optional. If the answer can't be read with it, ask once without it.
+        Effect.catch((error) =>
+          Object.getOwnPropertyDescriptor(error, 'malformedResponse')?.value !== true
+            ? Effect.fail(error)
+            : structured(
+                e,
+                vchat,
+                VERDICT_TOKENS,
+                text,
+                'verdict',
+                ceiling,
+                (
+                  t,
+                ): Effect.Effect<
+                  { value: Verdict; usage: Response.Usage },
+                  AiError.AiError,
+                  LanguageModel.LanguageModel
+                > =>
+                  vchat.generateObject({ prompt: t, schema: PlainVerdict, objectName: 'verdict' }),
+                true,
+              ),
+        ),
       )
     if (toolStop !== undefined) {
       const verdict = yield* ask(FINAL_VERDICT_TIGHT)

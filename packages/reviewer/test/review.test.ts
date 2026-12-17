@@ -30,6 +30,20 @@ const setup = async (
   return { provider, repo, model, input: { cwd: repo.dir, base: 'main', head: 'feature', model } }
 }
 
+/** The edit a confirmed finding keeps when the verifier proposes `replacement`. */
+const replacementFrom = async (replacement: Parameters<typeof planned>[0]['replacement']) => {
+  const { input } = await setup(
+    planned({
+      final: { summary: 'One issue.', walkthrough: [], candidates: [candidate()] },
+      verdict: 'confirmed',
+      replacement,
+    }),
+  )
+  const result = await runEffect(review(input))
+  expect(result.findings).toHaveLength(1)
+  return result.findings[0].replacement
+}
+
 describe('review', () => {
   it('keeps excluded files out of prompts, tool results and searches', async () => {
     const { provider, input } = await setup(
@@ -133,6 +147,31 @@ describe('review', () => {
     )!
     expect(verifier.messages.filter((m) => m.role === 'user')).toHaveLength(1)
     expect(JSON.stringify(verifier.messages)).not.toContain('Two issues.')
+  })
+
+  it('keeps a replacement only when it is the exact changed lines ending at the finding', async () => {
+    const fix = ['  if (!user) throw new Error(`unknown user ${id}`)']
+    expect(await replacementFrom({ before: ['  if (!user) return null'], after: fix })).toEqual({
+      before: ['  if (!user) return null'],
+      after: fix,
+    })
+    // Line 9 is unchanged context, so a range that includes it is dropped.
+    expect(
+      await replacementFrom({
+        before: ['  const user = users.get(id)', '  if (!user) return null'],
+        after: fix,
+      }),
+    ).toBeUndefined()
+    // Text that differs from the file, even only in spacing, is dropped.
+    expect(
+      await replacementFrom({ before: ['if (!user) return null'], after: fix }),
+    ).toBeUndefined()
+    expect(
+      await replacementFrom({ before: ['  if (!user) return null'], after: ['```', 'x'] }),
+    ).toBeUndefined()
+    // A malformed or missing replacement never costs the verified finding.
+    expect(await replacementFrom({ before: 'nope' })).toBeUndefined()
+    expect(await replacementFrom(null)).toBeUndefined()
   })
 
   it('drops candidates the verifier rejects and earlier findings', async () => {
