@@ -1,6 +1,10 @@
 // Synthetic test doubles and helpers. No network, credentials or inference.
 /* eslint-disable typescript/no-explicit-any, typescript/no-unsafe-assignment -- the test client exposes parsed JSON responses for assertions */
 import type {
+  CommandKind,
+  HostWrite,
+  WriteDelivery,
+  WriteReceipt,
   Progress,
   OpenPullRequest,
   PullRequest,
@@ -80,7 +84,18 @@ export interface FakeState {
   pulls: Array<OpenPullRequest>
   /** Pull requests no longer open: their final state for pullStatus. */
   ended?: Map<number, 'merged' | 'closed'>
-  commands: Array<{ id: string; number: number; createdAt: string }>
+  /** Verified commands the host returns. `kind` defaults to `review`. */
+  commands: Array<{
+    id: string
+    number: number
+    createdAt: string
+    kind?: CommandKind
+    actorId?: string
+  }>
+  /** Conversation comments Rook posted, by key. */
+  comments: Array<{ number: number; key: string; body: string; id: string }>
+  /** Answer the next comment writes with this instead of posting. */
+  commentImpl?: (write: HostWrite, delivery: WriteDelivery) => Promise<WriteReceipt | undefined>
   published: Array<Review>
   reviews: Array<ReviewInput>
   /** Operator limits passed with each review, in call order. */
@@ -204,7 +219,24 @@ export const fakeEngines = (state: FakeState): Engines => ({
         state.published.push(review)
       },
       reportProgress: async () => ({ status: 'unsupported' }),
-      commands: async () => state.commands,
+      commands: async () =>
+        state.commands.map((c) => ({ kind: 'review' as const, actorId: '1', ...c })),
+      comment: async (_config, _repo, write, delivery) => {
+        const custom = await state.commentImpl?.(write, delivery)
+        if (custom) {
+          return custom
+        }
+        if (delivery.reconcileOnly) {
+          const found = state.comments.find((c) => c.key === write.key)
+          return found ? { status: 'sent', remoteId: found.id } : { status: 'missing' }
+        }
+        if (!(await delivery.beforeWrite())) {
+          return { status: 'stale' }
+        }
+        const id = String(9000 + state.comments.length)
+        state.comments.push({ ...write, id })
+        return { status: 'sent', remoteId: id }
+      },
       configureWebhook: async (_config, hook) => {
         state.webhookConfigs.push(hook)
       },
@@ -228,6 +260,7 @@ export const fakeEngines = (state: FakeState): Engines => ({
 export const newState = (): FakeState => ({
   pulls: [pr(5, 2)],
   commands: [],
+  comments: [],
   published: [],
   reviews: [],
   budgets: [],

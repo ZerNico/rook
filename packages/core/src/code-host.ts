@@ -43,6 +43,47 @@ export type ProgressReceipt =
   /** Only a definitive refusal of this POST permits releasing its creation intent. */
   | { status: 'retry'; createRefused?: boolean; retryAfterMs?: number }
 
+/** What a maintainer can ask for in a pull request comment. */
+export type CommandKind = 'review' | 'full-review' | 'pause' | 'resume' | 'resolve' | 'help'
+
+/** A request the host verified: a human with write access, on an open PR of this repository. */
+export interface HostCommand {
+  id: string
+  number: number
+  createdAt: string
+  kind: CommandKind
+  /** The host's immutable user ID, never a login. */
+  actorId: string
+}
+
+/**
+ * A reply Rook writes on a pull request. `key` goes into a hidden marker, so an answer lost to a
+ * dropped connection or a restart can be found again instead of posting twice.
+ */
+export interface HostWrite {
+  number: number
+  key: string
+  body: string
+}
+
+export interface WriteDelivery {
+  /** An earlier attempt may have landed. Only look for it and never write again. */
+  reconcileOnly: boolean
+  /** Persist the intent right before the request, inside the PR lock. False means stop. */
+  beforeWrite: () => Promise<boolean>
+}
+
+export type WriteReceipt =
+  | { status: 'sent'; remoteId: string }
+  /** Nothing was written: the PR closed or moved, or the write is no longer wanted. */
+  | { status: 'stale' }
+  /** The host refused the request for good, for example for lack of permission. */
+  | { status: 'denied' }
+  /** Nothing was written yet. Try again later. */
+  | { status: 'retry'; retryAfterMs?: number }
+  /** The write may have landed but can't be found yet. Look again later, never repeat it. */
+  | { status: 'missing' }
+
 /** What an authenticated delivery may do: wake polling sooner. It never carries a decision. */
 export type WebhookWake =
   | { kind: 'ping' }
@@ -98,11 +139,7 @@ export interface CodeHost<Connection> {
       signDescription?: (text: string) => string
     },
   ): Promise<void>
-  commands(
-    config: Connection,
-    repo: Repository,
-    since: string,
-  ): Promise<Array<{ id: string; number: number; createdAt: string }>>
+  commands(config: Connection, repo: Repository, since: string): Promise<Array<HostCommand>>
   reportProgress(
     config: Connection,
     repo: Repository,
@@ -110,6 +147,13 @@ export interface CodeHost<Connection> {
     progress: HostProgress,
     delivery: ProgressDelivery,
   ): Promise<ProgressReceipt>
+  /** Post Rook's own conversation comment on a pull request, at most once per key. */
+  comment?(
+    config: Connection,
+    repo: Repository,
+    write: HostWrite,
+    delivery: WriteDelivery,
+  ): Promise<WriteReceipt>
   /** Point the host's webhook at `url`, signed with `secret`. Optional: polling still works. */
   configureWebhook?(config: Connection, hook: { url: string; secret: string }): Promise<void>
   /** Authenticate a delivery in constant time before reading anything from it. */

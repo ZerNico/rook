@@ -25,6 +25,8 @@ export interface ReviewInput {
   title?: string
   model: ModelConfig
   automatic?: boolean
+  /** An explicit `review` request may reuse automatic history. Never `full review`. */
+  reuseBaseline?: boolean
   baseline?: Baseline
   onMemory?: (memory: ReviewMemory) => void
   onProgress?: (p: Progress) => void

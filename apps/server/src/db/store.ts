@@ -4,11 +4,14 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { hasCompleteCoverage } from '@rook/core'
 import type {
   Activity,
+  CommandKind,
+  HostCommand,
   ModelLimits,
   Progress,
   ProgressChannel,
   Phase,
   Provider,
+  PullRequest,
   Repository,
   RepositoryDefaults,
   Review,
@@ -30,20 +33,23 @@ import {
 } from 'drizzle-orm'
 import { makeWithDefaults } from 'drizzle-orm/effect-sqlite-node'
 import { migrate } from 'drizzle-orm/effect-sqlite-node/migrator'
-import { Effect, Layer } from 'effect'
+import { Data, Effect, Layer } from 'effect'
+import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import {
   DEAD_PHASES,
   commands as commandsTable,
   events as eventsTable,
   hostConnection as hostTable,
+  hostActions as actionsTable,
   hostProgress as deliveryTable,
   meta as metaTable,
   providers as providersTable,
+  pullStates as pullStatesTable,
   repositories as repositoriesTable,
   reviews as reviewsTable,
 } from './schema'
-import type { Continuation, EventKind, SeriesProgress } from './schema'
+import type { CommandOutcome, Continuation, EventKind, SeriesProgress } from './schema'
 
 export const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url))
 
@@ -57,6 +63,39 @@ export const TERMINAL_PHASES: Array<Phase> = [
 ]
 
 export type ReviewRow = typeof reviewsTable.$inferSelect
+export type ActionRow = typeof actionsTable.$inferSelect
+export type NewReview = Omit<typeof reviewsTable.$inferInsert, 'createdAt' | 'updatedAt' | 'phase'>
+export type NewAction = Omit<typeof actionsTable.$inferInsert, 'id' | 'createdAt' | 'updatedAt'>
+
+/** The activity line of an automatic run stopped by a pause. */
+export const PAUSED_MESSAGE = 'Stopped because automatic reviews of this pull request were paused'
+
+/** Rook's own reply to a command, from what the command did. */
+export interface CommandReply {
+  kind: CommandKind
+  outcome: CommandOutcome
+  /** The revision a queued review covers. */
+  head?: string
+  /** A pause found a review already posting. */
+  posting: boolean
+}
+
+export interface CommandInput {
+  command: HostCommand
+  host: HostIdentity
+  polled: Repository
+  /** The open pull request as listed in this poll, without its description. */
+  pr?: PullRequest
+  /** The PR currently qualifies for an automatic review. */
+  eligible: boolean
+  provider?: { id: string; model: string }
+  review: (pr: PullRequest, provider: { id: string; model: string }) => NewReview
+  runKey: (pr: PullRequest) => string
+  reply: (reply: CommandReply) => string
+}
+
+/** The repository changed while a command was being handled. Nothing is written. */
+class StaleCommand extends Data.TaggedError('StaleCommand') {}
 export type { EventKind }
 export interface EventRow {
   readonly id: number
@@ -456,7 +495,7 @@ export const makeStore = Effect.gen(function* () {
       }
     })
 
-  type Tx = Pick<typeof db, 'select' | 'insert' | 'update'>
+  type Tx = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete'>
 
   /**
    * Insert the next pass of an incomplete review as a private manual preview of the same pinned
@@ -516,6 +555,376 @@ export const makeStore = Effect.gen(function* () {
       yield* tx.insert(eventsTable).values({ reviewId: childId, kind: 'review', at })
       yield* tx.insert(eventsTable).values({ reviewId: parentId, kind: 'review', at })
       return { status: 'created' as const, id: childId }
+    })
+
+  /**
+   * A slow host lookup can race a mode change, reconnect or new activation. Only act on the exact
+   * policy that was polled.
+   */
+  const samePolicy = (tx: Tx, host: HostIdentity, polled: Repository, repositoryId: string) =>
+    Effect.gen(function* () {
+      const [connection] = yield* tx.select().from(hostTable).limit(1)
+      const [repo] = yield* tx
+        .select()
+        .from(repositoriesTable)
+        .where(eq(repositoriesTable.id, repositoryId))
+      if (
+        !connection ||
+        connectionKey(connection) !== connectionKey(host) ||
+        !repo?.active ||
+        !repo.enabled ||
+        repo.publish !== polled.publish ||
+        repo.fullName !== polled.fullName ||
+        repo.installationId !== (polled.installationId ?? 0) ||
+        repo.automaticSince !== (polled.automaticSince ?? null) ||
+        JSON.stringify(repo.baseBranches) !== JSON.stringify(polled.baseBranches ?? null) ||
+        // A skip rule saved during the poll must not be outrun by a stale enqueue.
+        JSON.stringify(repo.skipAuthors?.length ? repo.skipAuthors : null) !==
+          JSON.stringify(polled.skipAuthors ?? null) ||
+        JSON.stringify(repo.skipTitleKeywords?.length ? repo.skipTitleKeywords : null) !==
+          JSON.stringify(polled.skipTitleKeywords ?? null)
+      ) {
+        return undefined
+      }
+      return repo
+    })
+
+  const pausedTx = (tx: Tx, repositoryId: string, number: number) =>
+    tx
+      .select({ paused: pullStatesTable.paused })
+      .from(pullStatesTable)
+      .where(
+        and(eq(pullStatesTable.repositoryId, repositoryId), eq(pullStatesTable.number, number)),
+      )
+      .pipe(Effect.map((rows) => rows[0]?.paused === true))
+
+  const insertReviewTx = (tx: Tx, row: NewReview, host?: HostIdentity, polled?: Repository) =>
+    Effect.gen(function* () {
+      if (host && polled && !(yield* samePolicy(tx, host, polled, row.repositoryId))) {
+        return undefined
+      }
+      if (row.trigger === 'automatic') {
+        // A maintainer paused automatic reviews of this pull request.
+        if (yield* pausedTx(tx, row.repositoryId, row.number)) {
+          return undefined
+        }
+        // A requested review of this exact revision already covers it.
+        const [covered] = yield* tx
+          .select({ id: reviewsTable.id })
+          .from(reviewsTable)
+          .where(
+            and(
+              eq(reviewsTable.repositoryId, row.repositoryId),
+              eq(reviewsTable.number, row.number),
+              eq(reviewsTable.trigger, 'command'),
+              eq(reviewsTable.headSha, row.headSha),
+              eq(reviewsTable.baseSha, row.baseSha),
+              notInArray(reviewsTable.phase, [...DEAD_PHASES]),
+            ),
+          )
+          .limit(1)
+        if (covered) {
+          return undefined
+        }
+      }
+      const at = now()
+      const inserted = yield* tx
+        .insert(reviewsTable)
+        .values({ ...row, phase: 'queued', createdAt: at, updatedAt: at })
+        .onConflictDoNothing()
+        .returning()
+      const created = inserted[0]
+      if (!created) {
+        return undefined
+      }
+      // Only new, expressly public jobs create delivery intent. Inserting the
+      // review and both pending signals is atomic; never backfill historic runs.
+      if (
+        host &&
+        !created.preview &&
+        created.trigger !== 'manual' &&
+        !created.parentId &&
+        !created.pr.fork &&
+        !created.pr.draft
+      ) {
+        const [connection] = yield* tx.select().from(hostTable).limit(1)
+        const [repo] = yield* tx
+          .select()
+          .from(repositoriesTable)
+          .where(eq(repositoriesTable.id, created.repositoryId))
+        if (
+          connection &&
+          connectionKey(connection) === connectionKey(host) &&
+          repo?.active &&
+          repo.enabled &&
+          repo.publish &&
+          repo.fullName === created.repo
+        ) {
+          const channels: Array<ProgressChannel> = []
+          if (repo.progressChecks) {
+            channels.push('check')
+          }
+          if (repo.progressComment) {
+            channels.push('comment')
+          }
+          for (const channel of channels) {
+            yield* tx.insert(deliveryTable).values({
+              reviewId: created.id,
+              channel,
+              connection: connectionKey(host),
+              installationId: repo.installationId || null,
+            })
+          }
+        }
+      }
+      const interrupted: Array<string> = []
+      if (row.trigger !== 'manual') {
+        // Newer work replaces queued automatic work on the same PR. A queued request for the
+        // same revision stays: each maintainer request runs.
+        const superseded = yield* tx
+          .update(reviewsTable)
+          .set({ phase: 'superseded', updatedAt: at })
+          .where(
+            and(
+              eq(reviewsTable.repositoryId, row.repositoryId),
+              eq(reviewsTable.number, row.number),
+              ne(reviewsTable.id, created.id),
+              eq(reviewsTable.phase, 'queued'),
+              ne(reviewsTable.trigger, 'manual'),
+              or(eq(reviewsTable.trigger, 'automatic'), ne(reviewsTable.headSha, row.headSha)),
+            ),
+          )
+          .returning({ id: reviewsTable.id })
+        for (const old of superseded) {
+          yield* tx.insert(eventsTable).values({ reviewId: old.id, kind: 'review', at })
+        }
+        // Abort only after this transaction commits. A GitHub write already
+        // in flight is reconciled by the publisher, never retried here.
+        const stale = yield* tx
+          .update(reviewsTable)
+          .set({ cancelRequested: true, updatedAt: at })
+          .where(
+            and(
+              eq(reviewsTable.repositoryId, row.repositoryId),
+              eq(reviewsTable.number, row.number),
+              ne(reviewsTable.id, created.id),
+              inArray(reviewsTable.phase, ['preparing', 'investigating', 'verifying']),
+              ne(reviewsTable.trigger, 'manual'),
+              ne(reviewsTable.headSha, row.headSha),
+            ),
+          )
+          .returning({ id: reviewsTable.id })
+        interrupted.push(...stale.map((r) => r.id))
+      }
+      yield* tx.insert(eventsTable).values({ reviewId: created.id, kind: 'review', at })
+      return { ...created, interrupted }
+    })
+
+  /** Stop automatic work on one PR for a pause. Explicit requests and posting runs keep going. */
+  const pauseAutomatic = (tx: Tx, repositoryId: string, number: number, at: string) =>
+    Effect.gen(function* () {
+      const scope = and(
+        eq(reviewsTable.repositoryId, repositoryId),
+        eq(reviewsTable.number, number),
+        eq(reviewsTable.trigger, 'automatic'),
+      )
+      // Release the run key, so resuming can queue the same revision again.
+      const queued = yield* tx
+        .update(reviewsTable)
+        .set({ phase: 'cancelled', cancelRequested: true, runKey: null, updatedAt: at })
+        .where(and(scope, eq(reviewsTable.phase, 'queued')))
+        .returning({ id: reviewsTable.id })
+      for (const { id } of queued) {
+        yield* tx.insert(eventsTable).values({
+          reviewId: id,
+          kind: 'activity',
+          payload: { phase: 'cancelled', message: PAUSED_MESSAGE },
+          at,
+        })
+      }
+      const running = yield* tx
+        .update(reviewsTable)
+        .set({ cancelRequested: true, runKey: null, updatedAt: at })
+        .where(and(scope, inArray(reviewsTable.phase, ['preparing', 'investigating', 'verifying'])))
+        .returning({ id: reviewsTable.id })
+      for (const { id } of running) {
+        yield* tx.insert(eventsTable).values({
+          reviewId: id,
+          kind: 'activity',
+          payload: { phase: 'cancelled', message: PAUSED_MESSAGE },
+          at,
+        })
+      }
+      const [posting] = yield* tx
+        .select({ id: reviewsTable.id })
+        .from(reviewsTable)
+        .where(and(scope, eq(reviewsTable.phase, 'publishing')))
+        .limit(1)
+      return { interrupted: running.map((r) => r.id), posting: Boolean(posting) }
+    })
+
+  const setPaused = (
+    tx: Tx,
+    repositoryId: string,
+    number: number,
+    paused: boolean,
+    commandId: string,
+    at: string,
+  ) =>
+    tx
+      .insert(pullStatesTable)
+      .values({ repositoryId, number, paused, commandId, updatedAt: at })
+      .onConflictDoUpdate({
+        target: [pullStatesTable.repositoryId, pullStatesTable.number],
+        set: { paused, commandId, updatedAt: at },
+      })
+
+  const insertAction = (tx: Tx, action: NewAction) =>
+    Effect.gen(function* () {
+      const at = now()
+      const inserted = yield* tx
+        .insert(actionsTable)
+        .values({
+          id: randomBytes(16).toString('hex'),
+          ...action,
+          createdAt: at,
+          updatedAt: at,
+        })
+        .onConflictDoNothing()
+        .returning({ id: actionsTable.id })
+      return inserted[0]?.id
+    })
+
+  const applyCommandTx = (tx: Tx, input: CommandInput) =>
+    Effect.gen(function* () {
+      const { command, host, polled, pr } = input
+      const repo = yield* samePolicy(tx, host, polled, polled.id)
+      if (!repo) {
+        return { status: 'stale' as const }
+      }
+      const at = now()
+      const [recorded] = yield* tx
+        .insert(commandsTable)
+        .values({
+          id: command.id,
+          repositoryId: polled.id,
+          number: command.number,
+          createdAt: command.createdAt,
+          kind: command.kind,
+          actorId: command.actorId,
+        })
+        .onConflictDoNothing()
+        .returning({ id: commandsTable.id })
+      if (!recorded) {
+        return { status: 'duplicate' as const }
+      }
+      const publish = repo.publish
+      let outcome: CommandOutcome
+      let reviewId: string | undefined
+      let head = pr?.headSha
+      let posting = false
+      const interrupted: Array<string> = []
+      // A comment cannot substitute for explicit consent to send fork or draft code.
+      if (!pr || pr.fork || pr.draft) {
+        outcome = 'ignored'
+      } else if (command.kind === 'review' || command.kind === 'full-review') {
+        if (input.provider) {
+          const created = yield* insertReviewTx(
+            tx,
+            {
+              ...input.review(pr, input.provider),
+              trigger: 'command',
+              command: command.kind,
+              runKey: null,
+            },
+            host,
+            polled,
+          )
+          if (!created) {
+            return yield* Effect.fail(new StaleCommand())
+          }
+          reviewId = created.id
+          interrupted.push(...created.interrupted)
+          outcome = 'queued'
+        } else {
+          outcome = 'no-provider'
+        }
+      } else if (command.kind === 'pause') {
+        if (yield* pausedTx(tx, polled.id, command.number)) {
+          outcome = 'already-paused'
+        } else {
+          yield* setPaused(tx, polled.id, command.number, true, command.id, at)
+          const stopped = yield* pauseAutomatic(tx, polled.id, command.number, at)
+          interrupted.push(...stopped.interrupted)
+          posting = stopped.posting
+          outcome = 'paused'
+        }
+      } else if (command.kind === 'resume') {
+        if (yield* pausedTx(tx, polled.id, command.number)) {
+          yield* setPaused(tx, polled.id, command.number, false, command.id, at)
+          outcome = 'resumed'
+          // Catch up once on the latest revision, under the normal automatic rules.
+          if (input.provider && input.eligible) {
+            const created = yield* insertReviewTx(
+              tx,
+              {
+                ...input.review(pr, input.provider),
+                trigger: 'automatic',
+                runKey: input.runKey(pr),
+              },
+              host,
+              polled,
+            )
+            if (created) {
+              reviewId = created.id
+              interrupted.push(...created.interrupted)
+            } else {
+              head = undefined
+            }
+          } else {
+            head = undefined
+          }
+        } else {
+          outcome = 'already-on'
+        }
+      } else if (command.kind === 'resolve') {
+        outcome = publish ? 'resolving' : 'unavailable'
+      } else {
+        outcome = publish ? 'help' : 'unavailable'
+      }
+      yield* tx
+        .update(commandsTable)
+        .set({ outcome, ...(reviewId ? { reviewId } : null) })
+        .where(eq(commandsTable.id, command.id))
+      // Private repositories never get a reply. Nothing is written for an ignored comment.
+      if (publish && outcome !== 'ignored' && outcome !== 'unavailable') {
+        const base = {
+          connection: connectionKey(host),
+          installationId: repo.installationId || null,
+          repositoryId: polled.id,
+          number: command.number,
+          commandId: command.id,
+          reviewId: reviewId ?? null,
+        }
+        if (outcome === 'resolving') {
+          yield* insertAction(tx, {
+            ...base,
+            key: `resolve:${command.id}`,
+            kind: 'resolve',
+            step: 'discover',
+            target: { requestedAt: command.createdAt },
+          })
+        } else {
+          yield* insertAction(tx, {
+            ...base,
+            key: `ack:${command.id}`,
+            kind: 'ack',
+            step: 'reply',
+            body: input.reply({ kind: command.kind, outcome, head, posting }),
+          })
+        }
+      }
+      return { status: 'applied' as const, outcome, interrupted, reviewId }
     })
 
   return {
@@ -838,6 +1247,11 @@ export const makeStore = Effect.gen(function* () {
               .update(repositoriesTable)
               .set({ active: false, enabled: false, publish: false, descriptionSummary: false })
             yield* tx.delete(deliveryTable)
+            yield* tx.delete(pullStatesTable)
+            yield* tx
+              .update(actionsTable)
+              .set({ state: 'skipped', reason: 'connection', updatedAt: now() })
+              .where(inArray(actionsTable.state, ['ready', 'sending']))
             yield* tx.delete(metaTable).where(eq(metaTable.key, WEBHOOK_KEY))
           }
           // New credentials may come with new permissions. The next check delivery finds out.
@@ -937,6 +1351,9 @@ export const makeStore = Effect.gen(function* () {
               summaryDisabled: false,
             })
             .where(ids.length > 0 ? sql`${repositoriesTable.id} not in ${ids}` : sql`1 = 1`)
+          yield* tx
+            .delete(pullStatesTable)
+            .where(ids.length > 0 ? sql`${pullStatesTable.repositoryId} not in ${ids}` : sql`1 = 1`)
           yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
           return true
         }),
@@ -994,6 +1411,10 @@ export const makeStore = Effect.gen(function* () {
             })
             .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
             .returning()
+          if (rows[0] && !enabled) {
+            // Manual mode forgets paused pull requests. Turning automation on again starts fresh.
+            yield* tx.delete(pullStatesTable).where(eq(pullStatesTable.repositoryId, id))
+          }
           if (rows[0]) {
             yield* tx.insert(eventsTable).values({ reviewId: null, kind: 'snapshot', at: now() })
           }
@@ -1109,7 +1530,21 @@ export const makeStore = Effect.gen(function* () {
      * Scope validation in the reviewer gates reuse of any prior findings. */
     automaticBaseline: (row: ReviewRow) =>
       Effect.gen(function* () {
-        if (row.trigger !== 'automatic' || !row.runKey) {
+        // The automatic run key without its head. A plain `review` command may reuse the same
+        // history; `full review` and manual runs never do.
+        let prefix: string
+        if (row.trigger === 'automatic' && row.runKey) {
+          prefix = row.runKey.slice(0, -row.headSha.length)
+        } else if (row.trigger === 'command' && row.command === 'review') {
+          const [repo] = yield* db
+            .select({ installationId: repositoriesTable.installationId })
+            .from(repositoriesTable)
+            .where(eq(repositoriesTable.id, row.repositoryId))
+          if (!repo) {
+            return undefined
+          }
+          prefix = [repo.installationId, row.repositoryId, row.number, row.pr.base, ''].join(':')
+        } else {
           return undefined
         }
         const t = reviewsTable
@@ -1137,11 +1572,7 @@ export const makeStore = Effect.gen(function* () {
           )
           .orderBy(desc(t.createdAt), desc(t.id))
           .limit(1)
-        if (
-          !old?.result ||
-          !hasCompleteCoverage(old.result) ||
-          old.key !== row.runKey.slice(0, -row.headSha.length) + old.head
-        ) {
+        if (!old?.result || !hasCompleteCoverage(old.result) || old.key !== prefix + old.head) {
           return undefined
         }
         return {
@@ -1245,131 +1676,28 @@ export const makeStore = Effect.gen(function* () {
      * Insert a queued review and its first event. Automatic runs carry a unique
      * run key; a duplicate key is a no-op and returns undefined.
      */
-    insertReview: (
-      row: Omit<typeof reviewsTable.$inferInsert, 'createdAt' | 'updatedAt' | 'phase'>,
-      host?: HostIdentity,
-      polled?: Repository,
-    ) =>
-      db.transaction((tx) =>
-        Effect.gen(function* () {
-          // A slow host lookup can race a mode change, reconnect or new
-          // activation. Only enqueue against the exact policy that was polled.
-          if (host && polled) {
-            const [connection] = yield* tx.select().from(hostTable).limit(1)
-            const [repo] = yield* tx
-              .select()
-              .from(repositoriesTable)
-              .where(eq(repositoriesTable.id, row.repositoryId))
-            if (
-              !connection ||
-              connectionKey(connection) !== connectionKey(host) ||
-              !repo?.active ||
-              !repo.enabled ||
-              repo.publish !== polled.publish ||
-              repo.fullName !== polled.fullName ||
-              repo.installationId !== (polled.installationId ?? 0) ||
-              repo.automaticSince !== (polled.automaticSince ?? null) ||
-              JSON.stringify(repo.baseBranches) !== JSON.stringify(polled.baseBranches ?? null) ||
-              // A skip rule saved during the poll must not be outrun by a stale enqueue.
-              JSON.stringify(repo.skipAuthors?.length ? repo.skipAuthors : null) !==
-                JSON.stringify(polled.skipAuthors ?? null) ||
-              JSON.stringify(repo.skipTitleKeywords?.length ? repo.skipTitleKeywords : null) !==
-                JSON.stringify(polled.skipTitleKeywords ?? null)
-            ) {
-              return undefined
-            }
-          }
-          const at = now()
-          const inserted = yield* tx
-            .insert(reviewsTable)
-            .values({ ...row, phase: 'queued', createdAt: at, updatedAt: at })
-            .onConflictDoNothing()
-            .returning()
-          const created = inserted[0]
-          if (!created) {
-            return undefined
-          }
-          // Only new, expressly public jobs create delivery intent. Inserting the
-          // review and both pending signals is atomic; never backfill historic runs.
-          if (
-            host &&
-            !created.preview &&
-            created.trigger !== 'manual' &&
-            !created.parentId &&
-            !created.pr.fork &&
-            !created.pr.draft
-          ) {
-            const [connection] = yield* tx.select().from(hostTable).limit(1)
-            const [repo] = yield* tx
-              .select()
-              .from(repositoriesTable)
-              .where(eq(repositoriesTable.id, created.repositoryId))
-            if (
-              connection &&
-              connectionKey(connection) === connectionKey(host) &&
-              repo?.active &&
-              repo.enabled &&
-              repo.publish &&
-              repo.fullName === created.repo
-            ) {
-              const channels: Array<ProgressChannel> = []
-              if (repo.progressChecks) {
-                channels.push('check')
-              }
-              if (repo.progressComment) {
-                channels.push('comment')
-              }
-              for (const channel of channels) {
-                yield* tx.insert(deliveryTable).values({
-                  reviewId: created.id,
-                  channel,
-                  connection: connectionKey(host),
-                  installationId: repo.installationId || null,
-                })
-              }
-            }
-          }
-          const interrupted: Array<string> = []
-          if (row.trigger !== 'manual') {
-            // A newer automatic/command request supersedes queued automatic work on the same PR.
-            const superseded = yield* tx
-              .update(reviewsTable)
-              .set({ phase: 'superseded', updatedAt: at })
-              .where(
-                and(
-                  eq(reviewsTable.repositoryId, row.repositoryId),
-                  eq(reviewsTable.number, row.number),
-                  ne(reviewsTable.id, created.id),
-                  eq(reviewsTable.phase, 'queued'),
-                  ne(reviewsTable.trigger, 'manual'),
-                ),
-              )
-              .returning({ id: reviewsTable.id })
-            for (const old of superseded) {
-              yield* tx.insert(eventsTable).values({ reviewId: old.id, kind: 'review', at })
-            }
-            // Abort only after this transaction commits. A GitHub write already
-            // in flight is reconciled by the publisher, never retried here.
-            const stale = yield* tx
-              .update(reviewsTable)
-              .set({ cancelRequested: true, updatedAt: at })
-              .where(
-                and(
-                  eq(reviewsTable.repositoryId, row.repositoryId),
-                  eq(reviewsTable.number, row.number),
-                  ne(reviewsTable.id, created.id),
-                  inArray(reviewsTable.phase, ['preparing', 'investigating', 'verifying']),
-                  ne(reviewsTable.trigger, 'manual'),
-                  ne(reviewsTable.headSha, row.headSha),
-                ),
-              )
-              .returning({ id: reviewsTable.id })
-            interrupted.push(...stale.map((r) => r.id))
-          }
-          yield* tx.insert(eventsTable).values({ reviewId: created.id, kind: 'review', at })
-          return { ...created, interrupted }
-        }),
-      ),
+    insertReview: (row: NewReview, host?: HostIdentity, polled?: Repository) =>
+      db.transaction((tx) => insertReviewTx(tx, row, host, polled)),
+
+    /**
+     * Handle one verified comment command: record it, apply its effect, queue any review and
+     * reserve the public reply, all in one transaction. A replayed comment ID changes nothing.
+     * `stale` means the repository changed during the poll and nothing was written.
+     */
+    applyCommand: (input: CommandInput) =>
+      db
+        .transaction((tx) => applyCommandTx(tx, input))
+        .pipe(Effect.catchTag('StaleCommand', () => Effect.succeed({ status: 'stale' as const }))),
+
+    /** Whether automatic reviews of this pull request are paused. */
+    paused: (repositoryId: string, number: number) =>
+      db
+        .select({ paused: pullStatesTable.paused })
+        .from(pullStatesTable)
+        .where(
+          and(eq(pullStatesTable.repositoryId, repositoryId), eq(pullStatesTable.number, number)),
+        )
+        .pipe(Effect.map((rows) => rows[0]?.paused === true)),
 
     liveChild: (parentId: string) =>
       liveChildren(db, [parentId]).pipe(Effect.map((children) => children.get(parentId))),
@@ -1707,16 +2035,61 @@ export const makeStore = Effect.gen(function* () {
         .delete(deliveryTable)
         .where(and(eq(deliveryTable.reviewId, id), eq(deliveryTable.channel, channel))),
 
-    // --- commands ---
-    recordCommand: (id: string, repositoryId: string, number: number, createdAt: string) =>
+    // --- host actions ---
+    /** Actions due now: new work, and writes whose outcome still has to be looked up. */
+    dueActions: (time: number) =>
       db
-        .insert(commandsTable)
-        .values({ id, repositoryId, number, createdAt })
-        .onConflictDoNothing()
-        .returning({ id: commandsTable.id })
-        .pipe(Effect.map((rows) => rows.length > 0)),
-    linkCommand: (id: string, reviewId: string) =>
-      db.update(commandsTable).set({ reviewId }).where(eq(commandsTable.id, id)),
+        .select({ id: actionsTable.id })
+        .from(actionsTable)
+        .where(
+          and(
+            inArray(actionsTable.state, ['ready', 'sending']),
+            sql`${actionsTable.dueAt} <= ${time}`,
+          ),
+        )
+        .orderBy(asc(actionsTable.dueAt), asc(actionsTable.createdAt))
+        .limit(16)
+        .pipe(Effect.map((rows) => rows.map((r) => r.id))),
+    action: (id: string) =>
+      db
+        .select()
+        .from(actionsTable)
+        .where(eq(actionsTable.id, id))
+        .pipe(Effect.map((rows) => rows[0])),
+    /**
+     * Move an action on, only from the state it was read in, so two workers or a stale read can
+     * never repeat a write. True when this call made the change.
+     */
+    advanceAction: (
+      id: string,
+      from: { state: ActionRow['state']; step: ActionRow['step'] },
+      update: Partial<
+        Pick<
+          ActionRow,
+          'state' | 'step' | 'reason' | 'remoteId' | 'attempts' | 'dueAt' | 'target' | 'body'
+        >
+      >,
+    ) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          const [row] = yield* tx
+            .update(actionsTable)
+            .set({ ...update, updatedAt: at })
+            .where(
+              and(
+                eq(actionsTable.id, id),
+                eq(actionsTable.state, from.state),
+                eq(actionsTable.step, from.step),
+              ),
+            )
+            .returning({ reviewId: actionsTable.reviewId })
+          if (row?.reviewId) {
+            yield* tx.insert(eventsTable).values({ reviewId: row.reviewId, kind: 'review', at })
+          }
+          return row !== undefined
+        }),
+      ),
   }
 })
 

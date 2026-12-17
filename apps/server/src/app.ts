@@ -1,6 +1,7 @@
 import { progressPump } from './host-progress'
 import { isGithubLogin, modelLimitsError, publishableGap, webhookReachable } from '@rook/core'
 import type {
+  HostCommand,
   ModelLimits,
   OpenPullRequest,
   Phase,
@@ -39,6 +40,7 @@ import {
 } from './db/store'
 import type { Continuation, SeriesProgress } from './db/schema'
 import type { ProviderRow, ReviewRow, Store } from './db/store'
+import { actionPump, commandReply } from './host-actions'
 import type { Hub } from './hub'
 import { discoverModelLimits } from './model-metadata'
 import type { Fetcher } from './model-metadata'
@@ -252,6 +254,10 @@ const mayPublish = (row: ReviewRow, repo: Repository | undefined): repo is Repos
   repo?.enabled === true &&
   repo.publish === true
 
+/** Unique per automatic run: installation, repository, PR, target branch and head. */
+const runKeyOf = (repo: Repository, pr: PullRequest) =>
+  [repo.installationId, repo.id, pr.number, pr.base, pr.headSha].join(':')
+
 export const makeRook = (deps: RookDeps) => {
   const { store, keys, engines, hub, log } = deps
   const notify = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -281,6 +287,8 @@ export const makeRook = (deps: RookDeps) => {
     return { driver, provider: row.provider, origin: row.origin, account: row.account, credential }
   })
   const flushProgress = progressPump(store, hostConfig, log)
+  const actions = actionPump(store, hostConfig, log)
+  const flushActions = actions.flush
   const requireHost = hostConfig.pipe(
     Effect.flatMap((config) =>
       config ? Effect.succeed(config) : fail(409, 'Connect a code host first'),
@@ -1341,6 +1349,7 @@ export const makeRook = (deps: RookDeps) => {
                     title: pr.title,
                     model,
                     automatic: row.trigger === 'automatic',
+                    reuseBaseline: row.trigger === 'command' && row.command === 'review',
                     ...(baseline ? { baseline } : null),
                     onMemory: (next) => {
                       memory = next
@@ -1670,10 +1679,70 @@ export const makeRook = (deps: RookDeps) => {
       }
     })
 
+  /** Handle each verified command once: record, apply and reserve its reply in one transaction. */
+  const applyCommands = (
+    config: HostConfig & { driver: HostDriver },
+    repo: Repository,
+    provider: { id: string; model: string } | undefined,
+    requests: Array<HostCommand>,
+    open: Array<OpenPullRequest>,
+    eligible: Array<PullRequest>,
+  ) =>
+    Effect.gen(function* () {
+      const slug = (yield* q(store.hostConnection))?.slug
+      for (const request of requests) {
+        if (
+          repo.automaticSince &&
+          !(Date.parse(request.createdAt) >= Date.parse(repo.automaticSince))
+        ) {
+          continue
+        }
+        const listed = open.find((p) => p.number === request.number)
+        // An explicit command still works when the description asks to skip automatic reviews.
+        const pr = listed && withoutDescription(listed)
+        const applied = yield* q(
+          store.applyCommand({
+            command: request,
+            host: config,
+            polled: repo,
+            ...(pr ? { pr } : null),
+            eligible: eligible.some((p) => p.number === request.number),
+            ...(provider ? { provider } : null),
+            review: (target, chosen) => ({
+              id: randomUUID(),
+              repositoryId: repo.id,
+              repo: repo.fullName,
+              number: target.number,
+              pr: target,
+              headSha: target.headSha,
+              baseSha: target.baseSha,
+              preview: !repo.publish,
+              trigger: 'command',
+              providerId: chosen.id,
+              model: chosen.model,
+            }),
+            runKey: (target) => runKeyOf(repo, target),
+            reply: (reply) => commandReply(reply, slug),
+          }),
+        )
+        if (applied.status === 'stale') {
+          // The repository changed during this poll. Leave the cursor so the next poll decides.
+          return false
+        }
+        if (applied.status === 'applied') {
+          hub.notify()
+          for (const id of applied.interrupted) {
+            running.get(id)?.abort(applied.outcome === 'paused' ? undefined : superseded)
+          }
+        }
+      }
+      return true
+    })
+
   const pollRepository = (
     config: HostConfig & { driver: HostDriver },
     repo: Repository,
-    provider: { id: string; model: string },
+    provider: { id: string; model: string } | undefined,
   ) =>
     Effect.gen(function* () {
       const backoff = failures.get(repo.id)
@@ -1709,8 +1778,14 @@ export const makeRook = (deps: RookDeps) => {
       if (!activeHost || connectionKey(activeHost) !== connectionKey(config)) {
         return
       }
+      // Commands first, so a pause in this poll already holds back automatic work.
+      if (!(yield* applyCommands(config, repo, provider, requests, open, eligible))) {
+        return
+      }
       for (const pr of eligible) {
-        const runKey = [repo.installationId, repo.id, pr.number, pr.base, pr.headSha].join(':')
+        if (!provider) {
+          break
+        }
         yield* enqueue({
           repo,
           pr,
@@ -1719,41 +1794,8 @@ export const makeRook = (deps: RookDeps) => {
           host: config,
           preview: !repo.publish,
           trigger: 'automatic',
-          runKey,
+          runKey: runKeyOf(repo, pr),
         })
-      }
-      for (const request of requests) {
-        if (
-          repo.automaticSince &&
-          !(Date.parse(request.createdAt) >= Date.parse(repo.automaticSince))
-        ) {
-          continue
-        }
-        const fresh = yield* q(
-          store.recordCommand(request.id, repo.id, request.number, request.createdAt),
-        )
-        if (!fresh) {
-          continue
-        }
-        const listed = open.find((p) => p.number === request.number)
-        // An explicit command still works when the description asks to skip automatic reviews.
-        const pr = listed && withoutDescription(listed)
-        // A comment cannot substitute for explicit consent to send fork code.
-        if (!pr || pr.fork || pr.draft) {
-          continue
-        }
-        const created = yield* enqueue({
-          repo,
-          pr,
-          providerId: provider.id,
-          model: provider.model,
-          host: config,
-          preview: !repo.publish,
-          trigger: 'command',
-        })
-        if (created) {
-          yield* q(store.linkCommand(request.id, created.id))
-        }
       }
       yield* stopClosed(config, repo, open)
       yield* q(store.markPolled(repo, startedAt))
@@ -1767,11 +1809,8 @@ export const makeRook = (deps: RookDeps) => {
     // The GitHub adapter memoizes /app for ten minutes. An identity lookup
     // outage must not prevent polling PRs with a valid installation token.
     yield* refreshHostIdentity(config, false).pipe(Effect.catch(() => Effect.void))
-    const providers = yield* q(store.providers)
-    const provider = providers[0] // explicit default first, otherwise the first saved provider
-    if (!provider) {
-      return
-    }
+    // Without a model, commands such as pause and help still work. Reviews wait for one.
+    const provider = (yield* q(store.providers))[0]
     const repos = (yield* q(store.repositories)).filter((r) => r.enabled)
     for (const repo of repos) {
       // A webhook wake-up is already looking at this repository.
@@ -1806,7 +1845,7 @@ export const makeRook = (deps: RookDeps) => {
       const config = yield* hostConfig
       const provider = (yield* q(store.providers))[0]
       const repo = yield* q(store.repository(id))
-      if (!config || !provider || !repo?.enabled || !ownsRepository(config, repo.id)) {
+      if (!config || !repo?.enabled || !ownsRepository(config, repo.id)) {
         return
       }
       yield* pollRepository(config, repo, provider)
@@ -1925,6 +1964,7 @@ export const makeRook = (deps: RookDeps) => {
     continueReview,
     runNext,
     flushProgress,
+    flushActions,
     recover,
     pollOnce,
   }

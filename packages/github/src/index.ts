@@ -13,7 +13,7 @@ export {
   StaleError,
   WriteError,
 } from './errors'
-export { isReviewCommand } from './commands'
+export { isReviewCommand, parseCommand } from './commands'
 export { CHECK_NAME } from './progress'
 export { appManifest, verifyWebhook } from './webhook'
 export type { ManifestOptions } from './webhook'
@@ -38,6 +38,8 @@ export const publish: GitHubApi['publish'] = (
 ) => github.publish(config, repo, review, signDescription, canCreateSummary)
 export const publishOnce: GitHubApi['publishOnce'] = (config, repo, review, approval) =>
   github.publishOnce(config, repo, review, approval)
+export const comment: GitHubApi['comment'] = (config, repo, write, delivery) =>
+  github.comment(config, repo, write, delivery)
 export const commands: GitHubApi['commands'] = (config, repo, since) =>
   github.commands(config, repo, since)
 export const reportProgress: GitHubApi['reportProgress'] = (

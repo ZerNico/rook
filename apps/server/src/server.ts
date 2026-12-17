@@ -146,6 +146,13 @@ const progressLoop = (rook: Rook, hub: Hub, log: Logger) =>
           return Effect.void
         }),
       )
+      // Rook's replies and thread changes run beside progress, never inside a review.
+      yield* rook.flushActions().pipe(
+        Effect.catchCause(() => {
+          log('warn', 'Could not finish replies on GitHub. Retrying.')
+          return Effect.void
+        }),
+      )
       yield* Effect.promise(() => hub.wait(5000, hub.closed))
       // Bound SQLite wakeups even if a reviewer is emitting a burst of tool events.
       yield* Effect.sleep(250)

@@ -5,6 +5,7 @@ import type { Deps } from './context'
 import { reportProgress } from './progress'
 import { publish } from './publish'
 import { publication } from './render'
+import { comment } from './replies'
 import { connect, pulls, pullStatus, repositories } from './repos'
 import { reviewConfig } from './review-config'
 import { withSnapshot } from './snapshot'
@@ -13,7 +14,12 @@ import type { AppConfig } from './validate'
 
 /** The GitHub implementation of the shared server port. */
 export type GitHubApi = CodeHost<AppConfig> &
-  Required<Pick<CodeHost<AppConfig>, 'configureWebhook' | 'verifyWebhook' | 'completeRegistration'>>
+  Required<
+    Pick<
+      CodeHost<AppConfig>,
+      'configureWebhook' | 'verifyWebhook' | 'completeRegistration' | 'comment'
+    >
+  >
 
 /**
  * Build the GitHub operations. Each instance has its own client cache, ETag cache, rate-limit
@@ -34,6 +40,7 @@ export function createGitHub(overrides: Partial<Deps> = {}): GitHubApi {
       publish(ctx, config, repo, review, undefined, signDescription, canCreateSummary),
     publishOnce: (config, repo, review, approval) => publish(ctx, config, repo, review, approval),
     commands: (config, repo, since) => commands(ctx, config, repo, since),
+    comment: (config, repo, write, delivery) => comment(ctx, config, repo, write, delivery),
     reportProgress: (config, repo, channel, progress, delivery) =>
       reportProgress(ctx, config, repo, channel, progress, delivery),
     configureWebhook: (config, hook) => configureWebhook(ctx, config, hook),

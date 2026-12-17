@@ -1,5 +1,8 @@
 export type {
   CodeHost,
+  CommandKind,
+  HostCommand,
+  HostWrite,
   HostProgress,
   OpenPullRequest,
   ProgressDelivery,
@@ -8,6 +11,8 @@ export type {
   WebhookRequest,
   WebhookVerdict,
   WebhookWake,
+  WriteDelivery,
+  WriteReceipt,
 } from './code-host'
 export * from './model-limits'
 export * from './coverage-gap'

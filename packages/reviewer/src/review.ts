@@ -137,6 +137,11 @@ export interface ReviewInput {
   previous?: Array<Finding>
   /** Only scheduled reviews are subject to trusted automatic-review opt-outs. */
   automatic?: boolean
+  /**
+   * Server only: an explicit request that may still reuse `baseline`, like a scheduled run. It
+   * never turns on the automatic opt-outs.
+   */
+  reuseBaseline?: boolean
   baseline?: Baseline
   onMemory?: (memory: ReviewMemory) => void
   onProgress?: (p: Progress) => void
@@ -884,7 +889,7 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
       base: input.base,
       head: input.head,
       budget: baseBudget,
-      baseline: input.automatic ? input.baseline : undefined,
+      baseline: input.automatic || input.reuseBaseline ? input.baseline : undefined,
       pathFilters: options.pathFilters,
       continuation:
         options.onCheckpoint || options.resume
@@ -952,7 +957,7 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
         message: `Large change, so this pass may use up to ${tokenCount(budget.maxTokens)} tokens, ${budget.maxRequests} requests and ${budget.maxToolCalls} tool calls`,
       })
     }
-    if (input.automatic && input.baseline) {
+    if ((input.automatic || input.reuseBaseline) && input.baseline) {
       const focus = snap.followUp
       run.progress({
         phase: 'preparing',
@@ -1069,7 +1074,7 @@ const inference = (
       original,
       reader,
       JSON.stringify([normalizeBaseUrl(input.model.baseUrl), input.model.model.trim()]),
-      Boolean(input.automatic),
+      Boolean(input.automatic || input.reuseBaseline),
       input.baseline,
     )
     const reused = new Set(plan.reused.map((f) => f.path))

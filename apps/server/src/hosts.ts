@@ -2,11 +2,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { appManifest } from '@rook/github'
 import type {
   CodeHost,
+  HostWrite,
   Repository,
   PullRequest,
   PullStatus,
   WebhookRequest,
   WebhookVerdict,
+  WriteDelivery,
+  WriteReceipt,
 } from '@rook/core'
 
 /** An operator installs a driver for an exact, trusted instance. User input never
@@ -125,6 +128,19 @@ export function defineHost<C>(
         ...command,
         id: prefix(c) + command.id,
       })),
+    ...(native.comment && {
+      comment: async (
+        c: HostConfig,
+        r: Repository,
+        write: HostWrite,
+        delivery: WriteDelivery,
+      ): Promise<WriteReceipt> => {
+        if (!native.comment) {
+          throw new Error('Replies are not supported')
+        }
+        return native.comment(config(c), local(c, r), write, delivery)
+      },
+    }),
     ...(native.configureWebhook && {
       configureWebhook: async (c: HostConfig, hook: { url: string; secret: string }) => {
         if (!native.configureWebhook) {

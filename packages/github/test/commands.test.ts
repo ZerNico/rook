@@ -1,6 +1,6 @@
 /* eslint-disable quality/no-unsafe-dictionary-type -- synthetic GitHub JSON payloads */
 import { describe, expect, it } from 'vitest'
-import { isReviewCommand } from '../src/commands'
+import { isReviewCommand, parseCommand } from '../src/commands'
 import { CONFIG, FakeGitHub, REPO, SLUG, pullPayload, setup, user } from './fake'
 
 const SINCE = '2026-12-13T09:00:00Z'
@@ -31,6 +31,8 @@ function world() {
   fake.roles.set('triager', 'triage')
   return fake
 }
+
+const at = (createdAt: string) => ({ number: 5, createdAt, kind: 'review', actorId: '1' })
 
 describe('isReviewCommand', () => {
   it.each([
@@ -73,7 +75,69 @@ describe('isReviewCommand', () => {
   })
 })
 
+describe('parseCommand', () => {
+  it.each([
+    ['/rook review', 'review'],
+    ['/rook full review', 'full-review'],
+    [`@${SLUG} Full  Review`, 'full-review'],
+    ['Looks good.\n\n/rook full review', 'full-review'],
+    ['/rook pause', 'pause'],
+    [' /ROOK Pause \n', 'pause'],
+    [`@${SLUG} resume`, 'resume'],
+    ['/rook resolve', 'resolve'],
+    ['/rook help', 'help'],
+    // Whole-comment verbs never share a comment with anything else.
+    ['Please stop.\n/rook pause', undefined],
+    ['/rook pause\n/rook resume', undefined],
+    ['/rook pause now', undefined],
+    ['> /rook pause', undefined],
+    ['`/rook resolve`', undefined],
+    ['<!-- x -->/rook resolve', undefined],
+    ['/rook resolve<!-- hidden -->', undefined],
+    ['```\n/rook help\n```', undefined],
+    ['/rook\tpause', 'pause'],
+    ['/rook\u00a0pause', undefined],
+    ['/rook pause\u200b', undefined],
+    // One request per comment.
+    ['/rook review\n/rook full review', undefined],
+    ['/rook review\n/rook review', undefined],
+    ['/rook review\n/rook pause', undefined],
+    ['/rook fullreview', undefined],
+    ['/rook full', undefined],
+    ['/rook configuration', undefined],
+  ])('%j -> %s', (body, expected) => {
+    expect(parseCommand(body, SLUG)).toBe(expected)
+  })
+
+  it('keeps configured aliases to the review command', () => {
+    expect(parseCommand('@rook review', SLUG, ['@rook'])).toBe('review')
+    expect(parseCommand('@rook full review', SLUG, ['@rook'])).toBeUndefined()
+    expect(parseCommand('@rook pause', SLUG, ['@rook'])).toBeUndefined()
+  })
+})
+
 describe('commands()', () => {
+  it('returns every verb with the commenter’s immutable ID', async () => {
+    const fake = world()
+    fake.repoComments = [
+      comment(21, 'alice', '/rook pause', { user: { ...user('alice'), id: 4242 } }),
+      comment(22, 'alice', '/rook full review'),
+      comment(23, 'alice', '/rook help', { user: { ...user('alice'), id: 0 } }),
+    ]
+    const found = await setup(fake).api.commands(CONFIG, REPO, SINCE)
+    expect(found.map((c) => [c.id, c.kind, c.actorId])).toEqual([
+      ['21', 'pause', '4242'],
+      ['22', 'full-review', '1'],
+    ])
+  })
+
+  it('orders same-second comments by numeric ID, not as text', async () => {
+    const fake = world()
+    fake.repoComments = [comment(100, 'alice', '/rook pause'), comment(99, 'alice', '/rook resume')]
+    const found = await setup(fake).api.commands(CONFIG, REPO, SINCE)
+    expect(found.map((c) => c.kind)).toEqual(['resume', 'pause'])
+  })
+
   it('returns verified maintainer requests in order and only once per comment', async () => {
     const fake = world()
     fake.repoComments = [
@@ -83,9 +147,9 @@ describe('commands()', () => {
     ]
     const { api } = setup(fake)
     expect(await api.commands(CONFIG, REPO, SINCE)).toEqual([
-      { id: '11', number: 5, createdAt: '2026-12-13T10:00:00Z' },
-      { id: '12', number: 5, createdAt: '2026-12-13T10:05:00Z' },
-      { id: '13', number: 5, createdAt: '2026-12-13T10:05:00Z' },
+      { id: '11', ...at('2026-12-13T10:00:00Z') },
+      { id: '12', ...at('2026-12-13T10:05:00Z') },
+      { id: '13', ...at('2026-12-13T10:05:00Z') },
     ])
   })
 

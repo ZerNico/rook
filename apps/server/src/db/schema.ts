@@ -1,7 +1,14 @@
-import type { Phase, Progress, ProgressChannel, PullRequest, ReviewResult } from '@rook/core'
+import type {
+  CommandKind,
+  Phase,
+  Progress,
+  ProgressChannel,
+  PullRequest,
+  ReviewResult,
+} from '@rook/core'
 import type { ReviewMemory, ReviewCheckpoint } from '@rook/reviewer'
 import { sql } from 'drizzle-orm'
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 export type EventKind = 'activity' | 'review' | 'snapshot'
 export type Trigger = 'manual' | 'automatic' | 'command'
@@ -108,6 +115,8 @@ export const reviews = sqliteTable(
     model: text('model').notNull(),
     /** Unique for automatic runs (installation/repo/PR/base/head); null for explicit requests. */
     runKey: text('run_key'),
+    /** The comment command that asked for this run. Only `review` may reuse automatic history. */
+    command: text('command').$type<'review' | 'full-review'>(),
     error: text('error'),
     result: text('result', { mode: 'json' }).$type<ReviewResult>(),
     diff: text('diff'),
@@ -162,14 +171,113 @@ export const events = sqliteTable(
   (t) => [index('events_review').on(t.reviewId, t.id)],
 )
 
-/** Processed PR command comments, deduplicated by GitHub comment id. */
+/** What Rook did with a command. Rows from before commands had kinds have none. */
+export type CommandOutcome =
+  | 'queued'
+  | 'no-provider'
+  | 'paused'
+  | 'already-paused'
+  | 'resumed'
+  | 'already-on'
+  | 'resolving'
+  | 'help'
+  | 'unavailable'
+  | 'ignored'
+
+/** Processed PR command comments, deduplicated by host comment id. Never the comment text. */
 export const commands = sqliteTable('commands', {
   id: text('id').primaryKey(),
   repositoryId: text('repository_id').notNull(),
   number: integer('number').notNull(),
   createdAt: text('created_at').notNull(),
   reviewId: text('review_id'),
+  kind: text('kind').$type<CommandKind>().notNull().default('review'),
+  actorId: text('actor_id'),
+  outcome: text('outcome').$type<CommandOutcome>(),
 })
+
+/** Per pull request automation state. Survives restarts, closing and reopening. */
+export const pullStates = sqliteTable(
+  'pull_states',
+  {
+    repositoryId: text('repository_id').notNull(),
+    number: integer('number').notNull(),
+    paused: integer('paused', { mode: 'boolean' }).notNull().default(false),
+    /** The command that last changed it. */
+    commandId: text('command_id'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.repositoryId, t.number] })],
+)
+
+export type ActionKind = 'ack' | 'resolve' | 'address'
+/** `ready` is due. `sending` means a write may have gone out: only look for it, never repeat it. */
+export type ActionState = 'ready' | 'sending' | 'done' | 'skipped' | 'failed' | 'uncertain'
+export type ActionStep = 'discover' | 'reply' | 'resolve' | 'done'
+
+/** One thread an explicit resolve request found, and what happened to it. */
+export interface ResolveTarget {
+  threadId: string
+  state: 'pending' | 'sending' | 'resolved' | 'denied' | 'unknown'
+}
+
+/** Server-only details of a durable GitHub action. No comment text from GitHub, no credentials. */
+export interface ActionTarget {
+  /** Explicit resolve: the threads found when the request was handled. */
+  threads?: Array<ResolveTarget>
+  /** Discovery hit a page limit, so the count may be short. */
+  incomplete?: boolean
+  /** When the request was made. Threads started later are left alone. */
+  requestedAt?: string
+  /** Addressed finding: index in the follow-up list of `reviewId`. */
+  index?: number
+  /** Fingerprint of the earlier inline comment this finding was posted as. */
+  fingerprint?: string
+  /** Where the recheck verified the fix, at `headSha`. */
+  path?: string
+  line?: number
+  threadId?: string
+}
+
+/**
+ * Durable outbox for Rook's own replies and thread changes on the host. A row is committed
+ * before any request, a write is marked `sending` before it goes out, and a lost answer is only
+ * ever looked up, never sent again.
+ */
+export const hostActions = sqliteTable(
+  'host_actions',
+  {
+    id: text('id').primaryKey(),
+    /** Unique per intent, so a replayed command or publication never adds a second one. */
+    key: text('key').notNull(),
+    kind: text('kind').$type<ActionKind>().notNull(),
+    connection: text('connection').notNull(),
+    installationId: integer('installation_id'),
+    repositoryId: text('repository_id').notNull(),
+    number: integer('number').notNull(),
+    reviewId: text('review_id'),
+    commandId: text('command_id'),
+    /** Rook's own reply text, never text from the host or the model. */
+    body: text('body'),
+    headSha: text('head_sha'),
+    target: text('target', { mode: 'json' }).$type<ActionTarget>(),
+    step: text('step').$type<ActionStep>().notNull(),
+    state: text('state').$type<ActionState>().notNull().default('ready'),
+    /** A short code saying why it stopped, never a host error message. */
+    reason: text('reason'),
+    remoteId: text('remote_id'),
+    attempts: integer('attempts').notNull().default(0),
+    dueAt: integer('due_at').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('host_actions_key').on(t.key),
+    index('host_actions_due').on(t.state, t.dueAt),
+    index('host_actions_pr').on(t.repositoryId, t.number),
+    index('host_actions_review').on(t.reviewId),
+  ],
+)
 
 /** Durable per-channel delivery intent. No body, source, transcript or credentials. */
 export const hostProgress = sqliteTable(

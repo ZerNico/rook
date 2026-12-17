@@ -5,7 +5,7 @@ import { cpSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
-import { meta } from './db/schema'
+import { commands, hostActions, meta } from './db/schema'
 import { makeStore, migrationsFolder, openStore } from './db/store'
 import { pr, removeDir, tempDir } from './testing'
 
@@ -191,5 +191,60 @@ describe('provider limit migration', () => {
       detectedContextWindowTokens: null,
       maxOutputTokens: null,
     })
+  })
+})
+
+describe('command migration', () => {
+  it('keeps earlier command rows as processed reviews and adds no replies on upgrade', async () => {
+    const dir = tempDir()
+    dirs.push(dir)
+    const file = join(dir, 'rook.sqlite')
+    // A database from before commands had kinds: every migration up to skip rules.
+    const legacy = join(dir, 'legacy-migrations')
+    const { readdirSync } = await import('node:fs')
+    for (const name of readdirSync(migrationsFolder).filter(
+      (n) => n <= '20261216214433_skip_rules',
+    )) {
+      cpSync(join(migrationsFolder, name), join(legacy, name), { recursive: true })
+    }
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(SqliteClient.layer({ filename: file }))
+          const store = yield* makeStore.pipe(Effect.provide(context))
+          yield* migrate(store.db, { migrationsFolder: legacy })
+        }),
+      ),
+    )
+    const raw = new DatabaseSync(file)
+    raw
+      .prepare(
+        "insert into commands (id, repository_id, number, created_at, review_id) values ('c1', '101', 5, '2026-12-01T00:00:00.000Z', 'r1')",
+      )
+      .run()
+    raw.close()
+    for (let boot = 0; boot < 2; boot++) {
+      const [rows, actions, paused] = await withStore(file, (store) =>
+        Effect.all([
+          store.db.select().from(commands),
+          store.db.select().from(hostActions),
+          store.paused('101', 5),
+        ]),
+      )
+      expect(rows).toEqual([
+        {
+          id: 'c1',
+          repositoryId: '101',
+          number: 5,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          reviewId: 'r1',
+          kind: 'review',
+          actorId: null,
+          outcome: null,
+        },
+      ])
+      expect(actions).toEqual([])
+      expect(paused).toBe(false)
+    }
   })
 })

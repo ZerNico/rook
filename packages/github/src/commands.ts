@@ -1,4 +1,4 @@
-import type { Repository } from '@rook/core'
+import type { CommandKind, HostCommand, Repository } from '@rook/core'
 import type { Context } from './context'
 import { GitHubError, HttpError } from './errors'
 import { clean } from './markdown'
@@ -45,25 +45,64 @@ function proseLines(body: string): Array<string> {
   return out
 }
 
+export type { CommandKind }
+
+/** Verbs that must be the entire comment, with nothing hidden or added around them. */
+const WHOLE: ReadonlyArray<CommandKind> = ['pause', 'resume', 'resolve', 'help']
+
 /**
- * True when a line of the comment is exactly `/rook review`, `@<slug> review` or a configured
- * alias plus `review`. Quoted text, code, HTML comments and surrounding prose never count.
+ * The command a comment asks for, if any. `review` and `full review` may stand on their own line
+ * between other prose. `pause`, `resume`, `resolve` and `help` must be the whole comment. Quoted
+ * text, code, HTML comments, extra words and a second command line never count. Configured
+ * aliases only work for `review`.
  */
-export function isReviewCommand(
+export function parseCommand(
   body: string,
   slug: string,
   aliases: ReadonlyArray<string> = [],
-): boolean {
-  const triggers = new Set(['/rook', `@${slug.toLowerCase()}`])
+): CommandKind | undefined {
+  const own = new Set(['/rook', `@${slug.toLowerCase()}`])
+  const whole = /^(\S+)[ \t]+([a-z]+)$/i.exec(body.trim())
+  if (whole && own.has(whole[1].toLowerCase())) {
+    const kind = WHOLE.find((verb) => verb === whole[2].toLowerCase())
+    if (kind) {
+      return kind
+    }
+  }
+  const triggers = new Set(own)
   for (const alias of aliases) {
     if (/^[@/][A-Za-z0-9_-]{1,40}$/.test(alias)) {
       triggers.add(alias.toLowerCase())
     }
   }
-  return proseLines(body).some((line) => {
-    const match = /^(\S+)[ \t]+review$/i.exec(line.trim())
-    return match !== null && triggers.has(match[1].toLowerCase())
-  })
+  const found: Array<CommandKind> = []
+  for (const line of proseLines(body)) {
+    const match = /^(\S+)[ \t]+(?:(full)[ \t]+)?(review|pause|resume|resolve|help)$/i.exec(
+      line.trim(),
+    )
+    if (!match || !triggers.has(match[1].toLowerCase())) {
+      continue
+    }
+    if (match[3].toLowerCase() !== 'review') {
+      // A whole-comment verb with other text around it is not a command at all.
+      return undefined
+    }
+    if (match[2] && !own.has(match[1].toLowerCase())) {
+      continue
+    }
+    found.push(match[2] ? 'full-review' : 'review')
+  }
+  // One request per comment, so a second command line can't sneak in another action.
+  return found.length === 1 ? found[0] : undefined
+}
+
+/** True when the comment asks for a regular review. Kept for callers that only need that. */
+export function isReviewCommand(
+  body: string,
+  slug: string,
+  aliases: ReadonlyArray<string> = [],
+): boolean {
+  return parseCommand(body, slug, aliases) === 'review'
 }
 
 function issueNumber(url: unknown, owner: string, name: string): number | undefined {
@@ -85,12 +124,14 @@ function issueNumber(url: unknown, owner: string, name: string): number | undefi
   return Number(match[3])
 }
 
+type VerifiedCommand = HostCommand
+
 export async function commands(
   ctx: Context,
   config: AppConfig,
   repo: Repository,
   since: string,
-): Promise<Array<{ id: string; number: number; createdAt: string }>> {
+): Promise<Array<VerifiedCommand>> {
   const checked = checkRepository(repo)
   const sinceMs = typeof since === 'string' ? Date.parse(since) : Number.NaN
   if (Number.isNaN(sinceMs)) {
@@ -175,8 +216,7 @@ export async function commands(
   }
 
   const seen = new Set<string>()
-  const found: Array<{ id: string; number: number; createdAt: string; at: number; order: number }> =
-    []
+  const found: Array<VerifiedCommand & { at: number; order: number }> = []
   for (const comment of comments) {
     const user = optRec(comment.user)
     const login = optStr(user?.login)
@@ -192,7 +232,12 @@ export async function commands(
     if (Number.isNaN(at) || at < sinceMs) {
       continue
     } // edited old comments do not trigger
-    if (!isReviewCommand(body, app.slug, ctx.deps.aliases)) {
+    const kind = parseCommand(body, app.slug, ctx.deps.aliases)
+    if (!kind) {
+      continue
+    }
+    const actorId = user.id
+    if (typeof actorId !== 'number' || !Number.isSafeInteger(actorId) || actorId <= 0) {
       continue
     }
     if (!PLAUSIBLE_ASSOCIATIONS.has(String(comment.author_association))) {
@@ -213,9 +258,10 @@ export async function commands(
       continue
     }
     seen.add(id)
-    found.push({ id, number, createdAt, at, order: Number(id) })
+    found.push({ id, number, createdAt, kind, actorId: String(actorId), at, order: Number(id) })
   }
+  // Same-second comments keep GitHub's numeric order. IDs are safe integers (`int` checks).
   return found
     .sort((a, b) => a.at - b.at || a.order - b.order)
-    .map(({ id, number, createdAt }) => ({ id, number, createdAt }))
+    .map(({ at: _at, order: _order, ...command }) => command)
 }
