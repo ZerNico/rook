@@ -4,7 +4,6 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { hasCompleteCoverage } from '@rook/core'
 import type {
   Activity,
-  AutoContinue,
   ModelLimits,
   Progress,
   ProgressChannel,
@@ -288,11 +287,7 @@ const toReview = (
   ...(detail && row.diff !== null ? { diff: row.diff } : null),
   ...(detail && row.policy ? { policy: row.policy } : null),
   ...(row.series ? { series: toSeries(row, row.series, next) } : null),
-  ...(row.autoContinue ? { autoContinue: row.autoContinue } : null),
 })
-
-/** Bound on chain walks; automatic chains stop far earlier (see MAX_AUTO_PASSES in app.ts). */
-const MAX_CHAIN = 64
 
 export const makeStore = Effect.gen(function* () {
   const db = yield* makeWithDefaults()
@@ -464,43 +459,11 @@ export const makeStore = Effect.gen(function* () {
   type Tx = Pick<typeof db, 'select' | 'insert' | 'update'>
 
   /**
-   * Budget status belongs to the whole automatic chain: copy a row's latest value to the earlier
-   * passes it was automatically continued from, so every pass shows the current spend and status.
-   * Stops at the root or a settled allowance, even if a new grant has the same amount.
-   */
-  const chainLink = (tx: Tx, reviewId: string) =>
-    tx
-      .select({ parentId: reviewsTable.parentId, autoContinue: reviewsTable.autoContinue })
-      .from(reviewsTable)
-      .where(eq(reviewsTable.id, reviewId))
-      .pipe(Effect.map((rows) => rows[0]))
-  const settleChain = (tx: Tx, id: string, value: AutoContinue, at: string) =>
-    Effect.gen(function* () {
-      let current = yield* chainLink(tx, id)
-      for (let step = 0; step < MAX_CHAIN && current?.parentId && current.autoContinue; step++) {
-        const parentId = current.parentId
-        const parent = yield* chainLink(tx, parentId)
-        if (
-          parent?.autoContinue?.status !== 'active' ||
-          parent.autoContinue.maxTotalTokens !== value.maxTotalTokens
-        ) {
-          return
-        }
-        yield* tx
-          .update(reviewsTable)
-          .set({ autoContinue: value })
-          .where(eq(reviewsTable.id, parentId))
-        yield* tx.insert(eventsTable).values({ reviewId: parentId, kind: 'review', at })
-        current = parent
-      }
-    })
-
-  /**
    * Insert the next pass of an incomplete review as a private manual preview of the same pinned
-   * PR, provider and model. Shared by explicit and automatic continuation; explicit continuation never inherits an
-   * earlier allowance. The caller owns the transaction; a unique index backs the live-child check.
+   * PR, provider and model. The caller owns the transaction; a unique index backs the live-child
+   * check.
    */
-  const insertChild = (tx: Tx, parentId: string, childId: string, autoContinue?: AutoContinue) =>
+  const insertChild = (tx: Tx, parentId: string, childId: string) =>
     Effect.gen(function* () {
       const parent = yield* reviewById(tx, parentId)
       if (!parent) {
@@ -539,7 +502,6 @@ export const makeStore = Effect.gen(function* () {
             totalFiles: continuation.checkpoint.totalFiles,
             reviewedLines: continuation.checkpoint.reviewedLines,
           },
-          ...(autoContinue ? { autoContinue } : null),
           createdAt: at,
           updatedAt: at,
         })
@@ -1417,71 +1379,8 @@ export const makeStore = Effect.gen(function* () {
      * them, so duplicate or concurrent requests (and replays after a restart) resolve to the one
      * live child: `created` tells whether this call made it.
      */
-    insertContinuation: (parentId: string, childId: string, maxTotalTokens?: number) =>
-      db.transaction((tx) =>
-        insertChild(
-          tx,
-          parentId,
-          childId,
-          maxTotalTokens === undefined
-            ? undefined
-            : { maxTotalTokens, usedTokens: 0, status: 'active' },
-        ),
-      ),
-    /**
-     * Commit a budgeted pass's incomplete result and, in the same transaction, queue its automatic
-     * continuation. A cancellation recorded meanwhile, or a parent that can no longer continue,
-     * stops the chain instead. The chain's budget status is copied to earlier passes. Returns the
-     * queued child id, if any.
-     */
-    continueAutomatically: (
-      id: string,
-      update: Partial<
-        Pick<ReviewRow, 'error' | 'result' | 'diff' | 'policy' | 'series' | 'continuation'>
-      >,
-      autoContinue: AutoContinue,
-      childId: string,
-    ) =>
-      db.transaction((tx) =>
-        Effect.gen(function* () {
-          const at = now()
-          yield* tx
-            .update(reviewsTable)
-            .set({ ...update, phase: 'incomplete', autoContinue, updatedAt: at })
-            .where(eq(reviewsTable.id, id))
-          const [row] = yield* tx
-            .select({ cancelRequested: reviewsTable.cancelRequested })
-            .from(reviewsTable)
-            .where(eq(reviewsTable.id, id))
-          const outcome =
-            row && !row.cancelRequested
-              ? yield* insertChild(tx, id, childId, autoContinue)
-              : undefined
-          // A repeated call finds the pass it queued before; nothing is queued or charged twice.
-          const queued =
-            outcome?.status === 'created' || outcome?.status === 'existing' ? outcome.id : undefined
-          const value: AutoContinue = queued ? autoContinue : { ...autoContinue, status: 'stopped' }
-          if (!queued) {
-            yield* tx
-              .update(reviewsTable)
-              .set({ autoContinue: value })
-              .where(eq(reviewsTable.id, id))
-          }
-          yield* tx.insert(eventsTable).values({
-            reviewId: id,
-            kind: 'activity',
-            payload: {
-              phase: 'incomplete',
-              message: queued
-                ? 'Review incomplete. Continuing automatically within the token budget.'
-                : 'Review incomplete. Automatic continuation has stopped.',
-            },
-            at,
-          })
-          yield* settleChain(tx, id, value, at)
-          return queued
-        }),
-      ),
+    insertContinuation: (parentId: string, childId: string) =>
+      db.transaction((tx) => insertChild(tx, parentId, childId)),
 
     /** Atomically claim the oldest queued review (raw SQL: single UPDATE ... RETURNING). */
     claim: Effect.gen(function* () {
@@ -1563,7 +1462,6 @@ export const makeStore = Effect.gen(function* () {
           | 'summaryDisabled'
           | 'series'
           | 'continuation'
-          | 'autoContinue'
         >
       >,
       activity?: Omit<Activity, 'id' | 'at'>,
@@ -1578,9 +1476,6 @@ export const makeStore = Effect.gen(function* () {
           if (update.phase && (DEAD_PHASES as ReadonlyArray<string>).includes(update.phase)) {
             yield* touchParent(tx, id, at)
           }
-          if (update.autoContinue) {
-            yield* settleChain(tx, id, update.autoContinue, at)
-          }
           if (activity) {
             yield* tx
               .insert(eventsTable)
@@ -1592,83 +1487,41 @@ export const makeStore = Effect.gen(function* () {
       ),
     /**
      * Cancel a review. Queued work is cancelled immediately; running work is flagged for the
-     * worker. A finished pass of an automatic chain (for example from a stale page) cancels the
-     * chain's live automatic pass instead; explicit continuations are never touched. `id` is the
-     * review that was actually cancelled or flagged.
+     * worker. `id` is the review that was cancelled or flagged.
      */
     requestCancel: (id: string) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
           const at = now()
-          const cancelOne = (target: string) =>
-            Effect.gen(function* () {
-              const queued = yield* tx
-                .update(reviewsTable)
-                .set({ phase: 'cancelled', cancelRequested: true, updatedAt: at })
-                .where(and(eq(reviewsTable.id, target), eq(reviewsTable.phase, 'queued')))
-                .returning({ id: reviewsTable.id, autoContinue: reviewsTable.autoContinue })
-              if (queued[0]) {
-                yield* tx.insert(eventsTable).values({
-                  reviewId: target,
-                  kind: 'activity',
-                  payload: { phase: 'cancelled', message: 'Cancelled' },
-                  at,
-                })
-                yield* touchParent(tx, target, at)
-                const auto = queued[0].autoContinue
-                if (auto) {
-                  // Nothing ran, so the spend recorded at queue time stays exact.
-                  const value: AutoContinue = { ...auto, status: 'stopped' }
-                  yield* tx
-                    .update(reviewsTable)
-                    .set({ autoContinue: value })
-                    .where(eq(reviewsTable.id, target))
-                  yield* settleChain(tx, target, value, at)
-                }
-                return 'cancelled' as const
-              }
-              const running = yield* tx
-                .update(reviewsTable)
-                .set({ cancelRequested: true, updatedAt: at })
-                .where(
-                  and(
-                    eq(reviewsTable.id, target),
-                    inArray(reviewsTable.phase, ['preparing', 'investigating', 'verifying']),
-                  ),
-                )
-                .returning({ id: reviewsTable.id })
-              if (running.length > 0) {
-                yield* tx.insert(eventsTable).values({ reviewId: target, kind: 'review', at })
-              }
-              return running.length > 0 ? ('requested' as const) : ('noop' as const)
+          const queued = yield* tx
+            .update(reviewsTable)
+            .set({ phase: 'cancelled', cancelRequested: true, updatedAt: at })
+            .where(and(eq(reviewsTable.id, id), eq(reviewsTable.phase, 'queued')))
+            .returning({ id: reviewsTable.id })
+          if (queued[0]) {
+            yield* tx.insert(eventsTable).values({
+              reviewId: id,
+              kind: 'activity',
+              payload: { phase: 'cancelled', message: 'Cancelled' },
+              at,
             })
-          let target = id
-          for (let step = 0; step < MAX_CHAIN; step++) {
-            const outcome = yield* cancelOne(target)
-            if (outcome !== 'noop') {
-              return { outcome, id: target }
-            }
-            const [row] = yield* tx
-              .select({ phase: reviewsTable.phase, autoContinue: reviewsTable.autoContinue })
-              .from(reviewsTable)
-              .where(eq(reviewsTable.id, target))
-            if (row?.phase !== 'incomplete' || row.autoContinue?.status !== 'active') {
-              break
-            }
-            const childId = (yield* liveChildren(tx, [target])).get(target)
-            const [child] = childId
-              ? yield* tx
-                  .select({ autoContinue: reviewsTable.autoContinue })
-                  .from(reviewsTable)
-                  .where(eq(reviewsTable.id, childId))
-              : []
-            // Only follow links this chain created automatically.
-            if (!childId || !child?.autoContinue) {
-              break
-            }
-            target = childId
+            yield* touchParent(tx, id, at)
+            return { outcome: 'cancelled' as const, id }
           }
-          return { outcome: 'noop' as const, id }
+          const running = yield* tx
+            .update(reviewsTable)
+            .set({ cancelRequested: true, updatedAt: at })
+            .where(
+              and(
+                eq(reviewsTable.id, id),
+                inArray(reviewsTable.phase, ['preparing', 'investigating', 'verifying']),
+              ),
+            )
+            .returning({ id: reviewsTable.id })
+          if (running.length > 0) {
+            yield* tx.insert(eventsTable).values({ reviewId: id, kind: 'review', at })
+          }
+          return { outcome: running.length > 0 ? ('requested' as const) : ('noop' as const), id }
         }),
       ),
     /** Automatic and command reviews still waiting or investigating, for one repository. */
@@ -1728,24 +1581,8 @@ export const makeStore = Effect.gen(function* () {
               message = 'A restart interrupted publishing. It will not be retried automatically.'
             } else if (row.cancelRequested) {
               phase = 'cancelled'
-              update = {
-                phase,
-                ...(row.autoContinue
-                  ? { autoContinue: { ...row.autoContinue, usedTokens: null, status: 'stopped' } }
-                  : null),
-              }
+              update = { phase }
               message = 'Cancelled'
-            } else if (row.autoContinue) {
-              // The interrupted pass may already have spent tokens, but how many is unknown.
-              // Replaying it could exceed the operator's total budget, so it is never requeued.
-              phase = 'failed'
-              update = {
-                phase,
-                error:
-                  'A restart interrupted this review. Its token use is unknown, so the budgeted review was not resumed.',
-                autoContinue: { ...row.autoContinue, usedTokens: null, status: 'unknown' },
-              }
-              message = 'A restart interrupted this review. The budgeted review was not resumed.'
             } else if (development) {
               // Watch mode can restart on every backend edit. Replaying a paid
               // investigation on each save could spend several review budgets.
@@ -1771,9 +1608,6 @@ export const makeStore = Effect.gen(function* () {
               .values({ reviewId: row.id, kind: 'activity', payload: { phase, message }, at })
             if (phase === 'failed' || phase === 'cancelled') {
               yield* touchParent(tx, row.id, at)
-            }
-            if (update.autoContinue) {
-              yield* settleChain(tx, row.id, update.autoContinue, at)
             }
           }
           return rows.length

@@ -253,8 +253,8 @@ const attemptRequest = <A extends { usage: Response.Usage }, E, R>(
       recordUsage(e.run, result.success.usage)
       observe(e, started, estimatedInput, result.success.usage)
     } else {
-      // A failed attempt can still be billed. Do not auto-continue a chain
-      // using an understated total after recovery or a structured retry.
+      // A failed attempt can still be billed. Never report an understated
+      // total as exact after recovery or a structured retry.
       recordUsage(e.run, undefined)
     }
     // A provider can omit usage on a failed or successful call. Charge the

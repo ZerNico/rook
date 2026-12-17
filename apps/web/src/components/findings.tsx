@@ -27,10 +27,7 @@ import { formatCount, formatDuration, plural } from '../lib/format'
 import { cn } from '../lib/utils'
 
 export interface FindingsPanelProps {
-  review: Pick<
-    Review,
-    'phase' | 'result' | 'error' | 'policy' | 'model' | 'activity' | 'series' | 'autoContinue'
-  >
+  review: Pick<Review, 'phase' | 'result' | 'error' | 'policy' | 'model' | 'activity' | 'series'>
   files: Array<DiffFile>
   elapsedMs: number
   onViewInDiff: (path: string, line: number) => void

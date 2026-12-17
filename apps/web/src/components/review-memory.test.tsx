@@ -50,12 +50,6 @@ const followUp = (
 })
 
 const clean = () => seeded('seed-clean')
-const auto = (over: Partial<NonNullable<Review['autoContinue']>> = {}) => ({
-  maxTotalTokens: 400_000,
-  usedTokens: 150_000,
-  status: 'active' as const,
-  ...over,
-})
 
 beforeEach(() => installBrowserStubs({ desktop: true, wide: false }))
 afterEach(() => {
@@ -168,7 +162,7 @@ describe('change map', () => {
   })
 })
 
-describe('automatic continuation panel', () => {
+describe('continuing an incomplete series', () => {
   const series = {
     pass: 2,
     previousId: 'pass-1',
@@ -179,56 +173,10 @@ describe('automatic continuation panel', () => {
     canContinue: true,
   }
 
-  it('is absent for a single-pass review', () => {
-    mount(seeded('seed-incomplete'))
+  it('offers only the manual continue, with no automatic budget', () => {
+    mount(seeded('seed-incomplete', { series }))
     expect(screen.queryByRole('region', { name: 'Automatic continuation' })).toBeNull()
-  })
-
-  it('shows budget, reported spend and state, and offers no manual continue while active', () => {
-    mount(seeded('seed-incomplete', { series, autoContinue: auto() }))
-    const panel = screen.getByRole('region', { name: 'Automatic continuation' })
-    expect(panel.getAttribute('data-auto-continue')).toBe('active')
-    expect(within(panel).getByText('150,000')).toBeTruthy()
-    expect(within(panel).getByText('400,000 tokens')).toBeTruthy()
-    expect(panel.textContent).toMatch(/isn’t a hard cap on your bill/)
-    expect(screen.queryByRole('button', { name: 'Continue review' })).toBeNull()
-  })
-
-  it('reports an unknown spend and a stop as incomplete, and returns the manual continue', () => {
-    mount(
-      seeded('seed-incomplete', {
-        series,
-        autoContinue: auto({ usedTokens: null, status: 'unknown' }),
-      }),
-    )
-    const panel = screen.getByRole('region', { name: 'Automatic continuation' })
-    expect(panel.textContent).toContain('unknown (not reported)')
-    expect(panel.textContent).toContain('Some changes were not reviewed')
     expect(screen.getByRole('button', { name: 'Continue review' })).toBeTruthy()
-  })
-
-  it('keeps cancel available on a running budgeted pass', () => {
-    const running = seeded('seed-incomplete', {
-      phase: 'investigating',
-      result: undefined,
-      series,
-      autoContinue: auto(),
-    })
-    const cancel = vi.fn()
-    render(
-      <ReviewWorkspace
-        review={running}
-        now={NOW}
-        publication={{ isLoading: false }}
-        tab="findings"
-        onTabChange={vi.fn()}
-        onViewInDiff={vi.fn()}
-        actions={{ cancel, retry: vi.fn(), cancelling: false, retrying: false }}
-      />,
-    )
-    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' })
-    expect(button.disabled).toBe(false)
-    button.click()
-    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/Continue automatically/)).toBeNull()
   })
 })

@@ -106,8 +106,8 @@ export const recordUsage = (run: RunState, usage: Response.Usage | undefined) =>
   run.tokensSeen += (input ?? 0) + (output ?? 0)
 }
 
-// Keep every reported token even across a failed request, but never let a
-// lower bound be consumed as an exact total by the auto-continuation policy.
+// Keep every reported token even across a failed request, but never report a
+// lower bound as an exact total.
 export const usageOf = (run: RunState): ReviewResult['usage'] => {
   let inputTokens = 0,
     outputTokens = 0,

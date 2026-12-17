@@ -1,6 +1,6 @@
 import { connectedHost } from '../lib/code-host'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react'
 import { ReviewWorkspace, defaultTab } from './review-workspace'
@@ -15,7 +15,6 @@ import { useMediaQuery } from '../lib/media'
 import { useHotkey } from '../lib/hotkeys'
 import { statusQuery, usePublishReview, useReviewAction } from '../lib/queries'
 import { isActive } from '../lib/review'
-import { nextPassToFollow } from '../lib/auto-continue'
 import { DESK_QUERY } from './review-desk'
 import { ReviewHistory } from './review-history'
 import { reviewHistory } from '../lib/series'
@@ -62,30 +61,6 @@ export function ReviewDetail({ id, search }: { id: string; search: ReviewSearch 
     () => (review ? reviewHistory(review, snapshot) : undefined),
     [review, snapshot],
   )
-
-  // Follow Rook's own hand-over to the next pass, but only for someone who watched this pass run.
-  // A back link, history entry or already-settled pass never redirects, and neither does a pass
-  // that was continued or retried by hand (those navigate from their own button).
-  const watched = useRef({ id, running: false })
-  useEffect(() => {
-    if (watched.current.id !== id) {
-      watched.current = { id, running: false }
-    }
-    if (!review || review.id !== id || query.isPlaceholderData) {
-      return
-    }
-    if (isActive(review.phase)) {
-      watched.current.running = true
-    }
-    const next = nextPassToFollow(watched.current.running, review)
-    if (next) {
-      void navigate({
-        to: '/reviews/$id',
-        params: { id: next },
-        search: { q: search.q, f: search.f, focus: search.focus },
-      })
-    }
-  }, [id, review, query.isPlaceholderData, navigate, search.q, search.f, search.focus])
 
   const title = review?.pr.title
   useEffect(() => {
@@ -242,15 +217,12 @@ export function ReviewDetail({ id, search }: { id: string; search: ReviewSearch 
               }
             },
           }),
-        continueReview: (maxTotalTokens) =>
-          continuation.mutate(
-            { id, maxTotalTokens },
-            {
-              onSuccess: (next) => {
-                void navigate({ to: '/reviews/$id', params: { id: next.id }, search: {} })
-              },
+        continueReview: () =>
+          continuation.mutate(id, {
+            onSuccess: (next) => {
+              void navigate({ to: '/reviews/$id', params: { id: next.id }, search: {} })
             },
-          ),
+          }),
         cancelling: cancel.isPending,
         retrying: retry.isPending,
         continuing: continuation.isPending,

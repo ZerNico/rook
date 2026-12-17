@@ -1,11 +1,4 @@
-import type {
-  AutoContinue,
-  Phase,
-  Progress,
-  ProgressChannel,
-  PullRequest,
-  ReviewResult,
-} from '@rook/core'
+import type { Phase, Progress, ProgressChannel, PullRequest, ReviewResult } from '@rook/core'
 import type { ReviewMemory, ReviewCheckpoint } from '@rook/reviewer'
 import { sql } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
@@ -119,7 +112,9 @@ export const reviews = sqliteTable(
     result: text('result', { mode: 'json' }).$type<ReviewResult>(),
     diff: text('diff'),
     policy: text('policy', { mode: 'json' }).$type<Array<string>>(),
-    autoContinue: text('auto_continue', { mode: 'json' }).$type<AutoContinue>(),
+    // Legacy: budgeted automatic continuation was removed. Old rows keep their value, which is
+    // never read or written again. Kept so existing databases need no migration.
+    legacyAutoContinue: text('auto_continue', { mode: 'json' }).$type<unknown>(),
     memory: text('memory', { mode: 'json' }).$type<ReviewMemory>(),
     attempts: integer('attempts').notNull().default(0),
     // Legacy nullable column; startup recovery owns all interrupted work in the single process.

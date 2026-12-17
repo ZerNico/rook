@@ -198,18 +198,7 @@ export function useStartReview() {
 export function useReviewAction(action: 'cancel' | 'retry' | 'continueReview') {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (input: string | { id: string; maxTotalTokens?: number }) => {
-      const id = typeof input === 'string' ? input : input.id
-      return rook((c) =>
-        action === 'continueReview' && typeof input !== 'string'
-          ? c.rook.continueReview({
-              params: { id },
-              payload:
-                input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens },
-            })
-          : c.rook[action]({ params: { id }, payload: {} }),
-      )
-    },
+    mutationFn: (id: string) => rook((c) => c.rook[action]({ params: { id }, payload: {} })),
     onSuccess: (review) => {
       upsertReview(qc, review)
       void qc.invalidateQueries({ queryKey: keys.publication(review.id) })

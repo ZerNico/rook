@@ -45,7 +45,7 @@ pnpm rook provider test --base-url http://127.0.0.1:11434/v1 --model qwen3-coder
 ok    Chat completion — Replied (stop)
 ok    Tool call round-trip — Tool called 1x and result used
 ok    Structured output — Schema-valid object returned
-FAIL  Usage reporting — No token usage reported; Rook estimates costs and will not auto-continue
+FAIL  Usage reporting — No token usage reported; Rook estimates costs and cannot show exact totals
 ```
 
 This sends only synthetic prompts, never repository data. It exits with 1 when chat, tool calls or structured output fail. Missing usage reports are a warning: Rook estimates unreported costs for scheduling and shows known subtotals as a minimum, not a billing total. Request and time limits still apply.

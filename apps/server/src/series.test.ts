@@ -750,6 +750,61 @@ describe('multi-pass reviews', () => {
       expect((await next.client.post(`/api/reviews/${old}/retry`)).status).toBe(200)
     })
 
+    it('loads rows saved with the removed automatic continuation and ignores them', async () => {
+      const { dir, client, running, state, providerId } = await ready()
+      script(state, [
+        { cp: checkpoint(1, 10), complete: false },
+        { cp: checkpoint(2, 25), complete: false },
+        { cp: checkpoint(2, 25), complete: false },
+      ])
+      const id = await start(client, providerId)
+      await drain(running)
+      const running2 = await start(client, providerId)
+      await running.stop()
+      // Data written while budgeted continuation existed: an active chain on a finished pass and
+      // a pass the restart interrupted mid-run, which used to fail without a requeue.
+      const db = new DatabaseSync(join(dir, DB_FILE))
+      const auto = JSON.stringify({ maxTotalTokens: 400_000, usedTokens: 90_000, status: 'active' })
+      db.prepare('update reviews set auto_continue = ? where id = ?').run(auto, id)
+      db.prepare("update reviews set auto_continue = ?, phase = 'investigating' where id = ?").run(
+        auto,
+        running2,
+      )
+      db.close()
+
+      const next = await restart(dir, running, state)
+      const old = await get(next.client, id)
+      expect(old.phase).toBe('incomplete')
+      expect(old).not.toHaveProperty('autoContinue')
+      const interrupted = await get(next.client, running2)
+      expect(interrupted.phase).toBe('queued')
+      expect(interrupted.activity.at(-1).message).toBe('Requeued after restart')
+      // A plain continue still works and queues exactly one manual pass, with no allowance.
+      const child = await next.client.post(`/api/reviews/${id}/continue`, {
+        maxTotalTokens: 30_000,
+      })
+      expect(child.status).toBe(200)
+      expect(child.json).not.toHaveProperty('autoContinue')
+      await drain(next.running)
+      const after = (await next.client.get('/api/snapshot')).json.reviews
+      expect(after.every((r: { autoContinue?: unknown }) => r.autoContinue === undefined)).toBe(
+        true,
+      )
+      // The first pass, the requeued interrupted one and the continuation. Nothing else queued.
+      expect(state.reviews).toHaveLength(3)
+      // A stale page that still sends an allowance starts one ordinary private review.
+      script(state, [{ cp: checkpoint(3, 31, false), complete: true }])
+      const fresh = await next.client.post('/api/reviews', {
+        repositoryId: '101',
+        number: 5,
+        providerId,
+        headSha: sha(2),
+        maxTotalTokens: 400_000,
+      })
+      expect(fresh.status).toBe(200)
+      expect(fresh.json).not.toHaveProperty('autoContinue')
+    })
+
     it('treats a malformed stored continuation as not continuable', async () => {
       const { dir, client, running, state, providerId } = await ready()
       script(state, [{ cp: checkpoint(1, 10), complete: false }])

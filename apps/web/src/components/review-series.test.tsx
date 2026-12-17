@@ -124,19 +124,15 @@ describe('review series', () => {
     expect(actions.retry).not.toHaveBeenCalled()
   })
 
-  it('requires an explicit new budget when resuming automatically', async () => {
+  it('continues with one plain pass and no token allowance', async () => {
     const actions = mount(seeded('seed-incomplete', { series: series() }))
     fireEvent.click(screen.getByRole('button', { name: 'Continue review' }))
-    fireEvent.click(
-      await screen.findByRole('switch', { name: 'Continue automatically', hidden: true }),
-    )
-    const confirm = screen.getByRole('button', { name: 'Continue automatically', hidden: true })
-    expect(confirm.hasAttribute('disabled')).toBe(true)
-    fireEvent.change(screen.getByLabelText('Total token budget'), {
-      target: { value: '4,500,000' },
-    })
+    const confirm = await screen.findByRole('button', { name: 'Start another pass', hidden: true })
+    expect(
+      screen.queryByRole('switch', { name: 'Continue automatically', hidden: true }),
+    ).toBeNull()
     fireEvent.click(confirm)
-    expect(actions.continueReview).toHaveBeenCalledWith(4_500_000)
+    expect(actions.continueReview).toHaveBeenCalledWith()
   })
 
   it('keeps starting over distinct from continuing', async () => {

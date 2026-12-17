@@ -31,7 +31,6 @@ export type StageUsage = RecordOf<'StageUsage'>
 export type ReviewDiagnostics = RecordOf<'ReviewDiagnostics'>
 export type ChangeMap = RecordOf<'ChangeMap'>
 export type FollowUp = RecordOf<'FollowUp'>
-export type AutoContinue = RecordOf<'AutoContinue'>
 export type ReviewResult = RecordOf<'ReviewResult'>
 export type Progress = RecordOf<'Progress'>
 export type Activity = RecordOf<'Activity'>

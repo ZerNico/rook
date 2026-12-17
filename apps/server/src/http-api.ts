@@ -238,8 +238,7 @@ const handlers = (deps: ApiDeps) => {
       createPreview: ({ payload }) => typed(rook.createPreview(payload)),
       cancel: ({ params }) => typed(rook.cancel(params.id)),
       retry: ({ params }) => typed(rook.retry(params.id)),
-      continueReview: ({ params, payload }) =>
-        typed(rook.continueReview(params.id, payload.maxTotalTokens)),
+      continueReview: ({ params }) => typed(rook.continueReview(params.id)),
       // detectedLimits is not part of the payload schema: only a provider test can set it.
       saveProvider: ({ payload }) => typed(rook.saveProvider(payload)),
       deleteProvider: ({ params }) => typed(rook.deleteProvider(params.id)),

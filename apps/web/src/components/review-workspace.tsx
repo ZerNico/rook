@@ -13,7 +13,6 @@ import type { DiffFocus } from './diff-view'
 import { PublicationPreview } from './publication'
 import { PublishPanel } from './publish-review'
 import type { PublishState } from './publish-review'
-import { AutoContinuePanel } from './auto-continue-panel'
 import { FollowUpPanel } from './review-memory'
 import { ReviewHeader } from './review-header'
 import { SeriesPanel } from './series-panel'
@@ -48,7 +47,7 @@ export interface ReviewActions {
   /** Starts a new private review from scratch. */
   retry: () => void
   /** Another private pass on the same revision; only offered when the review has a series. */
-  continueReview?: (maxTotalTokens?: number) => void
+  continueReview?: () => void
   cancelling: boolean
   retrying: boolean
   continuing?: boolean
@@ -226,7 +225,6 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
         <TabsContent value="findings" className="min-h-0 overflow-y-auto overscroll-contain">
           <div className={cn('pt-5 pb-8 @3xl/detail:pt-6', PAD)}>
             <div className="mx-auto max-w-[61rem] min-w-0">
-              {review.phase !== 'incomplete' && active && <AutoContinuePanel review={review} />}
               <SeriesPanel
                 review={review}
                 nav={props.seriesNav}
@@ -292,7 +290,6 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
         </TabsContent>
         <TabsContent value="activity" className="min-h-0 overflow-y-auto overscroll-contain">
           <div className={cn('mx-auto max-w-3xl py-6', PAD)}>
-            {!active && review.phase !== 'incomplete' && <AutoContinuePanel review={review} />}
             {seriesView && (
               <PassNote className="mb-4">This activity is from this pass only.</PassNote>
             )}

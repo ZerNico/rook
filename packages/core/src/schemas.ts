@@ -190,14 +190,8 @@ export const ReviewSeries = S.Struct({
   priorFindings: count,
   canContinue: S.Boolean,
 })
-export const AutoContinue = S.Struct({
-  maxTotalTokens: count,
-  usedTokens: tokens,
-  status: S.Literals(['active', 'complete', 'limit', 'stalled', 'unknown', 'stopped']),
-})
 export const Review = S.Struct({
   repositoryId: optionalString,
-  autoContinue: S.optionalKey(AutoContinue),
   series: S.optionalKey(ReviewSeries),
   id: S.String,
   repo: S.String,

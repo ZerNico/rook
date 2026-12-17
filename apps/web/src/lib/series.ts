@@ -6,13 +6,8 @@ import { isActive } from './review'
  * Only a settled incomplete pass that the server marked continuable may start another. Older
  * incomplete runs carry no series and get the normal re-run instead.
  */
-export function canContinue(review: Pick<Review, 'phase' | 'series' | 'autoContinue'>): boolean {
-  // While Rook is still continuing on its own, a manual pass would race the one it queues.
-  return (
-    review.phase === 'incomplete' &&
-    review.series?.canContinue === true &&
-    review.autoContinue?.status !== 'active'
-  )
+export function canContinue(review: Pick<Review, 'phase' | 'series'>): boolean {
+  return review.phase === 'incomplete' && review.series?.canContinue === true
 }
 
 /**

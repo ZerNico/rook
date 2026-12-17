@@ -1,7 +1,6 @@
 import { progressPump } from './host-progress'
 import { isGithubLogin, modelLimitsError, publishableGap, webhookReachable } from '@rook/core'
 import type {
-  AutoContinue,
   ModelLimits,
   OpenPullRequest,
   Phase,
@@ -98,65 +97,6 @@ export const safeMessage = (
 }
 
 const MAX_ATTEMPTS = 3
-/** Accepted total token budget for automatic continuation (matches the API contract). */
-const MIN_TOTAL_TOKENS = 1000
-const MAX_TOTAL_TOKENS = 20_000_000
-const invalidAllowance = (max?: number) =>
-  max !== undefined &&
-  (!Number.isSafeInteger(max) || max < MIN_TOTAL_TOKENS || max > MAX_TOTAL_TOKENS)
-const allowanceError = `maxTotalTokens must be an integer between ${MIN_TOTAL_TOKENS} and ${MAX_TOTAL_TOKENS}`
-/** Automatic chains never exceed this many passes, whatever budget is left. */
-export const MAX_AUTO_PASSES = 32
-/** Smallest per-pass token budget worth starting; equals the lowest accepted maxTokens setting. */
-const MIN_PASS_TOKENS = 1000
-
-/**
- * Budget status after a successful pass of an automatic chain (pure policy). Continues only when
- * the pass left a resumable cursor, made real file or line progress, reported nonzero usage and
- * enough budget and passes remain. Spend is cumulative across the chain.
- */
-export const autoContinueAfter = (input: {
-  auto: AutoContinue
-  usage: { inputTokens: number | null; outputTokens: number | null }
-  complete: boolean
-  cancelled: boolean
-  pass: number
-  resumable: boolean
-  before: { completedFiles: number; reviewedLines: number }
-  after: { completedFiles: number; reviewedLines: number } | undefined
-}): AutoContinue => {
-  const { auto, usage } = input
-  const spent =
-    usage.inputTokens === null || usage.outputTokens === null || auto.usedTokens === null
-      ? null
-      : usage.inputTokens + usage.outputTokens
-  if (spent === null || auto.usedTokens === null) {
-    return { ...auto, usedTokens: null, status: 'unknown' }
-  }
-  const usedTokens = auto.usedTokens + spent
-  const at = (status: AutoContinue['status']): AutoContinue => ({ ...auto, usedTokens, status })
-  if (input.complete) {
-    return at('complete')
-  }
-  if (input.cancelled) {
-    return at('stopped')
-  }
-  if (spent === 0) {
-    // A pass that reports no usage cannot be told apart from one that did not report it.
-    return { ...auto, usedTokens: null, status: 'unknown' }
-  }
-  const progressed =
-    input.after !== undefined &&
-    (input.after.completedFiles > input.before.completedFiles ||
-      input.after.reviewedLines > input.before.reviewedLines)
-  if (!input.resumable || !progressed) {
-    return at('stalled')
-  }
-  if (auto.maxTotalTokens - usedTokens < MIN_PASS_TOKENS || input.pass >= MAX_AUTO_PASSES) {
-    return at('limit')
-  }
-  return at('active')
-}
 /** Where a code host delivers webhook wake-ups. Outside session auth, inside HMAC checks. */
 export const WEBHOOK_PATH = '/api/github/webhook'
 const CHECKS_RECHECK_MS = 60_000
@@ -1008,8 +948,6 @@ export const makeRook = (deps: RookDeps) => {
     preview: boolean
     trigger: 'manual' | 'automatic' | 'command'
     runKey?: string
-    /** Opt-in token budget for automatic continuation; explicit private previews only. */
-    maxTotalTokens?: number
   }) =>
     notify(
       q(
@@ -1027,15 +965,6 @@ export const makeRook = (deps: RookDeps) => {
             providerId: input.providerId,
             model: input.model,
             runKey: input.runKey ?? null,
-            ...(input.maxTotalTokens !== undefined && input.preview && input.trigger === 'manual'
-              ? {
-                  autoContinue: {
-                    maxTotalTokens: input.maxTotalTokens,
-                    usedTokens: 0,
-                    status: 'active' as const,
-                  },
-                }
-              : null),
           },
           input.host,
           input.host ? input.repo : undefined,
@@ -1057,16 +986,10 @@ export const makeRook = (deps: RookDeps) => {
     number: number
     providerId: string
     headSha: string
-    /** Explicit opt-in: continue automatically until this many tokens were spent in total. */
-    maxTotalTokens?: number
   }) =>
     Effect.gen(function* () {
       if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(input.headSha)) {
         return yield* fail(400, 'headSha must be a full commit id')
-      }
-      const max = input.maxTotalTokens
-      if (invalidAllowance(max)) {
-        return yield* fail(400, allowanceError)
       }
       const provider = yield* q(store.provider(input.providerId))
       if (!provider) {
@@ -1088,7 +1011,6 @@ export const makeRook = (deps: RookDeps) => {
         model: provider.model,
         preview: true,
         trigger: 'manual',
-        ...(max !== undefined ? { maxTotalTokens: max } : null),
       })
       if (!row) {
         return yield* fail(500, 'Internal error')
@@ -1099,7 +1021,6 @@ export const makeRook = (deps: RookDeps) => {
   const cancel = (id: string) =>
     Effect.gen(function* () {
       yield* review(id)
-      // May resolve to the live pass of an automatic chain this review started.
       const cancelled = yield* notify(q(store.requestCancel(id)))
       if (cancelled.outcome === 'requested') {
         running.get(cancelled.id)?.abort()
@@ -1140,11 +1061,8 @@ export const makeRook = (deps: RookDeps) => {
    * Queue the next pass of an incomplete review: the same pinned change, provider and filters, a
    * fresh budget, always a private manual preview. Repeating the request returns the live child.
    */
-  const continueReview = (id: string, maxTotalTokens?: number) =>
+  const continueReview = (id: string) =>
     Effect.gen(function* () {
-      if (invalidAllowance(maxTotalTokens)) {
-        return yield* fail(400, allowanceError)
-      }
       const parent = yield* q(store.reviewRow(id))
       if (!parent) {
         return yield* fail(404, 'Review not found')
@@ -1167,7 +1085,7 @@ export const makeRook = (deps: RookDeps) => {
       if (problem) {
         return yield* fail(409, problem)
       }
-      const outcome = yield* notify(q(store.insertContinuation(id, randomUUID(), maxTotalTokens)))
+      const outcome = yield* notify(q(store.insertContinuation(id, randomUUID())))
       if (outcome.status === 'missing') {
         return yield* fail(404, 'Review not found')
       }
@@ -1348,17 +1266,12 @@ export const makeRook = (deps: RookDeps) => {
       )
       const writer = progressWriter(id)
       let secrets: Array<string | undefined> | undefined
-      // Budget status for an automatic chain that stops before this pass reached the provider:
-      // nothing was spent, so the recorded total stays exact.
-      const halted = row.autoContinue
-        ? { autoContinue: { ...row.autoContinue, status: 'stopped' as const } }
-        : {}
       try {
         if (row.cancelRequested) {
           const stale = row.trigger !== 'manual' && (yield* q(store.newerReviewExists(row)))
           return yield* finish(
             id,
-            { ...halted },
+            {},
             stale ? 'Superseded by a newer head' : 'Cancelled',
             stale ? 'superseded' : 'cancelled',
           )
@@ -1367,7 +1280,7 @@ export const makeRook = (deps: RookDeps) => {
         if (!repo) {
           return yield* finish(
             id,
-            { error: 'Repository is no longer accessible', ...halted },
+            { error: 'Repository is no longer accessible' },
             'Repository unavailable',
             'failed',
           )
@@ -1392,43 +1305,15 @@ export const makeRook = (deps: RookDeps) => {
           if (!parent || !resume) {
             return yield* finish(
               id,
-              { error: 'The earlier pass can no longer be continued', ...halted },
+              { error: 'The earlier pass can no longer be continued' },
               'Review failed because the earlier pass can no longer be continued',
               'failed',
             )
           }
           if (problem) {
-            return yield* finish(
-              id,
-              { error: problem, ...halted },
-              `Review failed: ${problem}`,
-              'failed',
-            )
+            return yield* finish(id, { error: problem }, `Review failed: ${problem}`, 'failed')
           }
         }
-        // An automatic pass is capped by what is left of the total budget as well as by the
-        // current per-pass settings. A chain only queues a pass when enough is left; this guards
-        // against stale or tampered state.
-        const auto = row.autoContinue
-        const remaining =
-          auto?.status === 'active' && auto.usedTokens !== null
-            ? auto.maxTotalTokens - auto.usedTokens
-            : 0
-        if (auto && remaining < MIN_PASS_TOKENS) {
-          const message = 'The total token budget for automatic continuation is used up.'
-          return yield* finish(
-            id,
-            {
-              error: message,
-              autoContinue: { ...auto, status: auto.usedTokens === null ? 'unknown' : 'limit' },
-            },
-            `Review failed: ${message}`,
-            'failed',
-          )
-        }
-        const passBudget = auto
-          ? { ...budget, maxTokens: Math.min(budget.maxTokens, remaining) }
-          : budget
         const progress: { checkpoint?: ReviewCheckpoint } = {}
         let memory: ReviewRow['memory'] = null
         const baseline = yield* q(store.automaticBaseline(row))
@@ -1470,7 +1355,7 @@ export const makeRook = (deps: RookDeps) => {
                     },
                   },
                   {
-                    budget: passBudget,
+                    budget,
                     adaptive,
                     pathFilters,
                     ...(resume ? { resume: resume.checkpoint } : null),
@@ -1506,29 +1391,6 @@ export const makeRook = (deps: RookDeps) => {
               }
             : update
         const stopping = latest?.cancelRequested === true || controller.signal.aborted
-        // Cumulative spend and budget status of an automatic chain after this pass.
-        const nextAuto =
-          auto && result._tag === 'Success'
-            ? autoContinueAfter({
-                auto,
-                usage: result.success.usage,
-                complete: result.success.complete,
-                cancelled: stopping,
-                pass: row.series?.pass ?? 1,
-                resumable: 'continuation' in committed && committed.continuation !== undefined,
-                before: resume?.checkpoint ?? { completedFiles: 0, reviewedLines: 0 },
-                after: progress.checkpoint,
-              })
-            : undefined
-        // A pass that stopped without a result may have spent tokens nobody reported.
-        const stopped = auto
-          ? {
-              autoContinue: {
-                ...(nextAuto ?? { ...auto, usedTokens: null }),
-                status: 'stopped' as const,
-              },
-            }
-          : {}
         // An unfinished automatic review that covered most of the change, or found a verified
         // issue, may still post with a note on its gap. Every other partial result stays here.
         const gap =
@@ -1536,14 +1398,9 @@ export const makeRook = (deps: RookDeps) => {
             ? publishableGap(result.success)
             : undefined
         if (result._tag === 'Success' && !result.success.complete && !stopping && !gap) {
-          if (nextAuto?.status === 'active') {
-            // Commit this pass and queue the next one atomically; a cancel that lands first wins.
-            yield* notify(q(store.continueAutomatically(id, committed, nextAuto, randomUUID())))
-            return
-          }
           return yield* finish(
             id,
-            { ...committed, ...(nextAuto ? { autoContinue: nextAuto } : null) },
+            committed,
             'Review incomplete, so nothing will be published',
             'incomplete',
           )
@@ -1555,30 +1412,20 @@ export const makeRook = (deps: RookDeps) => {
             controller.signal.reason === superseded ||
             (latest && latest.trigger !== 'manual' && (yield* q(store.newerReviewExists(latest))))
           ) {
-            return yield* finish(
-              id,
-              { ...update, ...stopped },
-              'Superseded by a newer head',
-              'superseded',
-            )
+            return yield* finish(id, update, 'Superseded by a newer head', 'superseded')
           }
           if (latest?.cancelRequested) {
-            return yield* finish(id, { ...update, ...stopped }, 'Cancelled', 'cancelled')
+            return yield* finish(id, update, 'Cancelled', 'cancelled')
           }
           const reason =
             controller.signal.reason instanceof Error
               ? safeMessage(controller.signal.reason, secrets)
               : 'Aborted'
-          return yield* finish(id, { error: reason, ...stopped }, reason, 'failed')
+          return yield* finish(id, { error: reason }, reason, 'failed')
         }
         if (result._tag === 'Failure') {
           const message = safeMessage(result.failure, secrets)
-          return yield* finish(
-            id,
-            { error: message, ...stopped },
-            `Review failed: ${message}`,
-            'failed',
-          )
+          return yield* finish(id, { error: message }, `Review failed: ${message}`, 'failed')
         }
         // Publication guard: re-read repository flags now, not at enqueue time.
         const repoNow = yield* q(store.repository(row.repositoryId))
@@ -1595,14 +1442,14 @@ export const makeRook = (deps: RookDeps) => {
           if (gap) {
             return yield* finish(
               id,
-              { ...committed, ...(nextAuto ? { autoContinue: nextAuto } : null) },
+              committed,
               'Review incomplete, so nothing will be published',
               'incomplete',
             )
           }
           const done = yield* finish(
             id,
-            { ...committed, ...(nextAuto ? { autoContinue: nextAuto } : null) },
+            committed,
             row.preview
               ? 'Review complete'
               : 'Review complete. Publishing is off for this repository.',
@@ -1684,24 +1531,7 @@ export const makeRook = (deps: RookDeps) => {
       Effect.catch((error: HttpError) =>
         q(store.reviewRow(id)).pipe(
           Effect.flatMap((current) =>
-            finish(
-              id,
-              {
-                error: error.message,
-                // Where the pass failed is not known here, so neither is its spend.
-                ...(current?.autoContinue
-                  ? {
-                      autoContinue: {
-                        ...current.autoContinue,
-                        usedTokens: null,
-                        status: 'stopped' as const,
-                      },
-                    }
-                  : null),
-              },
-              `Review failed: ${error.message}`,
-              'failed',
-            ),
+            finish(id, { error: error.message }, `Review failed: ${error.message}`, 'failed'),
           ),
           Effect.ignore,
         ),
