@@ -544,3 +544,73 @@ describe('pull request description', () => {
     }
   })
 })
+
+describe('review profiles', () => {
+  it.each([
+    ['quiet', 'Profile: quiet. Report only critical and major issues.', 1],
+    ['chill', undefined, 2],
+    [
+      'assertive',
+      'Profile: assertive. Also report minor defects and unlikely edge cases when they have a concrete trigger.',
+      2,
+    ],
+    [undefined, undefined, 2],
+  ] as const)('maps profile %s like CodeRabbit', async (profile, text, findings) => {
+    const requests: Array<ChatRequest> = []
+    const script = planned({
+      final: {
+        summary: 'Users.',
+        walkthrough: [],
+        candidates: [
+          candidate({
+            line: 6,
+            evidence: ['src/users.ts:6 returns null', 'src/greeting.ts:4 dereferences'],
+          }),
+          candidate({
+            line: 3,
+            severity: 'minor',
+            title: 'Unknown ids are not logged',
+            evidence: ['src/users.ts:3 changes the signature'],
+          }),
+        ],
+      },
+    })
+    const provider = await startScriptedProvider((req, i) => {
+      requests.push(req)
+      return script(req, i)
+    })
+    const repo = makeRepo({
+      base: {
+        'src/users.ts': USERS_BASE,
+        'src/greeting.ts': GREETING,
+        ...(profile ? { '.coderabbit.yaml': `reviews:\n  profile: ${profile}\n` } : null),
+      },
+      changes: [{ 'src/users.ts': USERS_HEAD }],
+    })
+    cleanup.push(() => provider.close(), repo.cleanup)
+    const result = await runEffect(
+      reviewWith({
+        cwd: repo.dir,
+        base: 'main',
+        head: 'feature',
+        model: { baseUrl: provider.baseUrl, model: 'scripted' },
+      }),
+    )
+    expect(result.findings).toHaveLength(findings)
+    const investigators = requests.flatMap((r) => (isVerifier(r) ? [] : [all(r)]))
+    for (const t of investigators) {
+      expect(t.includes('Profile: ')).toBe(text !== undefined)
+    }
+    if (text) {
+      expect(investigators.some((t) => t.includes(text))).toBe(true)
+    }
+    if (profile === 'quiet') {
+      expect(result.rejected).toEqual([
+        {
+          title: 'Unknown ids are not logged',
+          reason: 'Minor issue left out by the quiet review profile',
+        },
+      ])
+    }
+  })
+})

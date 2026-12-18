@@ -77,9 +77,11 @@ Label, username and title lists accept up to 100 nonempty strings of up to 256 c
 | V2 | V3 | Effect |
 | --- | --- | --- |
 | `language` | `language` | Ask for summaries and findings in this language |
-| `reviews.profile` | `reviews.behavior.profile` | `chill` omits minor findings. `assertive` allows them. |
+| `reviews.profile` | `reviews.behavior.profile` | `chill`, the default, reports defects of every severity. `assertive` also asks for minor defects and unlikely edge cases with a concrete trigger. `quiet`, which only Rook reads, reports critical and major defects only. |
 | `reviews.path_filters` | `reviews.behavior.path_filters` | Filter diffs and repository tool access |
 | `reviews.path_instructions` | Use instruction documents | V2 takes a list of objects with `path` and `instructions` |
+
+Earlier versions of Rook left minor findings out under `chill`. Set `quiet` to keep that behavior.
 
 For example, in V2:
 

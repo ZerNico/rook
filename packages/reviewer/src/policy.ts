@@ -587,7 +587,12 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
     b.settings.push({ key, value: String(value), source: `${source} ${path}` })
   }
   setting('language', 'language')
-  setting('profile', v3 ? 'reviews.behavior.profile' : 'reviews.profile', ['chill', 'assertive'])
+  // `chill` and `assertive` are CodeRabbit's. `quiet` is Rook's own: only critical and major.
+  setting('profile', v3 ? 'reviews.behavior.profile' : 'reviews.profile', [
+    'chill',
+    'assertive',
+    'quiet',
+  ])
   setting('autoReview', 'reviews.auto_review.enabled')
   setting('descriptionKeyword', 'reviews.auto_review.description_keyword')
   setting('drafts', 'reviews.auto_review.drafts')

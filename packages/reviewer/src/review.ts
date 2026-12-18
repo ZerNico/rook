@@ -1921,7 +1921,7 @@ const inference = (
     const { accepted, rejected } = selectCandidates(
       screened,
       input.previous ?? [],
-      snap.policy.settings.findLast((s) => s.key === 'profile')?.value === 'chill',
+      snap.policy.settings.findLast((s) => s.key === 'profile')?.value === 'quiet',
     )
     if (accepted.length > 0) {
       setStage(run, 'verification')

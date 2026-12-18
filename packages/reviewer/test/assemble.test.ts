@@ -385,7 +385,7 @@ describe('selectCandidates', () => {
     expect(similarTitles('Null user crashes greeting', 'Session leaks after logout')).toBe(false)
   })
 
-  it('keeps an earlier-review title on another path and drops minors when chill', () => {
+  it('keeps an earlier-review title on another path and drops minors when quiet', () => {
     const r = selectCandidates(
       [
         { candidate: cand({ path: 'b.ts', title: 'Old issue' }), invalid: undefined },
@@ -398,8 +398,8 @@ describe('selectCandidates', () => {
     expect(r.accepted.map((c) => c.path)).toEqual(['b.ts'])
     // A rejected minor is not "seen", so its twin is rejected for the same reason.
     expect(r.rejected.map((x) => x.reason)).toEqual([
-      'Minor issue left out by the chill review profile',
-      'Minor issue left out by the chill review profile',
+      'Minor issue left out by the quiet review profile',
+      'Minor issue left out by the quiet review profile',
     ])
   })
 

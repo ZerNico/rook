@@ -292,7 +292,7 @@ describe('CodeRabbit adapter', () => {
     expect(p.errors).toEqual([])
     expect(p.warnings).toEqual([
       '.coderabbit.yml ignored because .coderabbit.yaml takes precedence',
-      '.coderabbit.yaml (CodeRabbit V2): ignored reviews.profile="loud" (expected chill | assertive)',
+      '.coderabbit.yaml (CodeRabbit V2): ignored reviews.profile="loud" (expected chill | assertive | quiet)',
       '.coderabbit.yaml (CodeRabbit V2): ignored unsupported setting reviews.poem',
       '.coderabbit.yaml (CodeRabbit V2): ignored unsupported setting chat.art',
     ])

@@ -155,12 +155,12 @@ export const sameCandidate = (
 /**
  * Accepted candidates in stable severity order, and rejections in pool order. Checks apply in
  * order: invalid, duplicate of an accepted candidate (same anchor and a similar title), reported
- * in an earlier review, minor under the chill profile. Paths are already normalized.
+ * in an earlier review, minor under the quiet profile. Paths are already normalized.
  */
 export const selectCandidates = (
   screened: ReadonlyArray<{ candidate: Candidate; invalid: string | undefined }>,
   previous: ReadonlyArray<Pick<Finding, 'path' | 'title'>>,
-  chill: boolean,
+  quiet: boolean,
 ) => {
   const rejected: ReviewResult['rejected'] = []
   const accepted: Array<Candidate> = []
@@ -173,8 +173,8 @@ export const selectCandidates = (
       rejected.push({ title: c.title, reason: 'Duplicate of another possible issue' })
     } else if (earlier.has(key)) {
       rejected.push({ title: c.title, reason: 'Already reported in an earlier review' })
-    } else if (chill && c.severity === 'minor') {
-      rejected.push({ title: c.title, reason: 'Minor issue left out by the chill review profile' })
+    } else if (quiet && c.severity === 'minor') {
+      rejected.push({ title: c.title, reason: 'Minor issue left out by the quiet review profile' })
     } else {
       accepted.push(c)
     }
