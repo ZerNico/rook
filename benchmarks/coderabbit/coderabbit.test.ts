@@ -347,6 +347,45 @@ describe('scoring', () => {
     })
     expect(s.medians.ms).toBe(1000)
   })
+
+  it('splits the judged findings by whether the verifier corrected their trigger', async () => {
+    const { judge: no } = stubJudge({ same: false, verdict: 'uncertain' })
+    const scored = await scoreCase(
+      bench(),
+      run({
+        findings: [
+          finding({ triggerCorrected: true }),
+          finding({ path: 'x.ts', triggerCorrected: true }),
+          finding({ path: 'y.ts' }),
+        ],
+      }),
+      no,
+      1,
+    )
+    // The marker reaches the checked-in report with each finding.
+    expect(scored.findings.map((f) => f.triggerCorrected)).toEqual([true, true, undefined])
+    const s = summarize([scored])
+    expect(s.precision.correctedTrigger).toEqual({
+      findings: 2,
+      matchedAnswerKey: 0,
+      unmatchedValid: 0,
+      unmatchedInvalid: 0,
+      unmatchedUncertain: 2,
+    })
+    expect(s.precision.statedTrigger).toEqual({
+      findings: 1,
+      matchedAnswerKey: 0,
+      unmatchedValid: 0,
+      unmatchedInvalid: 0,
+      unmatchedUncertain: 1,
+    })
+    // Reports written before the marker existed count every finding as stated.
+    const older = summarize([
+      { ...scored, findings: scored.findings.map(({ triggerCorrected: _, ...f }) => f) },
+    ])
+    expect(older.precision.correctedTrigger.findings).toBe(0)
+    expect(older.precision.statedTrigger.findings).toBe(3)
+  })
 })
 
 describe('run limits', () => {

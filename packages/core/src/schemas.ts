@@ -35,6 +35,12 @@ export const Finding = S.Struct({
    * at `line`, `after` replaces them. Rook never applies it.
    */
   replacement: S.optionalKey(S.Struct({ before: list(S.String), after: list(S.String) })),
+  /**
+   * Present and true when the verifier found the trigger of the proposed issue wrong and
+   * confirmed another one for the same line. `failureScenario` and `explanation` are then the
+   * verifier's. Absent otherwise, and in findings stored before this was recorded.
+   */
+  triggerCorrected: S.optionalKey(S.Literal(true)),
 })
 export const ReviewStage = S.Literals(['investigation', 'synthesis', 'verification'])
 export const ReviewStopCode = S.Literals([

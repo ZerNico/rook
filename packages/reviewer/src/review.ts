@@ -2479,6 +2479,7 @@ const inference = (
             evidence: [...evidence, `Verification: ${v.reason.trim()}`],
             ...(suggestion ? { suggestion } : null),
             ...(replacement ? { replacement } : null),
+            ...(fixed === 'stated' ? null : { triggerCorrected: true as const }),
           })
         } else if (v.verdict === 'confirmed') {
           label = 'Not verified'

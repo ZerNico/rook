@@ -240,13 +240,14 @@ export async function reviewCase(
     const stages = result.diagnostics ? Object.values(result.diagnostics.stages) : []
     const reported = result.usage.reported
     const findings = result.findings.map(
-      ({ path, line, title, severity, explanation, failureScenario }) => ({
+      ({ path, line, title, severity, explanation, failureScenario, triggerCorrected }) => ({
         path,
         line,
         title,
         severity,
         explanation,
         failureScenario,
+        ...(triggerCorrected ? { triggerCorrected } : null),
       }),
     )
     return {

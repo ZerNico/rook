@@ -89,6 +89,8 @@ describe('a verdict that confirms another trigger than the claim states', () => 
     // The finding keeps its place and name, so later passes still recognise it.
     expect(finding).toMatchObject({ path: 'src/users.ts', line: 6, title: claim.title })
     expect(finding?.evidence.at(-1)).toBe('Verification: scripted confirmed')
+    // The result says that these are the verifier's words, so reports can tell the two apart.
+    expect(finding?.triggerCorrected).toBe(true)
     expect(result.complete).toBe(true)
   })
 
@@ -130,6 +132,7 @@ describe('a verdict without a usable corrected trigger', () => {
     expect(result.findings[0]?.failureScenario).toBe('An empty id is passed. The server stops.')
     expect(result.findings[0]?.explanation).toBe('The claim explains the stated trigger.')
     expect(result.findings[0]?.suggestion).toBe('Reject empty ids before the lookup.')
+    expect(result.findings[0]).not.toHaveProperty('triggerCorrected')
     expect(result.complete).toBe(true)
   })
 

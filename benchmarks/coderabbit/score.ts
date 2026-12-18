@@ -15,6 +15,8 @@ export interface RookFinding {
   severity: string
   explanation: string
   failureScenario: string
+  /** The verifier confirmed another trigger than the proposed one and wrote this text. */
+  triggerCorrected?: true
 }
 
 /** Code shown to the judge. Kept only in the raw results, never in the checked-in report. */
@@ -263,6 +265,8 @@ export interface FindingScore {
   judge?: string
   /** Location overlap with an unaddressed CodeRabbit comment (context only, not judged). */
   nearUnaddressed: boolean
+  /** The verifier confirmed another trigger than the proposed one. Absent in older reports. */
+  triggerCorrected?: true
 }
 
 export interface CaseScore {
@@ -323,6 +327,7 @@ export async function scoreCase(
     nearUnaddressed: c.unaddressed.some(
       (u) => u.path === f.path && Math.abs(u.line - f.line) <= NEAR_LINES,
     ),
+    ...(f.triggerCorrected ? { triggerCorrected: true as const } : null),
   }))
   const aScores: Array<AnswerScore> = c.answers.map((a) => ({
     id: a.id,
@@ -479,6 +484,18 @@ export const recallOf = (cases: ReadonlyArray<CaseScore>) => {
   return ratio(items.filter((a) => a.found).length, items.length)
 }
 
+/**
+ * What the judge made of a set of findings. Used for the findings whose trigger the verifier
+ * corrected and for the rest, so a change in how such findings are written shows up.
+ */
+const judged = (list: ReadonlyArray<FindingScore>) => ({
+  findings: list.length,
+  matchedAnswerKey: list.filter((f) => f.matches.length).length,
+  unmatchedValid: list.filter((f) => f.verdict === 'valid').length,
+  unmatchedInvalid: list.filter((f) => f.verdict === 'invalid').length,
+  unmatchedUncertain: list.filter((f) => f.verdict === 'uncertain').length,
+})
+
 export function summarize(cases: ReadonlyArray<CaseScore>) {
   const dev = cases.filter((c) => !c.heldOut)
   const held = cases.filter((c) => c.heldOut)
@@ -544,6 +561,8 @@ export function summarize(cases: ReadonlyArray<CaseScore>) {
       precisionHigh: findings.length
         ? Math.round(((findings.length - invalid) / findings.length) * 1000) / 1000
         : null,
+      correctedTrigger: judged(findings.filter((f) => f.triggerCorrected === true)),
+      statedTrigger: judged(findings.filter((f) => f.triggerCorrected !== true)),
     },
     misses,
     medians: {
