@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
-import type { ReviewResult } from '@rook/core'
-import { TriangleAlertIcon } from 'lucide-react'
+import type { ReviewResult, ThreadOutcome } from '@rook/core'
+import { CircleCheckIcon, CircleDotIcon, TriangleAlertIcon } from 'lucide-react'
 import { Disclosure } from './disclosure'
-import { changeMapModel, followUpModel } from '../lib/follow-up'
+import { changeMapModel, followUpModel, threadNote } from '../lib/follow-up'
 import { plural, shortSha } from '../lib/format'
 
 const MAX_AREAS = 12
@@ -15,11 +15,15 @@ const MAX_AREAS = 12
 export function FollowUpPanel({
   result,
   previous,
+  threads,
 }: {
   result: Pick<ReviewResult, 'followUp'> | undefined
   previous?: ReactNode
+  /** What Rook did on GitHub for findings it verified as fixed, by follow-up index. */
+  threads?: ReadonlyArray<ThreadOutcome>
 }) {
   const model = followUpModel(result)
+  const outcomes = new Map((threads ?? []).map((t) => [t.index, t]))
   if (!model) {
     return null
   }
@@ -66,7 +70,10 @@ export function FollowUpPanel({
           <Disclosure
             title="Finding lifecycle"
             count={model.total}
-            defaultOpen={model.unresolved > 0}
+            defaultOpen={
+              model.unresolved > 0 ||
+              [...outcomes.values()].some((t) => t.state !== 'resolved' && t.state !== 'waiting')
+            }
             className="mt-2"
           >
             <div className="space-y-4">
@@ -96,6 +103,7 @@ export function FollowUpPanel({
                             {f.reason}
                           </span>
                         )}
+                        <ThreadNote outcome={outcomes.get(f.index)} />
                       </li>
                     ))}
                   </ul>
@@ -106,6 +114,35 @@ export function FollowUpPanel({
         </>
       )}
     </section>
+  )
+}
+
+/** The thread's observed state on GitHub, in words and with an icon, never color alone. */
+function ThreadNote({ outcome }: { outcome: ThreadOutcome | undefined }) {
+  if (!outcome) {
+    return null
+  }
+  const note = threadNote(outcome)
+  const done = outcome.state === 'resolved'
+  const Icon = done
+    ? CircleCheckIcon
+    : outcome.state === 'waiting'
+      ? CircleDotIcon
+      : TriangleAlertIcon
+  return (
+    <span
+      data-thread={outcome.state}
+      className="mt-1 flex items-start gap-1.5 text-[0.8rem] leading-snug text-muted-foreground"
+    >
+      <Icon
+        aria-hidden
+        className={`mt-[2px] size-3.5 shrink-0 ${done ? 'text-success' : outcome.state === 'waiting' ? '' : 'text-warning'}`}
+      />
+      <span className="[overflow-wrap:anywhere]">
+        <span className="font-medium text-foreground">{note.label}</span>
+        {note.detail && <span>. {note.detail}</span>}
+      </span>
+    </span>
   )
 }
 

@@ -57,6 +57,51 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('GitHub outcome of verified fixes', () => {
+  it('never equates addressed with resolved and says what happened to each thread', () => {
+    const review = withResult(clean(), {
+      followUp: followUp([
+        { path: 'src/a.ts', line: 3, title: 'Resolved one', status: 'addressed' },
+        { path: 'src/b.ts', line: 4, title: 'Refused one', status: 'addressed' },
+        { path: 'src/c.ts', line: 5, title: 'Disputed one', status: 'addressed' },
+        { path: 'src/d.ts', line: 6, title: 'Not linked', status: 'addressed' },
+      ]),
+    })
+    mount({
+      ...review,
+      threads: [
+        { index: 0, state: 'resolved' },
+        { index: 1, state: 'replied', reason: 'denied' },
+        { index: 2, state: 'open', reason: 'disputed' },
+      ],
+    })
+    const panel = screen.getByRole('region', { name: 'Since the previous review' })
+    // A thread left open needs a look, so the list starts open.
+    expect(
+      within(panel)
+        .getByRole('button', { name: /Finding lifecycle/ })
+        .getAttribute('aria-expanded'),
+    ).toBe('true')
+    const item = (title: string) =>
+      [...panel.querySelectorAll('[data-lifecycle="addressed"] li')]
+        .map((li) => li.textContent ?? '')
+        .find((text) => text.startsWith(title)) ?? ''
+    expect(item('Resolved one')).toContain('Thread resolved. Rook replied with where it checked')
+    expect(item('Refused one')).toContain('Reply posted. GitHub didn’t let Rook resolve the thread')
+    expect(item('Disputed one')).toContain(
+      'Thread left open. The thread stays open because someone replied',
+    )
+    expect(item('Not linked')).not.toContain('Thread')
+  })
+
+  it('shows a paused pull request in the header with how to resume', () => {
+    mount({ ...clean(), paused: true })
+    const header = document.querySelector('[data-review-header]')?.textContent ?? ''
+    expect(header).toContain('Paused')
+    expect(header).toContain('Comment /rook resume on GitHub to turn them back on.')
+  })
+})
+
 describe('follow-up panel', () => {
   it('is absent for a review with no previous review', () => {
     mount(clean())

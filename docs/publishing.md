@@ -48,7 +48,25 @@ New inline findings go into a single GitHub review. Each comment gives a severit
 >
 > Opening an old product URL after deletion now returns `null`. The detail page reads `product.title` before checking that a product exists. Handle the miss before rendering the title.
 
-If a finding can't be anchored to the patch, Rook can list it in the walkthrough comment instead of guessing a nearby line. A new review doesn't resolve earlier threads. To request another review from GitHub, use a [review command](coderabbit-config.md#review-commands).
+If a finding can't be anchored to the patch, Rook can list it in the walkthrough comment instead of guessing a nearby line. To request another review from GitHub, use a [review command](coderabbit-config.md#review-commands).
+
+### Suggested changes
+
+When a fix is one small edit of the changed lines a finding points at, the comment can include a GitHub suggestion. The author can apply it with **Commit suggestion** on GitHub. Rook never applies it, pushes code or approves anything.
+
+Rook only offers a suggestion when the edit replaces at most ten consecutive added lines that end at the finding's line, and those lines are exactly what GitHub's diff shows for the reviewed commit. Anything else, such as a change in another file, an import, text with hidden characters or a partial review, keeps the collapsed **Suggested fix (not applied)** text instead. **GitHub preview** shows the line range and marks each **Suggested change**.
+
+### Resolving addressed findings
+
+Under **Repositories → Publishing on GitHub**, **Resolve addressed threads** is on for repositories in **Automatic · Publish to GitHub**, including ones that were already publishing before this setting existed. It isn't available in the other modes. When a later automatic review verifies that an earlier finding is fixed, Rook replies in that finding's thread and resolves it. The reply says where Rook checked, for example:
+
+> Rook verified the fix in `src/search.ts` line 42 at 1a2b3c4.
+
+GitHub links the commit to the exact revision Rook checked. It isn't necessarily the commit that made the fix.
+
+Rook only does this when its recheck read the current code and confirmed the fix there. A finding that just disappeared, moved or went outdated on GitHub stays open. Rook also leaves a thread alone when someone replied after the review started, when a person reopened it after Rook resolved it, when the pull request is paused, or when it can't match the finding to exactly one of its own threads. If GitHub refuses to resolve the thread, the reply stays and the thread stays open.
+
+Resolving can matter if branch protection requires resolved conversations before merging. Turn the switch off to keep every thread open for people to resolve. The review workspace shows what happened to each thread under **Since the previous review**. A maintainer can also comment `/rook resolve` to resolve all of Rook's open threads at once.
 
 ## Live progress
 

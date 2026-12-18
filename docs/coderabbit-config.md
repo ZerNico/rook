@@ -4,17 +4,31 @@ Rook reads a subset of CodeRabbit configuration. It uses `.coderabbit.yaml` at t
 
 ## Review commands
 
-Where you write a command matters. Put it on a line by itself outside code.
+Comment on a pull request to talk to Rook. Use `/rook` or the connected App's slug without `[bot]`. For example, an App named `northwind-review` also answers to `@northwind-review`. Commands ignore case.
 
-| Where | Text | Effect |
-| --- | --- | --- |
-| PR conversation comment | `/rook review` or `@<app-slug> review` | Request a new review, even on the same commit |
-| PR description | `@rook ignore` or `@coderabbitai ignore` | Skip automatic reviews while the line is present |
-| PR description | `@rook summary` or `@coderabbitai summary` | Choose where an authorized description summary goes |
+| Command | What Rook does |
+| --- | --- |
+| `/rook review` | Reviews the latest changes, even on a commit it already reviewed. It can reuse an earlier automatic review of the same pull request, like a new push does. |
+| `/rook full review` | Reviews every change from scratch. It never reuses earlier results. |
+| `/rook pause` | Stops automatic reviews on this pull request. Queued and running automatic reviews stop too. A review that is already posting finishes. |
+| `/rook resume` | Turns automatic reviews back on and reviews the latest changes if they still qualify. |
+| `/rook resolve` | Resolves every open thread Rook started on this pull request, then replies with how many it resolved. |
+| `/rook help` | Replies with this list. |
 
-Use the connected GitHub App slug without `[bot]`. For example, an App named `northwind-review` responds to `@northwind-review review`. The server doesn't add a separate `@coderabbitai review` alias. Review commands ignore case. Quoted text, code, HTML comments and lines with extra prose don't trigger a review.
+`review` and `full review` can sit on their own line in a longer comment. `pause`, `resume`, `resolve` and `help` must be the whole comment. Quoted text, code, HTML comments, a line with extra words or a second command don't count. The server doesn't add a separate `@coderabbitai` alias.
 
-The repository must be in an [automatic mode](automation.md#repository-modes). Rook checks that the commenter is a human owner, member or collaborator with **write**, **maintain** or **admin** permission. A new comment can request a review of an older open PR or one skipped by automatic rules, including `enabled: false`. Commands don't override file access, permit drafts or forks, or change private versus public mode. Rook processes each comment ID once. Separate comments can incur separate charges.
+The repository must be in an [automatic mode](automation.md#repository-modes). Rook checks that the commenter is a person with **write**, **maintain** or **admin** permission. It handles each comment once, even across restarts. Separate comments can incur separate charges. A pause stays in place across restarts, closing and reopening, until someone comments `/rook resume`. Switching the repository to **Manual only** forgets paused pull requests.
+
+With **Automatic · Publish to GitHub**, Rook answers each command with a short comment, for example `Rook queued a review of 1a2b3c4.` or `Automatic reviews are paused on this pull request.` With **Automatic · Private**, `review`, `full review`, `pause` and `resume` work without a reply, and `resolve` and `help` do nothing because Rook doesn't write to that pull request.
+
+A command can review an older open PR or one skipped by automatic rules, including `enabled: false`. Commands don't override file access, permit drafts or forks, or change private versus public mode. Without a model, `pause`, `resume`, `resolve` and `help` still work, and Rook says it couldn't start a review.
+
+These lines in the **PR description** aren't comments but work alongside them:
+
+| Text | Effect |
+| --- | --- |
+| `@rook ignore` or `@coderabbitai ignore` | Skip automatic reviews while the line is present |
+| `@rook summary` or `@coderabbitai summary` | Choose where an authorized description summary goes |
 
 ## Automatic review rules
 

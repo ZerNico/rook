@@ -34,7 +34,7 @@ A continuation sends no live progress to GitHub. If the original review was auto
 
 For [automatic reviews](automation.md), Rook keeps the full current diff, prioritizes new edits and rechecks callers and dependencies. It can reuse unchanged, independent JavaScript and TypeScript changes from a comparable completed review. A changed target, a force-push that breaks ancestry, missing history or unsupported dependencies mean fresh investigation. A posted partial review forces a full review on the next eligible push.
 
-Rook distinguishes **new** and **still-present** findings from **addressed**, **outdated** and **unconfirmed** ones. After a complete review, Rook can recheck up to four earlier findings in edited files. Each gets a separate read-only check using the remaining verification budget. To mark a finding addressed, Rook must cite current code that prevents the failure. If it can't tell, the workspace explains why. A missing finding isn't proof of a fix. Rook doesn't resolve GitHub threads for you.
+Rook distinguishes **new** and **still-present** findings from **addressed**, **outdated** and **unconfirmed** ones. After a complete review, Rook can recheck up to four earlier findings in edited files. Each gets a separate read-only check using the remaining verification budget. To mark a finding addressed, Rook must cite current code that prevents the failure. If it can't tell, the workspace explains why. A missing finding isn't proof of a fix. On a publishing repository, Rook can [resolve the thread](publishing.md#resolving-addressed-findings) of a finding its recheck verified as fixed.
 
 ## Find an earlier run
 

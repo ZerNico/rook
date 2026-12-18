@@ -402,6 +402,30 @@ export function useSetDescriptionSummary() {
  * resurrect a stale value for the other. Saving writes nothing to GitHub and never changes the
  * review or posting mode. Never optimistic: the reply is the stored repository.
  */
+export function useSetThreadResolution() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { id: string; resolveAddressed: boolean }) =>
+      rook((c) =>
+        c.rook.setThreadResolution({
+          params: { id: input.id },
+          payload: { resolveAddressed: input.resolveAddressed },
+        }),
+      ),
+    onSuccess: (repository) => {
+      qc.setQueryData<Snapshot>(keys.snapshot, (old) =>
+        old
+          ? {
+              ...old,
+              repositories: old.repositories.map((r) => (r.id === repository.id ? repository : r)),
+            }
+          : old,
+      )
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.snapshot }),
+  })
+}
+
 export function useSetRepositoryProgress() {
   const qc = useQueryClient()
   return useMutation({

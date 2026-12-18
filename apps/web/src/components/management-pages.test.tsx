@@ -51,6 +51,7 @@ const settings: ReviewSettings = {
   maxTokens: { value: 400_000, source: 'default' },
 }
 
+const ResolveBody = Schema.Struct({ resolveAddressed: Schema.Boolean })
 const ProgressBody = Schema.Struct({
   progressChecks: Schema.Boolean,
   progressComment: Schema.Boolean,
@@ -73,6 +74,7 @@ interface World {
   /** Makes the target-branches endpoint fail. */
   failBranches?: boolean
   progressPatches: Array<{ id: string; body: unknown }>
+  resolvePatches: Array<{ id: string; body: unknown }>
   /** Makes the progress endpoint fail. */
   failProgress?: boolean
   status: Status
@@ -94,6 +96,7 @@ function mount(path: string, world: Partial<World> = {}) {
     patches: [],
     descriptionPatches: [],
     progressPatches: [],
+    resolvePatches: [],
     branchPatches: [],
     skipPatches: [],
     defaulted: [],
@@ -191,6 +194,20 @@ function mount(path: string, world: Partial<World> = {}) {
           ...(body.authors.length ? { skipAuthors: [...body.authors] } : null),
           ...(body.titleKeywords.length ? { skipTitleKeywords: [...body.titleKeywords] } : null),
         }
+        state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
+        return jsonResponse(next)
+      }
+      const resolving = /^\/api\/repositories\/([^/]+)\/thread-resolution$/.exec(url)
+      if (method === 'PATCH' && resolving) {
+        const id = decodeURIComponent(resolving[1] ?? '')
+        const body = requestBody(init, ResolveBody)
+        const current = state.repositories.find((r) => r.id === id)
+        if (!current || !body) {
+          return jsonResponse({ error: 'missing' }, 404)
+        }
+        state.resolvePatches.push({ id, body })
+        const { resolveAddressed: _old, ...rest } = current
+        const next = body.resolveAddressed ? rest : { ...rest, resolveAddressed: false }
         state.repositories = state.repositories.map((r) => (r.id === id ? next : r))
         return jsonResponse(next)
       }
@@ -305,7 +322,7 @@ describe('Repositories', () => {
     expect(screen.getAllByRole('group', { name: /^Settings for/ })).toHaveLength(1)
     expect((await modeFor('acme/widgets')).textContent).toContain('Manual only')
     expect(within(panel).getAllByRole('combobox')).toHaveLength(3)
-    expect(within(panel).getAllByRole('switch')).toHaveLength(2)
+    expect(within(panel).getAllByRole('switch')).toHaveLength(3)
     expect(document.querySelector('select')).toBeNull()
     expect(screen.getByRole('link', { name: 'New review for acme/widgets' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'View reviews for acme/widgets' })).toBeTruthy()
@@ -478,6 +495,40 @@ describe('Repositories', () => {
 })
 
 const SINCE = '2026-12-01T09:00:00.000Z'
+
+const resolveSwitch = (name: string) =>
+  screen.findByRole<HTMLButtonElement>('switch', {
+    name: `Resolve addressed threads for ${name}`,
+  })
+
+describe('Repositories: addressed findings', () => {
+  it('is on for publishing repositories and says why it can matter', async () => {
+    const world = mount('/repositories', { repositories: [poster] })
+    const panel = (await settingsFor('acme/poster')).textContent ?? ''
+    expect(panel).toContain('Rook replies with where it checked and resolves the thread.')
+    expect(panel).toContain('branch protection requires resolved conversations')
+    const toggle = await resolveSwitch('acme/poster')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(world.resolvePatches).toEqual([{ id: poster.id, body: { resolveAddressed: false } }]),
+    )
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+  })
+
+  it('is off and unavailable for private and manual repositories', async () => {
+    const world = mount('/repositories', { repositories: [widgets, gadgets] })
+    for (const name of ['acme/widgets', 'acme/gadgets']) {
+      await show(name)
+      const toggle = await resolveSwitch(name)
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+      expect(
+        toggle.hasAttribute('disabled') || toggle.getAttribute('aria-disabled') === 'true',
+      ).toBe(true)
+    }
+    expect(world.resolvePatches).toEqual([])
+  })
+})
 
 describe('Repositories: review mode', () => {
   it('says what each mode does, including the start date of automatic reviews', async () => {

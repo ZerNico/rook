@@ -239,7 +239,11 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
                 disabled={actions.retrying}
               />
               {scopeBar && <div className="mb-6 -mt-2">{scopeBar}</div>}
-              <FollowUpPanel result={review.result} previous={props.followUpLink} />
+              <FollowUpPanel
+                result={review.result}
+                previous={props.followUpLink}
+                {...(review.threads ? { threads: review.threads } : null)}
+              />
               <FindingsPanel
                 review={review}
                 files={files}

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { Review } from '@rook/core'
-import { ListFilterIcon, SearchIcon, XIcon } from 'lucide-react'
+import { ListFilterIcon, PauseIcon, SearchIcon, XIcon } from 'lucide-react'
 import { Select, SelectTrigger, SelectContent, SelectItem } from './ui/select'
 import { Portrait } from './review-desk'
 import { OutcomeGlyph, Warn } from './status'
@@ -430,6 +430,15 @@ function Row({
               </span>
             )}
           </span>
+          {r.paused && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 text-[0.78rem] [&_svg]:size-3.5"
+              title="Automatic reviews are paused on this pull request"
+            >
+              <PauseIcon aria-hidden className="shrink-0" />
+              Paused
+            </span>
+          )}
         </span>
         <span className="sr-only">
           <span>{r.pr.author}</span> · <span>{formatDuration(reviewElapsedMs(r, now))}</span>

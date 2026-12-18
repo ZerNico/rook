@@ -1,6 +1,12 @@
 import { useId, useState } from 'react'
 import type { Publication } from '@rook/core'
-import { CheckIcon, FileTextIcon, LockIcon, TriangleAlertIcon } from 'lucide-react'
+import {
+  CheckIcon,
+  FileTextIcon,
+  GitCommitHorizontalIcon,
+  LockIcon,
+  TriangleAlertIcon,
+} from 'lucide-react'
 import { RookMark } from './brand'
 import { Markdown } from '../lib/markdown'
 import { anchorState, lineText } from '../lib/diff'
@@ -224,11 +230,24 @@ function InlineComment({
   files: Array<DiffFile>
 }) {
   const state = files.length ? anchorState(files, comment.path, comment.line) : undefined
-  const code = lineText(files, comment.path, comment.line)
+  const start = comment.startLine ?? comment.line
+  const lines = Array.from({ length: comment.line - start + 1 }, (_, i) =>
+    lineText(files, comment.path, start + i),
+  )
+  const code = lines.some((l) => l === undefined) ? undefined : lines.join('\n')
+  // A committable suggestion: the author can apply it on GitHub. Rook never does.
+  const suggestion = comment.body.includes('\n```suggestion\n')
   return (
     <CommentFrame appSlug={appSlug}>
-      <div className="flex items-center gap-2 border-b border-border px-3 py-1 text-[0.74rem] text-muted-foreground">
-        <span className="font-mono">line {comment.line}</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border px-3 py-1 text-[0.74rem] text-muted-foreground">
+        <span className="font-mono">
+          {start < comment.line ? `lines ${start} to ${comment.line}` : `line ${comment.line}`}
+        </span>
+        {suggestion && (
+          <span className="inline-flex items-center gap-1">
+            <GitCommitHorizontalIcon aria-hidden className="size-3" /> Suggested change
+          </span>
+        )}
         {state === 'added' && (
           <span className="ml-auto inline-flex items-center gap-1 text-success">
             <CheckIcon aria-hidden className="size-3" /> anchors to an added line
@@ -248,6 +267,11 @@ function InlineComment({
       )}
       <div className="px-3 py-2.5">
         <Markdown source={comment.body} className="text-[0.88rem]" />
+        {suggestion && (
+          <p className="mt-2 text-[0.78rem] leading-snug text-muted-foreground">
+            The author can apply this change on GitHub. Rook never applies it.
+          </p>
+        )}
       </div>
     </CommentFrame>
   )

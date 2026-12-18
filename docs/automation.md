@@ -41,6 +41,10 @@ To skip a single PR, put `@rook ignore` or `@coderabbitai ignore` on its own lin
 
 Manual reviews and authorized review commands still work on skipped PRs. A label change can make a PR eligible, but doesn't rerun a head Rook has already reviewed for that target.
 
+### Pause one pull request
+
+Comment `/rook pause` on a pull request to stop automatic reviews there. Rook cancels queued and running automatic reviews of that PR and skips later pushes. Reviews you request with a command still run. Comment `/rook resume` to turn automatic reviews back on. Rook then reviews the latest changes once, if they still qualify, instead of every push it missed. The inbox and the review header show **Paused** while a pause is in place. See [review commands](coderabbit-config.md#review-commands).
+
 ## New pushes and closed PRs
 
 When Rook sees a new eligible head, it replaces queued automatic work, stops stale investigation and verification, and queues the new revision. When a PR closes or merges, Rook stops automatic reviews at the next poll. Reviews you started yourself stay pinned and keep running. Rook can't retract model requests or GitHub writes already sent.

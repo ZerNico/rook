@@ -8,6 +8,7 @@ import {
   LockIcon,
   Maximize2Icon,
   Minimize2Icon,
+  PauseIcon,
   RotateCcwIcon,
   SquareIcon,
 } from 'lucide-react'
@@ -243,6 +244,15 @@ export function ReviewHeader({
             <span className="@max-xl/detail:sr-only">Private</span>
           </span>
         )}
+        {r.paused && (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 text-xs"
+            title="Automatic reviews are paused"
+          >
+            <PauseIcon aria-hidden className="size-3.5" />
+            <span className="@max-xl/detail:sr-only">Paused</span>
+          </span>
+        )}
         {r.pr.fork && <span className="text-xs text-warning">Fork</span>}
         <span
           aria-hidden
@@ -341,6 +351,19 @@ export function ReviewHeader({
               </div>
             )}
           </div>
+          {r.paused && (
+            <p
+              data-paused=""
+              className="mb-1 flex max-w-prose items-start gap-1.5 text-[.82rem] leading-snug text-muted-foreground"
+            >
+              <PauseIcon aria-hidden className="mt-[3px] size-3.5 shrink-0" />
+              <span>
+                Automatic reviews are paused on this pull request. Comment{' '}
+                <code className="font-mono text-[.78rem] text-foreground">/rook resume</code> on
+                GitHub to turn them back on.
+              </span>
+            </p>
+          )}
         </div>
       </div>
       {actions.error && (

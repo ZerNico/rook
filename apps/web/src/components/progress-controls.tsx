@@ -111,3 +111,42 @@ function ProgressSwitch({
     </label>
   )
 }
+
+/**
+ * Whether Rook resolves a thread once a later push verifiably fixes it. Only automatic publishing
+ * can use it, so it reads as off and can't be changed in other modes. Absent means on.
+ */
+export function ThreadResolutionControl({
+  repo,
+  publishing,
+  pending,
+  onChange,
+}: {
+  repo: Repository
+  publishing: boolean
+  pending: boolean
+  onChange: (resolveAddressed: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <div role="group" aria-labelledby={`${id}-title`} aria-describedby={`${id}-hint`}>
+      <p id={`${id}-title`} className="text-[0.9rem] font-medium">
+        Addressed findings
+      </p>
+      <p id={`${id}-hint`} className="mt-0.5 text-[0.82rem] leading-snug text-muted-foreground">
+        {publishing
+          ? 'When a later push fixes a finding and Rook verifies it in the code, Rook replies with where it checked and resolves the thread. This can matter if branch protection requires resolved conversations.'
+          : 'Available when automatic reviews publish to GitHub.'}
+      </p>
+      <div className="mt-2">
+        <ProgressSwitch
+          label="Resolve addressed threads"
+          name={repo.fullName}
+          checked={publishing && repo.resolveAddressed !== false}
+          disabled={pending || !publishing}
+          onCheckedChange={onChange}
+        />
+      </div>
+    </div>
+  )
+}

@@ -1,4 +1,4 @@
-import type { ReviewResult } from '@rook/core'
+import type { ReviewResult, ThreadOutcome } from '@rook/core'
 import { formatCount } from './format'
 
 type FollowUp = NonNullable<ReviewResult['followUp']>
@@ -47,7 +47,8 @@ export interface FollowUpGroup {
   status: LifecycleStatus
   label: string
   help: string
-  items: FollowUp['findings']
+  /** `index` is the entry's place in the follow-up list, which thread outcomes refer to. */
+  items: Array<FollowUp['findings'][number] & { index: number }>
 }
 
 export interface FollowUpModel {
@@ -68,7 +69,7 @@ export function followUpModel(result: Pick<ReviewResult, 'followUp'> | undefined
     return undefined
   }
   const groups = LIFECYCLE_ORDER.flatMap((status): Array<FollowUpGroup> => {
-    const items = f.findings.filter((x) => x.status === status)
+    const items = f.findings.flatMap((x, index) => (x.status === status ? [{ ...x, index }] : []))
     return items.length
       ? [{ status, label: LIFECYCLE_LABEL[status], help: LIFECYCLE_HELP[status], items }]
       : []
@@ -124,4 +125,49 @@ export function changeMapModel(result: Pick<ReviewResult, 'changeMap'> | undefin
     areas: m.areas.toSorted((a, b) => b.files - a.files || a.path.localeCompare(b.path)),
     contracts: m.contracts,
   } satisfies ChangeMapModel
+}
+
+const STAYS_OPEN: Record<string, string> = {
+  disputed: 'The thread stays open because someone replied after this review started.',
+  reopened: 'The thread stays open because someone reopened it.',
+  paused: 'The thread stays open because automatic reviews are paused on this pull request.',
+  off: 'The thread stays open because resolving addressed threads is off for this repository.',
+  unmatched: 'Rook couldn’t match this to a single thread on GitHub, so it stays open.',
+  denied: 'GitHub didn’t let Rook reply, so the thread stays open.',
+  stale: 'The thread stays open because the pull request changed since this review.',
+  moved: 'The thread stays open because the pull request changed since this review.',
+  closed: 'The thread stays open because the pull request is closed.',
+}
+
+/**
+ * What Rook did on GitHub for a finding it verified as fixed. Addressed is not the same as
+ * resolved, so this says what actually happened to the thread.
+ */
+export function threadNote(outcome: ThreadOutcome): { label: string; detail?: string } {
+  switch (outcome.state) {
+    case 'waiting':
+      return {
+        label: 'Resolving on GitHub',
+        detail: 'Rook will reply in the thread and resolve it.',
+      }
+    case 'resolved':
+      return outcome.reason === 'already-resolved'
+        ? { label: 'Thread resolved', detail: 'Someone resolved the thread before Rook did.' }
+        : { label: 'Thread resolved', detail: 'Rook replied with where it checked the fix.' }
+    case 'replied':
+      return {
+        label: 'Reply posted',
+        detail: 'GitHub didn’t let Rook resolve the thread, so it is still open.',
+      }
+    case 'unconfirmed':
+      return {
+        label: 'Not confirmed',
+        detail: 'Rook couldn’t confirm what happened on GitHub. Check the thread.',
+      }
+    case 'open':
+      return {
+        label: 'Thread left open',
+        detail: STAYS_OPEN[outcome.reason ?? ''] ?? 'The thread stays open.',
+      }
+  }
 }

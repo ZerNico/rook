@@ -37,6 +37,7 @@ import type { BranchChoice } from '../../components/base-branches'
 import { SkipRulesDialog, skipSummary } from '../../components/skip-rules'
 import {
   ProgressControls,
+  ThreadResolutionControl,
   progressChoices,
   progressSummary,
 } from '../../components/progress-controls'
@@ -73,6 +74,7 @@ import {
   useSetBaseBranches,
   useSetDescriptionSummary,
   useSetRepositoryProgress,
+  useSetThreadResolution,
   useSyncRepositories,
 } from '../../lib/queries'
 import { useRegistrationReturn } from '../../lib/registration'
@@ -791,6 +793,7 @@ function RepoSettings({
   const patch = usePatchRepository()
   const descriptionPatch = useSetDescriptionSummary()
   const progressPatch = useSetRepositoryProgress()
+  const resolvePatch = useSetThreadResolution()
   const branchesPatch = useSetBaseBranches()
   const [confirmPost, setConfirmPost] = useState(false)
   const [confirmDescription, setConfirmDescription] = useState(false)
@@ -1011,6 +1014,21 @@ function RepoSettings({
                 </p>
               )}
             </div>
+            <div className="border-t border-hair pt-4">
+              <ThreadResolutionControl
+                repo={repo}
+                publishing={mode === 'publish'}
+                pending={resolvePatch.isPending}
+                onChange={(resolveAddressed) => {
+                  resolvePatch.mutate({ id: repo.id, resolveAddressed })
+                }}
+              />
+              {resolvePatch.isError && (
+                <p role="alert" className="mt-1 text-[0.8rem] text-destructive">
+                  {errorMessage(resolvePatch.error)}
+                </p>
+              )}
+            </div>
           </Section>
         </div>
       </div>
@@ -1082,6 +1100,12 @@ function RepoSettings({
             <li>
               The status check needs the Checks permission on your GitHub App. Comments still post
               without it.
+            </li>
+          )}
+          {repo.resolveAddressed !== false && (
+            <li>
+              When a later push fixes a finding and Rook verifies it, Rook replies in that thread
+              and resolves it. You can turn this off below.
             </li>
           )}
           <li>Reviews you start yourself stay private until you publish them.</li>
