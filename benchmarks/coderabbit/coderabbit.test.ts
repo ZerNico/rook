@@ -112,10 +112,11 @@ const stubJudge = (rules: {
 describe('dataset', () => {
   it('is well formed and its split comes from the recorded seed', () => {
     expect(problems(dataset)).toEqual([])
-    expect(dataset).toHaveLength(20)
-    expect(dataset.filter((c) => c.heldOut)).toHaveLength(HELD_OUT_COUNT)
+    const original = dataset.filter((c) => !c.fresh)
+    expect(original).toHaveLength(20)
+    expect(original.filter((c) => c.heldOut)).toHaveLength(HELD_OUT_COUNT)
     expect(
-      dataset
+      original
         .filter((c) => c.heldOut)
         .map((c) => c.id)
         .sort(),
@@ -129,6 +130,21 @@ describe('dataset', () => {
       'ragflow-22493',
       'temps-2125',
     ])
+  })
+
+  it('keeps the fresh cases held out and outside the original split', () => {
+    const fresh = dataset.filter((c) => c.fresh)
+    expect(fresh.map((c) => c.id).sort()).toEqual([
+      'career-ops-7972',
+      'lofibot-244',
+      'mikan-324',
+      'orca-52441',
+      'pcbcraft-738',
+      'venom-616',
+    ])
+    expect(fresh.every((c) => c.heldOut)).toBe(true)
+    const edited = dataset.map((c) => (c.id === 'mikan-324' ? { ...c, heldOut: false } : c))
+    expect(problems(edited)).toEqual(['mikan-324: split differs from the seeded split'])
   })
 
   it('mixes languages and sizes and keeps third-party text short', () => {
@@ -148,7 +164,7 @@ describe('dataset', () => {
   })
 
   it('splits deterministically and differently for another seed', () => {
-    const ids = dataset.map((c) => c.id)
+    const ids = dataset.filter((c) => !c.fresh).map((c) => c.id)
     expect(splitIds(ids, SPLIT_SEED, 8)).toEqual(splitIds([...ids].reverse(), SPLIT_SEED, 8))
     expect(splitIds(ids, SPLIT_SEED + 1, 8)).not.toEqual(splitIds(ids, SPLIT_SEED, 8))
   })

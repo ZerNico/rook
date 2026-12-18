@@ -59,6 +59,11 @@ export interface BenchmarkCase {
   additions: number
   deletions: number
   heldOut: boolean
+  /**
+   * Added after the first run as a second, unseen held-out set. Always held out and outside the
+   * seeded split of the original cases.
+   */
+  fresh?: boolean
   answers: Array<AnswerItem>
   excluded: Array<ExcludedItem>
   unaddressed: Array<Unaddressed>
@@ -67,6 +72,12 @@ export interface BenchmarkCase {
 /** Recorded before any live run. Changing it changes the split. */
 export const SPLIT_SEED = 20_261_217
 export const HELD_OUT_COUNT = 8
+/**
+ * Seed of the shuffle that picked the fresh held-out cases from the original search results, with
+ * the original selection rules, one case per language and a sixth from any language. Recorded
+ * before any review of them ran.
+ */
+export const FRESH_SEED = 20_261_218
 
 /** Mulberry32: a small deterministic generator, so the split is reproducible from the seed. */
 export const seeded = (seed: number) => {
@@ -98,7 +109,7 @@ export const problems = (cases: ReadonlyArray<BenchmarkCase>) => {
   const out: Array<string> = []
   const ids = new Set<string>()
   const held = splitIds(
-    cases.map((c) => c.id),
+    cases.filter((c) => !c.fresh).map((c) => c.id),
     SPLIT_SEED,
     HELD_OUT_COUNT,
   )
@@ -110,7 +121,7 @@ export const problems = (cases: ReadonlyArray<BenchmarkCase>) => {
     if (!hex.test(c.base) || !hex.test(c.head)) {
       out.push(`${c.id}: commits must be full ids`)
     }
-    if (c.heldOut !== held.has(c.id)) {
+    if (c.fresh ? !c.heldOut : c.heldOut !== held.has(c.id)) {
       out.push(`${c.id}: split differs from the seeded split`)
     }
     if (!c.answers.length) {

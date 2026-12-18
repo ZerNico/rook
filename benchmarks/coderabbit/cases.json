@@ -2290,6 +2290,533 @@
           "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625952"
         }
       ]
+    },
+    {
+      "id": "mikan-324",
+      "repo": "Miroshka000/mikan",
+      "pr": 324,
+      "title": "feat(billing): add browser checkout and renewals",
+      "language": "Go",
+      "license": "GPL-3.0",
+      "base": "16678ed5d7d8285b02ff82bd116db78988854796",
+      "head": "84d514861b6a1430a1fe1d821f62230af7055f98",
+      "changedFiles": 32,
+      "additions": 1359,
+      "deletions": 108,
+      "heldOut": true,
+      "fresh": true,
+      "answers": [
+        {
+          "id": "4621207952",
+          "path": "internal/panel/billing/billing.go",
+          "start": 508,
+          "end": 511,
+          "category": "error-handling",
+          "issue": "A transient user read failure during renewal pricing drops the extra-device charge and still opens an invoice at the lower price",
+          "link": "https://github.com/Miroshka000/mikan/pull/324#discussion_r4621207952"
+        },
+        {
+          "id": "4621207969",
+          "path": "internal/panel/billing/web_checkout.go",
+          "start": 135,
+          "end": 137,
+          "category": "logic",
+          "issue": "A retry with a different receipt email replays the pending invoice tied to the old address instead of rejecting the change",
+          "link": "https://github.com/Miroshka000/mikan/pull/324#discussion_r4621207969"
+        },
+        {
+          "id": "4621207981",
+          "path": "internal/panel/store/queries/web_checkout.sql",
+          "start": 32,
+          "end": 32,
+          "category": "concurrency",
+          "issue": "An incomplete payment can expire while another request holds its invoice lease, so the created invoice URL is lost",
+          "link": "https://github.com/Miroshka000/mikan/pull/324#discussion_r4621207981"
+        },
+        {
+          "id": "4621208009",
+          "path": "web/src/sub/browser-shop.tsx",
+          "start": 109,
+          "end": 109,
+          "category": "error-handling",
+          "issue": "A restored pending checkout without an invoice URL only polls status and never retries invoice creation, so the buyer stays blocked",
+          "link": "https://github.com/Miroshka000/mikan/pull/324#discussion_r4621208009"
+        },
+        {
+          "id": "4621208021",
+          "path": "web/src/sub/browser-shop.tsx",
+          "start": 139,
+          "end": 139,
+          "category": "error-handling",
+          "issue": "An invoice_in_progress conflict deletes the saved checkout and loses the recovery key of the original invoice",
+          "link": "https://github.com/Miroshka000/mikan/pull/324#discussion_r4621208021"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4621207958",
+          "path": "internal/panel/billing/web_checkout.go",
+          "line": 115,
+          "reason": "Documentation only",
+          "link": "https://github.com/Miroshka000/mikan/pull/324#discussion_r4621207958"
+        },
+        {
+          "id": "4621207990",
+          "path": "site/src/content/docs/en/api.mdx",
+          "line": 126,
+          "reason": "Documentation only",
+          "link": "https://github.com/Miroshka000/mikan/pull/324#discussion_r4621207990"
+        },
+        {
+          "id": "4621207999",
+          "path": "site/src/content/docs/en/api.mdx",
+          "line": 132,
+          "reason": "Documentation only",
+          "link": "https://github.com/Miroshka000/mikan/pull/324#discussion_r4621207999"
+        }
+      ],
+      "unaddressed": []
+    },
+    {
+      "id": "venom-616",
+      "repo": "mpieniak01/Venom",
+      "pr": 616,
+      "title": "Automate local Academy campaigns and qualify adapters against their parent",
+      "language": "Python",
+      "license": "MIT",
+      "base": "9148ffdc6d08181785eebc8a39646f6fcecac9bf",
+      "head": "b43d4a27a4d91daca09a578d5688df890f4a8add",
+      "changedFiles": 56,
+      "additions": 6276,
+      "deletions": 164,
+      "heldOut": true,
+      "fresh": true,
+      "answers": [
+        {
+          "id": "4601897402",
+          "path": "scripts/academy/omni_pl_chat_dialogue.py",
+          "start": 23,
+          "end": 24,
+          "category": "crash",
+          "issue": "An explicit dialogue null passes validation and generation, then scoring reads an id from None and fails",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897402"
+        },
+        {
+          "id": "4601897413",
+          "path": "venom_core/services/training_experiments/campaign_schema.py",
+          "start": 47,
+          "end": 47,
+          "category": "logic",
+          "issue": "Parent protection in selection is accepted without a parent quality policy, so every trial is later rejected and the budget is wasted",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897413"
+        },
+        {
+          "id": "4601897424",
+          "path": "venom_core/services/training_experiments/campaign.py",
+          "start": 1813,
+          "end": 1813,
+          "category": "data-integrity",
+          "issue": "Retention can delete the weights of a checkpoint that repeat confirmation later selects as the finalist",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897424"
+        },
+        {
+          "id": "4601897442",
+          "path": "venom_core/services/training_experiments/local_campaign_final.py",
+          "start": 305,
+          "end": 306,
+          "category": "resource",
+          "issue": "The final export checks only current usage, not the new archive size, so it can exceed the shared artifact budget",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897442"
+        },
+        {
+          "id": "4601897454",
+          "path": "venom_core/services/training_experiments/local_campaign_final.py",
+          "start": 342,
+          "end": 343,
+          "category": "logic",
+          "issue": "Qualification retries ignore retries already used by training, so the shared retry budget is exceeded",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897454"
+        },
+        {
+          "id": "4601897466",
+          "path": "venom_core/services/training_experiments/quality_guard.py",
+          "start": 309,
+          "end": 309,
+          "category": "logic",
+          "issue": "With parent cases, a critical value of None is reported as missing evidence although the schema allows it",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897466"
+        },
+        {
+          "id": "4601897480",
+          "path": "venom_core/services/training_experiments/remote_text_supervisor.py",
+          "start": 47,
+          "end": 47,
+          "category": "error-handling",
+          "issue": "An error from the remote heartbeat or list escapes the tick and stops the local campaign recovery loop",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897480"
+        },
+        {
+          "id": "4601897488",
+          "path": "venom_core/services/training_experiments/semantic_judge_audit.py",
+          "start": 272,
+          "end": 274,
+          "category": "error-handling",
+          "issue": "When the final audit verification fails, the saved judge result still says complete",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897488"
+        },
+        {
+          "id": "4601897501",
+          "path": "web-next/components/academy/campaign-final-qualification.tsx",
+          "start": 64,
+          "end": 64,
+          "category": "logic",
+          "issue": "The repeat confirmation result is hidden for a campaign without a final qualification section",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897501"
+        },
+        {
+          "id": "4601897532",
+          "path": "web-next/components/academy/campaign-form.tsx",
+          "start": 237,
+          "end": 237,
+          "category": "logic",
+          "issue": "With repeat best recipe checked and initial trials empty, the form silently drops the whole extension",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897532"
+        }
+      ],
+      "excluded": [],
+      "unaddressed": [
+        {
+          "path": "web-next/components/academy/campaign-form.tsx",
+          "line": 225,
+          "severity": "major",
+          "link": "https://github.com/mpieniak01/Venom/pull/616#discussion_r4601897517"
+        }
+      ]
+    },
+    {
+      "id": "lofibot-244",
+      "repo": "LofiSu/LofiBot",
+      "pr": 244,
+      "title": "Add read-only Files and Git Changes to the Rune desktop",
+      "language": "Rust",
+      "license": "MIT",
+      "base": "2cdcad9d6f88352a064fcaf9f342501853ec8fff",
+      "head": "910b9c81089be4bbbfe3b5d8f2dad36df0d6dc81",
+      "changedFiles": 9,
+      "additions": 1956,
+      "deletions": 7,
+      "heldOut": true,
+      "fresh": true,
+      "answers": [
+        {
+          "id": "4729262363",
+          "path": "desktop/src/inspection_preview.rs",
+          "start": 56,
+          "end": 56,
+          "category": "logic",
+          "issue": "A patch that changes both file mode and content shows only the line edit and hides the mode change",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262363"
+        },
+        {
+          "id": "4729262365",
+          "path": "desktop/src/main.rs",
+          "start": 543,
+          "end": 546,
+          "category": "logic",
+          "issue": "The Git browser keeps the approved roots copied at start, so later catalog changes leave stale roots for validation",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262365"
+        },
+        {
+          "id": "4729262367",
+          "path": "desktop/src/main.rs",
+          "start": 559,
+          "end": 559,
+          "category": "error-handling",
+          "issue": "After a failed worker start, a successful retry leaves the error set, so the panel never shows the browser",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262367"
+        },
+        {
+          "id": "4729262369",
+          "path": "desktop/src/project_git.rs",
+          "start": 67,
+          "end": 67,
+          "category": "logic",
+          "issue": "A staged deletion is rejected when the working tree path is now a directory, though the staged diff does not need it",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262369"
+        },
+        {
+          "id": "4729262372",
+          "path": "desktop/src/project_git.rs",
+          "start": 76,
+          "end": 76,
+          "category": "logic",
+          "issue": "The staged preview pathspec also matches descendants, so a file that replaced a directory also shows the child deletion",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262372"
+        },
+        {
+          "id": "4729262378",
+          "path": "desktop/src/project_git.rs",
+          "start": 309,
+          "end": 310,
+          "category": "logic",
+          "issue": "Unresolved conflict status codes are mapped to a staged and an unstaged change instead of a conflict",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262378"
+        },
+        {
+          "id": "4729262391",
+          "path": "desktop/src/workspace.rs",
+          "start": 481,
+          "end": 487,
+          "category": "logic",
+          "issue": "A raw patch over 64 KiB is cut in the display with no way to see or copy the rest",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262391"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4729262381",
+          "path": "desktop/src/project_git.rs",
+          "line": 431,
+          "reason": "Test platform gating only",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262381"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "desktop/src/file_browser.rs",
+          "line": 136,
+          "severity": "minor",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262361"
+        },
+        {
+          "path": "desktop/src/project_git.rs",
+          "line": 127,
+          "severity": "major",
+          "link": "https://github.com/LofiSu/LofiBot/pull/244#discussion_r4729262375"
+        }
+      ]
+    },
+    {
+      "id": "pcbcraft-738",
+      "repo": "tangency-labs/pcbcraft",
+      "pr": 738,
+      "title": "[Feature]: Import KiCad board footprints as native PCB placements",
+      "language": "Rust",
+      "license": "Apache-2.0",
+      "base": "fcf29c8f0cf89378e3134d34300aea4cfb96ea2c",
+      "head": "d6d92435b9f5119d57a6b230628242954a8997a2",
+      "changedFiles": 11,
+      "additions": 1060,
+      "deletions": 7,
+      "heldOut": true,
+      "fresh": true,
+      "answers": [
+        {
+          "id": "4734162346",
+          "path": "crates/engine/src/kicad_import/board.rs",
+          "start": 179,
+          "end": 180,
+          "category": "data-integrity",
+          "issue": "A quoted net name \"0\" is treated as legacy net code zero and dropped, so matching pads are rejected",
+          "link": "https://github.com/tangency-labs/pcbcraft/pull/738#discussion_r4734162346"
+        },
+        {
+          "id": "4734162348",
+          "path": "crates/engine/src/kicad_import/board.rs",
+          "start": 294,
+          "end": 297,
+          "category": "logic",
+          "issue": "Inner padstack geometry is matched against literal layer names, so such pads on a four-layer board stop the import",
+          "link": "https://github.com/tangency-labs/pcbcraft/pull/738#discussion_r4734162348"
+        },
+        {
+          "id": "4734162350",
+          "path": "crates/kicad/src/board.rs",
+          "start": 264,
+          "end": 264,
+          "category": "data-integrity",
+          "issue": "Dashed footprint strokes are imported as continuous lines without an omission note",
+          "link": "https://github.com/tangency-labs/pcbcraft/pull/738#discussion_r4734162350"
+        },
+        {
+          "id": "4734162351",
+          "path": "crates/kicad/src/board.rs",
+          "start": 281,
+          "end": 281,
+          "category": "data-integrity",
+          "issue": "Pad counterbores and countersinks are dropped without being reported as omitted",
+          "link": "https://github.com/tangency-labs/pcbcraft/pull/738#discussion_r4734162351"
+        },
+        {
+          "id": "4734162352",
+          "path": "crates/kicad/src/board.rs",
+          "start": 289,
+          "end": 289,
+          "category": "logic",
+          "issue": "The omission detector does not recognise thermal_bridge_width, so that pad setting is dropped silently",
+          "link": "https://github.com/tangency-labs/pcbcraft/pull/738#discussion_r4734162352"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4734162357",
+          "path": "crates/kicad/src/board/tests.rs",
+          "line": 25,
+          "reason": "Test assertion strength only",
+          "link": "https://github.com/tangency-labs/pcbcraft/pull/738#discussion_r4734162357"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "crates/engine/src/kicad_import/board.rs",
+          "line": 129,
+          "severity": "major",
+          "link": "https://github.com/tangency-labs/pcbcraft/pull/738#discussion_r4734162343"
+        }
+      ]
+    },
+    {
+      "id": "career-ops-7972",
+      "repo": "career-ops-hq/career-ops",
+      "pr": 7972,
+      "title": "feat(providers): opt-in eightfold.queries keyword and location search (#7792)",
+      "language": "JavaScript",
+      "license": "MIT",
+      "base": "3170cd103225321905ee775c129442d19ca217a5",
+      "head": "090fec2a43dcd1e7ad7a01c1c804ad0cca404efb",
+      "changedFiles": 4,
+      "additions": 622,
+      "deletions": 124,
+      "heldOut": true,
+      "fresh": true,
+      "answers": [
+        {
+          "id": "4729332102",
+          "path": "providers/eightfold.mjs",
+          "start": 140,
+          "end": 141,
+          "category": "logic",
+          "issue": "Explicit null queries or location bypass validation and turn into a full board walk",
+          "link": "https://github.com/career-ops-hq/career-ops/pull/7972#discussion_r4729332102"
+        },
+        {
+          "id": "4729332106",
+          "path": "providers/eightfold.mjs",
+          "start": 550,
+          "end": 550,
+          "category": "logic",
+          "issue": "After a query fails before reading a page, the next query starts without the required pause",
+          "link": "https://github.com/career-ops-hq/career-ops/pull/7972#discussion_r4729332106"
+        },
+        {
+          "id": "4729332110",
+          "path": "providers/eightfold.mjs",
+          "start": 592,
+          "end": 593,
+          "category": "error-handling",
+          "issue": "A failed fallback request throws past the per-query failure handler, so later queries do not run",
+          "link": "https://github.com/career-ops-hq/career-ops/pull/7972#discussion_r4729332110"
+        },
+        {
+          "id": "4729332113",
+          "path": "providers/eightfold.mjs",
+          "start": 631,
+          "end": 634,
+          "category": "error-handling",
+          "issue": "A malformed fallback page throws outside the query handler, discarding jobs already read and skipping later queries",
+          "link": "https://github.com/career-ops-hq/career-ops/pull/7972#discussion_r4729332113"
+        },
+        {
+          "id": "4729332120",
+          "path": "providers/eightfold.mjs",
+          "start": 709,
+          "end": 709,
+          "category": "logic",
+          "issue": "A page cap and an exhausted rate limit both mark results partial with no reason, so callers cannot tell them apart",
+          "link": "https://github.com/career-ops-hq/career-ops/pull/7972#discussion_r4729332120"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4729332096",
+          "path": "docs/SUPPORTED_JOB_BOARDS.md",
+          "line": 50,
+          "reason": "Documentation only",
+          "link": "https://github.com/career-ops-hq/career-ops/pull/7972#discussion_r4729332096"
+        },
+        {
+          "id": "4729332122",
+          "path": "tests/providers/eightfold.test.mjs",
+          "line": 860,
+          "reason": "Test assertion strength only",
+          "link": "https://github.com/career-ops-hq/career-ops/pull/7972#discussion_r4729332122"
+        }
+      ],
+      "unaddressed": []
+    },
+    {
+      "id": "orca-52441",
+      "repo": "stablyai/orca",
+      "pr": 52441,
+      "title": "chore(ci): fix workflow timeouts, token refresh, cache keys, native reuse, stale paths, and concurrency guards",
+      "language": "YAML",
+      "license": "MIT",
+      "base": "a296625841324cb297ff178c6ee7cd85c2a61a4e",
+      "head": "15774370e2cfc3f3119c5ac788c3fc9554515958",
+      "changedFiles": 19,
+      "additions": 75,
+      "deletions": 36,
+      "heldOut": true,
+      "fresh": true,
+      "answers": [
+        {
+          "id": "4730944073",
+          "path": ".github/workflows/e2e.yml",
+          "start": 10,
+          "end": 10,
+          "category": "concurrency",
+          "issue": "Manual end-to-end dispatches share one concurrency group, so a pending run with different test files is cancelled",
+          "link": "https://github.com/stablyai/orca/pull/52441#discussion_r4730944073"
+        },
+        {
+          "id": "4730944078",
+          "path": ".github/workflows/mobile-android-release.yml",
+          "start": 24,
+          "end": 26,
+          "category": "concurrency",
+          "issue": "A newer Android release run cancels a pending one for the same ref, which can drop a publish request",
+          "link": "https://github.com/stablyai/orca/pull/52441#discussion_r4730944078"
+        },
+        {
+          "id": "4730944084",
+          "path": ".github/workflows/mobile-ios-release.yml",
+          "start": 27,
+          "end": 29,
+          "category": "concurrency",
+          "issue": "A newer iOS release run cancels a pending one for the same ref, which can drop a different release",
+          "link": "https://github.com/stablyai/orca/pull/52441#discussion_r4730944084"
+        },
+        {
+          "id": "4730944088",
+          "path": ".github/workflows/release-mac-build.yml",
+          "start": 53,
+          "end": 53,
+          "category": "logic",
+          "issue": "The macOS build timeout now exceeds the parent's 90 minute deadline, so a late build blocks the release",
+          "link": "https://github.com/stablyai/orca/pull/52441#discussion_r4730944088"
+        },
+        {
+          "id": "4730944093",
+          "path": ".github/workflows/win-crash-survival-e2e.yml",
+          "start": 100,
+          "end": 100,
+          "category": "build",
+          "issue": "The version step runs in PowerShell on Windows, so the output redirect target is empty and the job fails",
+          "link": "https://github.com/stablyai/orca/pull/52441#discussion_r4730944093"
+        }
+      ],
+      "excluded": [],
+      "unaddressed": []
     }
   ]
 }
