@@ -2109,7 +2109,10 @@ const inference = (
       })
       completedInvestigations = done.filter((d) => !d.stopped).length
     }
-    if (done.length === 0) {
+    // Without any reviewed group there is nothing to report, unless a conversation that failed
+    // or was split left candidates behind. Those are still verified, and the result is incomplete
+    // with every file listed as not reviewed.
+    if (done.length === 0 && orphans.length === 0) {
       const first = failed[0]
       if (first && !multi && first.error !== undefined && !isContextOverflow(first.error)) {
         return yield* Effect.fail(first.error)

@@ -760,6 +760,29 @@ describe('candidates of a conversation that did not finish', () => {
       expect.stringMatching(/^Set aside because /),
     ])
   })
+
+  it('are verified even when no group could be reviewed afterwards', async () => {
+    const verdicts = planned({})
+    const { result } = await run(
+      (req, i) => {
+        if (isVerifier(req)) {
+          return verdicts(req, i)
+        }
+        if (!whole(req)) {
+          // Every smaller group fails at the provider.
+          return { status: 500, body: { error: { message: 'upstream failed' } } }
+        }
+        return req.response_format ? { content: cutAfterTwo(), cut: true } : { content: 'done' }
+      },
+      { maxOutputTokens: 4096 },
+      largeRepo(),
+    )
+    expect(result.findings.map((f) => f.line).sort((a, b) => a - b)).toEqual([1, 2])
+    expect(result.complete).toBe(false)
+    expect(result.coverage?.reviewedLines).toBe(0)
+    expect(result.skipped.map((s) => s.path)).toContain('src/values.ts')
+    expect(result.summary).toContain('This review is incomplete.')
+  })
 })
 
 describe('answer limit wording', () => {
