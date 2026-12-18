@@ -680,6 +680,7 @@ describe('publish: receipt', () => {
       inline: [
         {
           path: 'src/a.ts',
+          line: 2,
           title: 'Lookup returns null on a miss',
           fingerprint: expect.stringMatching(/^[0-9a-f]{24}$/),
         },

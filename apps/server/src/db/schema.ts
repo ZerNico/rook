@@ -39,6 +39,8 @@ export interface SeriesProgress {
 /** One inline finding as posted: the thread's fingerprint and what it was about. */
 export interface PostedFinding {
   path: string
+  /** Absent on rows from before it was recorded. Those never match a fix. */
+  line?: number
   title: string
   fingerprint: string
 }

@@ -426,8 +426,9 @@ export async function publish(
     }
     // Which inline finding became which thread, including ones an earlier run already posted.
     return {
-      inline: rendered.comments.map(({ path, title, fingerprint }) => ({
+      inline: rendered.comments.map(({ path, line, title, fingerprint }) => ({
         path,
+        line,
         title,
         fingerprint,
       })),

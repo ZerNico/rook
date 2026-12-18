@@ -104,7 +104,7 @@ export interface WriteDelivery {
 
 /** What a publication posted inline: enough to find each finding's thread on a later push. */
 export interface PublishReceipt {
-  inline: Array<{ path: string; title: string; fingerprint: string }>
+  inline: Array<{ path: string; line: number; title: string; fingerprint: string }>
 }
 
 /** Why a guarded write was left out. */

@@ -12,6 +12,7 @@ import type {
   Publication,
   Repository,
   RepositoryDefaults,
+  ReviewResult,
   ReviewSettings,
   Snapshot,
   Status,
@@ -1283,6 +1284,7 @@ export const makeRook = (deps: RookDeps) => {
     repo: Repository,
     host: HostIdentity,
     proofs: ReviewRow['proofs'],
+    followUp: ReviewResult['followUp'],
   ) =>
     Effect.gen(function* () {
       if (
@@ -1295,12 +1297,20 @@ export const makeRook = (deps: RookDeps) => {
       }
       const posted = yield* q(store.publishedInline(row.repositoryId, row.number, row.createdAt))
       return proofs.findings.map((proof): NewAction => {
+        const alike = (f: { path: string; title: string }) =>
+          f.path === proof.path && sameTitle(f.title, proof.title)
+        // Two earlier findings with the same path and title can share one thread. Then a fix
+        // of one says nothing about the other, so Rook never picks a thread for either.
+        const siblings = followUp?.findings.filter(alike) ?? []
         const prints = new Set(
-          posted
-            .filter((p) => p.path === proof.path && sameTitle(p.title, proof.title))
-            .map((p) => p.fingerprint),
+          posted.filter((p) => alike(p) && p.line === proof.line).map((p) => p.fingerprint),
         )
-        const fingerprint = prints.size === 1 ? [...prints][0] : undefined
+        const fingerprint =
+          siblings.length === 1 &&
+          siblings[0] === followUp?.findings[proof.index] &&
+          prints.size === 1
+            ? [...prints][0]
+            : undefined
         return {
           key: `address:${row.id}:${proof.index}`,
           kind: 'address',
@@ -1603,7 +1613,7 @@ export const makeRook = (deps: RookDeps) => {
           outcome,
           // Closing verified threads is a separate, durable step that exists only once this
           // publication is confirmed. A posted gap never closes anything.
-          gap ? [] : yield* addressActions(row, publishTo, config, proofs),
+          gap ? [] : yield* addressActions(row, publishTo, config, proofs, full.result?.followUp),
         )
       } finally {
         clearTimeout(timeout)

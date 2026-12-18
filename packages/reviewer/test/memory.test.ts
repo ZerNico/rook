@@ -318,6 +318,8 @@ describe('review memory', () => {
         {
           index: 0,
           path: 'src/store.ts',
+          // The line the earlier review reported, not where the fix was found.
+          line: 1,
           title: 'No name returned',
           verifiedPath: 'src/store.ts',
           verifiedLine: 3,

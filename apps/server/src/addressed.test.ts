@@ -85,7 +85,24 @@ const THREAD = {
 }
 
 /** A follow-up on the next push that verified the earlier finding as fixed in code it read. */
-const verified = (state: FakeState, proof = true) => {
+type FollowUpEntry = NonNullable<ReviewResult['followUp']>['findings'][number]
+const ADDRESSED: FollowUpEntry = {
+  path: 'src/a.ts',
+  line: 3,
+  title: 'Null dereference',
+  status: 'addressed',
+}
+
+/**
+ * A follow-up on the next push. By default it verified the earlier finding at line 3 as fixed
+ * in code it read. `proven` lists the follow-up indexes that get a proof.
+ */
+const verified = (
+  state: FakeState,
+  proof = true,
+  findings: Array<FollowUpEntry> = [ADDRESSED],
+  proven: Array<number> = [0],
+) => {
   state.reviewImpl = async (input) => {
     const followUp: ReviewResult['followUp'] = {
       previousId: 'earlier',
@@ -93,22 +110,21 @@ const verified = (state: FakeState, proof = true) => {
       changedFiles: 1,
       impactedFiles: 1,
       reusedFiles: 0,
-      findings: [{ path: 'src/a.ts', line: 3, title: 'Null dereference', status: 'addressed' }],
+      findings,
     }
     if (proof) {
       input.onProofs?.({
         previousId: 'earlier',
         previousHead: sha(2),
         head: input.head,
-        findings: [
-          {
-            index: 0,
-            path: 'src/a.ts',
-            title: 'Null dereference',
-            verifiedPath: 'src/a.ts',
-            verifiedLine: 4,
-          },
-        ],
+        findings: proven.map((index) => ({
+          index,
+          path: findings[index].path,
+          line: findings[index].line,
+          title: findings[index].title,
+          verifiedPath: 'src/a.ts',
+          verifiedLine: 4,
+        })),
       })
     }
     return { ...result(true), findings: [], followUp }
@@ -116,12 +132,18 @@ const verified = (state: FakeState, proof = true) => {
 }
 
 /** First push posts the finding, the second push verifies it as fixed. Returns the second review. */
-const twoPushes = async (running: Running, state: FakeState, proof = true) => {
+const twoPushes = async (
+  running: Running,
+  state: FakeState,
+  proof = true,
+  findings?: Array<FollowUpEntry>,
+  proven?: Array<number>,
+) => {
   await poll(running)
   await drain(running)
   state.threads = [{ ...THREAD, replies: [] }]
   state.pulls = [pr(5, 3)]
-  verified(state, proof)
+  verified(state, proof, findings, proven)
   await poll(running)
   await drain(running)
   const snapshot = await Effect.runPromise(running.store.snapshot(10))
@@ -246,8 +268,8 @@ describe('resolving addressed findings', () => {
     const { running, client, state } = await ready()
     state.publishReceipt = () => ({
       inline: [
-        { path: 'src/a.ts', title: 'Null dereference', fingerprint: 'one' },
-        { path: 'src/a.ts', title: 'Null  dereference!', fingerprint: 'two' },
+        { path: 'src/a.ts', line: 3, title: 'Null dereference', fingerprint: 'one' },
+        { path: 'src/a.ts', line: 3, title: 'Null  dereference!', fingerprint: 'two' },
       ],
     })
     const second = await twoPushes(running, state)
@@ -256,6 +278,41 @@ describe('resolving addressed findings', () => {
     expect((await detail(client, second.id)).threads).toEqual([
       { index: 0, state: 'open', reason: 'unmatched' },
     ])
+  })
+})
+
+describe('matching a verified fix to its thread', () => {
+  // The first push posted one thread, for "Null dereference" at src/a.ts line 3.
+  const at200: FollowUpEntry = { ...ADDRESSED, line: 200 }
+
+  it('never resolves the thread of another finding with the same title', async () => {
+    const { running, client, state } = await ready()
+    const second = await twoPushes(
+      running,
+      state,
+      true,
+      [{ ...ADDRESSED, status: 'still-present' }, at200],
+      [1],
+    )
+    await flush(running)
+    expect(state.threadWrites).toEqual([])
+    expect((await detail(client, second.id)).threads).toEqual([
+      { index: 1, state: 'open', reason: 'unmatched' },
+    ])
+  })
+
+  it('stays away when two earlier findings share a path and title, even if both are fixed', async () => {
+    const { running, state } = await ready()
+    await twoPushes(running, state, true, [ADDRESSED, at200], [0, 1])
+    await flush(running)
+    expect(state.threadWrites).toEqual([])
+  })
+
+  it('needs the earlier finding’s line to match the posted thread', async () => {
+    const { running, state } = await ready()
+    await twoPushes(running, state, true, [at200], [0])
+    await flush(running)
+    expect(state.threadWrites).toEqual([])
   })
 })
 

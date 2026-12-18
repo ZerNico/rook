@@ -2737,6 +2737,8 @@ const checkPriorFindings = (
         proofs.push({
           index: id,
           path: f.path,
+          // `f` is the entry before this recheck updated it: the line the earlier review reported.
+          line: f.line,
           title: f.title,
           verifiedPath: path,
           verifiedLine: answer.line,

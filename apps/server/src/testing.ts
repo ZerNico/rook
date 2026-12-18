@@ -246,6 +246,7 @@ export const fakeEngines = (state: FakeState): Engines => ({
           state.publishReceipt?.(review) ?? {
             inline: (review.result?.findings ?? []).map((f) => ({
               path: f.path,
+              line: f.line,
               title: f.title,
               fingerprint: `fp:${f.title}`,
             })),

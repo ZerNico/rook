@@ -26,8 +26,9 @@ export interface Baseline {
  */
 export interface AddressedProof {
   index: number
-  /** The earlier finding, as it was posted. */
+  /** The earlier finding, as it was posted: its path, line and title at that review. */
   path: string
+  line: number
   title: string
   /** Where the fix was verified at `head`. */
   verifiedPath: string
