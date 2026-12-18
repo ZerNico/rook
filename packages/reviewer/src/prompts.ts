@@ -352,8 +352,41 @@ export const prDescription = (text: string | undefined) => {
     return undefined
   }
   return cleaned.length > DESCRIPTION_CHARS
-    ? `${cleaned.slice(0, DESCRIPTION_CHARS)} [... description cut]`
+    ? `${cleaned.slice(0, DESCRIPTION_CHARS)}${DESCRIPTION_CUT}`
     : cleaned
+}
+
+const DESCRIPTION_CUT = ' [... description cut]'
+/** Below this many tokens a description says too little to be worth its place. */
+const MIN_DESCRIPTION_TOKENS = 48
+
+/** Estimated prompt tokens of a description as it is sent: quoted, three bytes per token. */
+const cost = (value: string) => Math.ceil(Buffer.byteLength(JSON.stringify(value)) / 3)
+
+/**
+ * A description that takes at most `tokens` estimated prompt tokens. The character cap alone
+ * does not bound that: text outside ASCII takes several bytes per character. The description is
+ * the first thing to give way when the window is small. It is cut at a character boundary and
+ * says so, or left out when hardly anything would remain. Rules, guidance and the change stay.
+ */
+export const fitDescription = (text: string | undefined, tokens: number) => {
+  if (!text) {
+    return undefined
+  }
+  if (cost(text) <= tokens) {
+    return text
+  }
+  if (tokens < MIN_DESCRIPTION_TOKENS) {
+    return undefined
+  }
+  let kept = ''
+  for (const char of text.replace(DESCRIPTION_CUT, '')) {
+    if (cost(`${kept}${char}${DESCRIPTION_CUT}`) > tokens) {
+      break
+    }
+    kept += char
+  }
+  return kept.trim() ? `${kept.trimEnd()}${DESCRIPTION_CUT}` : undefined
 }
 
 /**

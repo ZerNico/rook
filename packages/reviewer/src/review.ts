@@ -110,6 +110,7 @@ import {
   budgetSection,
   changeOutline,
   extensionNote,
+  fitDescription,
   groupPrompt,
   investigatorPrompt,
   prDescription,
@@ -1350,6 +1351,8 @@ const MAX_SPLIT_DEPTH = 4
 const MAX_CUT_SPLITS = 6
 /** Re-splits of a part that reported usage made unaffordable mid-run. */
 const MAX_BUDGET_SPLITS = 3
+/** Most of an initial prompt the pull request description may take. */
+const DESCRIPTION_SHARE = 0.1
 /** Smallest inventory worth a part of its own, in estimated tokens. */
 const MIN_PART_TOKENS = 1024
 
@@ -1532,6 +1535,33 @@ const inference = (
     const links = importLinks(snap.files, snap.pass?.manifest, snap.pass?.links)
     if (snap.pass) {
       snap.pass.links = links.edges
+    }
+    // The description is capped in characters, which does not bound its tokens. It gets at most
+    // a tenth of an initial prompt, and no more than what rules, guidance, the outline and the
+    // smallest useful piece of the change leave. On a small window it is cut or left out.
+    if (about.description) {
+      const frame =
+        systemTokens +
+        estimateText(ASSESSMENT_RULE) +
+        responseOverhead +
+        budgetTokens +
+        estimateText(
+          groupPrompt(
+            snap,
+            { title: about.title },
+            { index: 999, total: 999, files: snap.files, inventory: '' },
+            outline,
+          ),
+        )
+      // A change smaller than the smallest useful piece needs only its own size.
+      const change = Math.min(MIN_PART_TOKENS, estimateText(snap.inventory))
+      about.description = fitDescription(
+        about.description,
+        Math.min(
+          Math.floor(ctx.initialTarget * DESCRIPTION_SHARE),
+          ctx.initialTarget - frame - change,
+        ),
+      )
     }
     // A later pass may have only one file left. Its consumers can still live
     // in the retired prefix. Include hints before measuring the whole prompt.

@@ -18,6 +18,7 @@ import {
   PartAssessment,
   VERIFIER_SYSTEM,
   budgetSection,
+  fitDescription,
   prDescription,
   roundsNote,
 } from '../src/prompts'
@@ -700,6 +701,72 @@ describe('pull request description', () => {
     for (const req of verifiers) {
       expect(all(req)).not.toContain('CLAIM_MARKER')
     }
+  })
+})
+
+describe('a description on a small input limit', () => {
+  const small = { contextWindowTokens: 8192, maxInputTokens: 4096, maxOutputTokens: 1024 }
+  const start = async (description: string | undefined) => {
+    const requests: Array<ChatRequest> = []
+    const script = planned({})
+    const provider = await startScriptedProvider((req, i) => {
+      requests.push(req)
+      return script(req, i)
+    })
+    const repo = fixture()
+    cleanup.push(() => provider.close(), repo.cleanup)
+    const result = await runEffect(
+      reviewWith({
+        cwd: repo.dir,
+        base: 'main',
+        head: 'feature',
+        title: 'Return null for unknown users',
+        ...(description === undefined ? null : { description }),
+        model: { baseUrl: provider.baseUrl, model: 'scripted', ...small },
+      }),
+    )
+    return { result, first: all(requests[0] ?? { model: '', messages: [] }) }
+  }
+
+  it('shortens a description that would crowd out the change instead of failing to start', async () => {
+    // 2,000 characters of three bytes each: within the character cap, about 2,000 tokens.
+    const cjk = `${'修正'.repeat(40)}END_OF_START ${'変更'.repeat(960)}`
+    const plain = await start(undefined)
+    expect(plain.result.complete).toBe(true)
+    const { result, first } = await start(cjk)
+    expect(result.complete).toBe(true)
+    // The change and the rules come first. The description keeps its beginning and says it was cut.
+    expect(first).toContain('findUser')
+    expect(first).toContain('END_OF_START')
+    expect(first).toContain('[... description cut]')
+    expect(first).not.toContain('変更'.repeat(400))
+  })
+
+  it('cuts by estimated tokens at a character boundary, or leaves the description out', () => {
+    const text = '変更'.repeat(500)
+    expect(fitDescription(text, 5000)).toBe(text)
+    const cut = fitDescription(text, 200) ?? ''
+    expect(cut.endsWith(' [... description cut]')).toBe(true)
+    // 200 tokens are 600 bytes: the quotes, the marker and whole three-byte characters.
+    expect(Buffer.byteLength(JSON.stringify(cut))).toBeLessThanOrEqual(600)
+    expect(cut.length).toBeGreaterThan(150)
+    expect(cut).not.toContain('\uFFFD')
+    // An emoji is two UTF-16 units. It is kept whole or not at all.
+    expect(fitDescription('😀'.repeat(400), 100)).toMatch(/^(?:😀)+ \[\.\.\. description cut\]$/u)
+    // Too little room to say anything useful.
+    expect(fitDescription(text, 20)).toBeUndefined()
+    expect(fitDescription(text, -500)).toBeUndefined()
+    expect(fitDescription(undefined, 5000)).toBeUndefined()
+    // A description already cut for its length is not marked twice.
+    expect(fitDescription(`${text} [... description cut]`, 200)?.match(/description cut/g)).toEqual(
+      ['description cut'],
+    )
+  })
+
+  it('keeps a description that fits as it is', async () => {
+    const { first } = await start('Unknown users now give null. Callers must check.')
+    expect(first).toContain('Unknown users now give null. Callers must check.')
+    expect(first).not.toContain('description cut')
   })
 })
 
