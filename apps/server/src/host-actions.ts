@@ -378,6 +378,8 @@ export function actionPump<E>(
         rootId: target.rootId,
         key: row.id,
         marker: 'answer' as const,
+        // Never present an answer as current code once the pull request moved on.
+        ...(row.headSha ? { headSha: row.headSha } : null),
       }
       const body = row.body
       const receipt = yield* write(row, (delivery) =>

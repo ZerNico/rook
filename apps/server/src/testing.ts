@@ -318,6 +318,10 @@ export const fakeEngines = (state: FakeState): Engines => ({
         if (thread.disputed && guard.quietSince) {
           return { status: 'stale', reason: 'disputed' }
         }
+        const live = state.pulls.find((p) => p.number === guard.number)
+        if (guard.headSha && live?.headSha !== guard.headSha) {
+          return { status: 'stale', reason: 'moved' }
+        }
         if (!(await delivery.beforeWrite())) {
           return { status: 'stale' }
         }

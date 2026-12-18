@@ -13,6 +13,7 @@ import {
   newState,
   pr,
   removeDir,
+  sha,
   startTest,
   tempDir,
   testConfig,
@@ -186,6 +187,43 @@ describe('answers in review threads', () => {
       inputTokens: 800,
       outputTokens: 90,
     })
+  })
+
+  it('rechecks the pull request right before answering', async () => {
+    const { running, state } = await ready()
+    await published(running, state)
+    state.replies = [reply()]
+    await poll(running)
+    // A new push after the reply arrived: the answer reads the current head and says which.
+    state.pulls = [pr(5, 3)]
+    await answerAll(running)
+    await flush(running)
+    expect(state.answers.map((a) => a.head)).toEqual([sha(3)])
+    expect(state.threads[0].replies[0]?.body).toContain(
+      `Rook checked the code at ${sha(3).slice(0, 7)}.`,
+    )
+    // Turned into a draft, or gone, before the answer: nothing is sent to the model.
+    state.replies = [reply()]
+    await poll(running)
+    state.pulls = [pr(5, 3, { draft: true })]
+    await answerAll(running)
+    state.pulls = []
+    state.replies = []
+    expect(state.answers).toHaveLength(1)
+    expect((await rows(running)).map((r) => r.reason)).toContain('ineligible')
+  })
+
+  it('never posts an answer about code that moved on before it went out', async () => {
+    const { running, state } = await ready()
+    await published(running, state)
+    state.replies = [reply()]
+    await poll(running)
+    await answerAll(running)
+    state.pulls = [pr(5, 4)]
+    await flush(running)
+    expect(state.threadWrites).toEqual([])
+    const [action] = (await actions(running)).filter((a) => a.kind === 'answer')
+    expect(action).toMatchObject({ state: 'skipped', reason: 'moved', headSha: sha(2) })
   })
 
   it('looks a lost answer up instead of posting it twice', async () => {

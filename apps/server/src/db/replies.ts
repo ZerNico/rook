@@ -69,6 +69,8 @@ export interface ReplyOutcome {
   }
   /** Guidance the answer found, already checked. */
   learning?: { text: string; path: string | null }
+  /** The head the answer read. The post waits on it: a later push leaves the answer unsent. */
+  headSha?: string
   /** Save the learning as pending even when the repository doesn't ask for approval. */
   learningPending?: boolean
   /** Rook's reply on the host, given whether a learning was saved and how. Undefined: none. */
@@ -298,7 +300,7 @@ export const makeReplyStore = (db: Db) => {
                 repositoryId: row.repositoryId,
                 number: row.number,
                 body,
-                headSha: row.pr.headSha,
+                headSha: outcome.headSha ?? row.pr.headSha,
                 target: { rootId: row.rootId, threadId: row.threadId },
                 step: 'reply',
                 createdAt: at,

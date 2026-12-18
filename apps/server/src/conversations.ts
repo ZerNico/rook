@@ -158,7 +158,23 @@ export const answerReply = (deps: ReplyWorkerDeps, row: ReplyRow) =>
       return yield* skip('no-provider')
     }
     const { messages, withheld } = thread.value
-    const pr = row.pr
+    // Decided again right before the model runs: still open, not a draft or fork, and at which
+    // head. A push since the reply means Rook reads the new code and says which commit it read.
+    const open = yield* Effect.tryPromise(() => config.driver.pulls(config, repo)).pipe(
+      Effect.option,
+    )
+    if (open._tag === 'None') {
+      return yield* skip('unavailable')
+    }
+    const current = open.value.find((p) => p.number === row.number)
+    if (!current) {
+      return yield* skip('closed')
+    }
+    if (current.fork || current.draft) {
+      return yield* skip('ineligible')
+    }
+    const { description: _description, ...pr } = current
+    const moved = pr.headSha !== row.pr.headSha
     const result = yield* Effect.tryPromise({
       try: (signal) =>
         config.driver.withSnapshot(config, repo, pr, signal, (cwd) =>
@@ -215,6 +231,16 @@ export const answerReply = (deps: ReplyWorkerDeps, row: ReplyRow) =>
       // Others wrote in this thread too, or the learning would hide a whole kind of problem. Their
       // words never reached the model, but a person checks the learning before any review uses it.
       ...(held ? { learningPending: true } : null),
-      body: (saved) => answerBody(text, learningNote(saved, held)),
+      headSha: pr.headSha,
+      body: (saved) =>
+        answerBody(
+          text,
+          [
+            moved ? `Rook checked the code at ${pr.headSha.slice(0, 7)}.` : undefined,
+            learningNote(saved, held),
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined,
+        ),
     })
   })
