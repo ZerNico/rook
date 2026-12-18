@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.10.0](https://github.com/ZerNico/rook/compare/v0.9.0...v0.10.0) (2026-12-18)
+
+
+### Features
+
+* answer replies in review threads and learn from them ([12f7fe2](https://github.com/ZerNico/rook/commit/12f7fe276c13606f9e170d5f95245c8c8c99f594))
+* **benchmarks:** add six fresh held-out CodeRabbit cases ([811dcd2](https://github.com/ZerNico/rook/commit/811dcd23be13c7bb65d148d606c726d1b42f6ddb))
+* **benchmarks:** compare Rook with addressed CodeRabbit comments on public PRs ([3889261](https://github.com/ZerNico/rook/commit/38892619469d8fc3db1c5540522593a6017e73df))
+* **benchmarks:** measure the verifier on known defects and decoys ([7b22af0](https://github.com/ZerNico/rook/commit/7b22af063112f495aef51dc218faea5b04551076))
+* check the change against its pull request description ([1491bd8](https://github.com/ZerNico/rook/commit/1491bd81b96ed6046d1b78fad033f0b4e8975742))
+* handle pause, resume, full review, resolve and help commands on GitHub ([6eaea36](https://github.com/ZerNico/rook/commit/6eaea36982a4494b7e7f5e9fb93cf3e04fda5616))
+* mark findings whose trigger the verifier corrected ([8a82106](https://github.com/ZerNico/rook/commit/8a8210667b5fa2c7e5c593ddd4336ae54e69f592))
+* offer committable suggestions for one exact edit ([b5afae9](https://github.com/ZerNico/rook/commit/b5afae95c4862c9c62c9f9aba88b089cbdfeb219))
+* resolve threads Rook verified as fixed ([6f51e02](https://github.com/ZerNico/rook/commit/6f51e02f9500b4f8577dd6f6fe8ff54e0df79997))
+* **reviewer:** ask the investigator to propose defects in new code ([9d220cb](https://github.com/ZerNico/rook/commit/9d220cb9ba835bbb00d871d910018d6448a926ad))
+* **reviewer:** let a conversation that finds new code grow the pass ([0f9610f](https://github.com/ZerNico/rook/commit/0f9610f20f30a947ba1d414333ec4b4d60aee8a8))
+* **reviewer:** let an incomplete pass grow toward its ceiling while it progresses ([1cdb5f0](https://github.com/ZerNico/rook/commit/1cdb5f09b4c9fb15fd67941e3e6901f5af81c10e))
+* **reviewer:** map review profiles like CodeRabbit ([6734501](https://github.com/ZerNico/rook/commit/67345011cb746eca09874466e7fee4202e511a50))
+* **reviewer:** plan three read rounds for groups with substantial new logic ([8719dd5](https://github.com/ZerNico/rook/commit/8719dd57e63bc6508f8914fbf865b1616202bd3a))
+* **reviewer:** recover replies cut at the output limit ([ef45280](https://github.com/ZerNico/rook/commit/ef45280cc5df8fbeae83b1129d0d96afcb994885))
+* **reviewer:** verify new code at head and require every path to be guarded ([9daaeef](https://github.com/ZerNico/rook/commit/9daaeefdbfcb75db4b21cc306eafe1c278b2249f))
+* **reviewer:** verify up to 20 candidates and keep distinct issues on one line ([7ae94ef](https://github.com/ZerNico/rook/commit/7ae94ef73950a1123eccc2173cb38244d5706b28))
+* **web:** manage learnings and thread replies in Repositories ([172b5c6](https://github.com/ZerNico/rook/commit/172b5c60dc46bd8acbdd1e6f3766609b1f112b8a))
+* **web:** show paused pull requests, thread outcomes and the resolve switch ([42e6b48](https://github.com/ZerNico/rook/commit/42e6b48712f13c5f99bb0c99884bb009276d7cf3))
+
+
+### Bug Fixes
+
+* answer from people with write access only ([a0d21cc](https://github.com/ZerNico/rook/commit/a0d21cc1cf44345893a646af7f4555296176dbc3))
+* close smaller gaps in replies and learnings ([f67a860](https://github.com/ZerNico/rook/commit/f67a860fb31157fcc84c700136976ad1eb1fa8d8))
+* hold learnings that would hide whole kinds of problems ([b88a8f2](https://github.com/ZerNico/rook/commit/b88a8f2b3a3f3e380905edfa63531b0d4b7963b4))
+* match a verified fix to its own thread by line, never by title alone ([457af11](https://github.com/ZerNico/rook/commit/457af11e08d61746fcd20da2c9e557ef7d6b5c46))
+* match learning paths in linear time ([3505887](https://github.com/ZerNico/rook/commit/3505887b876b64cab0327adb5eb7a09dfc4585ad))
+* never let one review thread hold up commands or answers ([4f924c8](https://github.com/ZerNico/rook/commit/4f924c8e759d576f8e9953431161093f7059d530))
+* never publish a review a pause stopped right before posting ([8d81b49](https://github.com/ZerNico/rook/commit/8d81b494b4dbd12ea4ebfadaea85228e6a62ca54))
+* never resolve a thread again after a person reopened it ([378acd6](https://github.com/ZerNico/rook/commit/378acd6fda2bf53c6b0131f4774dce33464f2dc6))
+* recheck the pull request right before answering ([84460b3](https://github.com/ZerNico/rook/commit/84460b30db6bd79d41e864ca53599173b36054a7))
+* **reviewer:** budget the pull request description in prompt tokens ([e051bd6](https://github.com/ZerNico/rook/commit/e051bd607716d00aa3c9ead2039896852818bb60))
+* **reviewer:** count unreported usage in verifier oracle spending ([ea34ceb](https://github.com/ZerNico/rook/commit/ea34cebe501b3fdfb4351fc5bc6ad89e18845e35))
+* **reviewer:** do not report repeated or slower work as a defect ([d9ba9b5](https://github.com/ZerNico/rook/commit/d9ba9b5ef3fdd10d1af2d698c612ad3ee97de946))
+* **reviewer:** have the verifier judge the trigger a claim states ([4f9add2](https://github.com/ZerNico/rook/commit/4f9add2a51388e65bab33b97c41c420b204e2d86))
+* **reviewer:** keep a salvaged candidate when its restatement is invalid ([b0c06ca](https://github.com/ZerNico/rook/commit/b0c06caa4dd2f204ccb2a648a61b70e0a79040b7))
+* **reviewer:** keep candidates of a cut reply when the larger retry drops them ([f82dc1e](https://github.com/ZerNico/rook/commit/f82dc1ed96208929bfb61fcd303ac53f616e17f7))
+* **reviewer:** keep salvaged candidates when a conversation fails ([610a8e8](https://github.com/ZerNico/rook/commit/610a8e80843022276ce8bdf2748d568670b0d7e4))
+* **reviewer:** let existing callers decide and judge uncalled code on its inputs ([a1ad6ca](https://github.com/ZerNico/rook/commit/a1ad6ca0335e96f77b36598d60146d37211b6d52))
+* **reviewer:** merge what a cut follow-up finished with its retry ([8477928](https://github.com/ZerNico/rook/commit/8477928dacb4a6f79dc519bdb559d9648dc94de7))
+* **reviewer:** never drop candidates beyond the number asked for ([de37594](https://github.com/ZerNico/rook/commit/de37594a6d85339815ba1dc4cc2adc08a728a4b4))
+* **reviewer:** publish the trigger the verifier confirmed ([5b56a2f](https://github.com/ZerNico/rook/commit/5b56a2fd7e58c1861d12983c622115ad9d606bc8))
+* **reviewer:** redact quoted keys, spaced values and any authorization header ([8f8374c](https://github.com/ZerNico/rook/commit/8f8374cddea7d5631ba877a2dfc42eec5b50158f))
+* **reviewer:** stop the verifier entry point on broken repository settings ([cafeec4](https://github.com/ZerNico/rook/commit/cafeec41b15a13c38b10678580d4ed7a71d827e7))
+* **reviewer:** tell issues on one line apart across passes ([72f63cc](https://github.com/ZerNico/rook/commit/72f63cc2cd1c724ec8f35a63eca3c87c727114a4))
+* **reviewer:** treat a syntax error in a complete answer as a format problem ([3fee61f](https://github.com/ZerNico/rook/commit/3fee61f7a4b33182b920926e7c5b421116f5849e))
+* **reviewer:** verify salvaged candidates when no group could be reviewed ([e936d64](https://github.com/ZerNico/rook/commit/e936d64f8d29fad375ad33036fb6122b2feaa5df))
+* wait out GitHub trouble before a write instead of failing replies ([f4821ad](https://github.com/ZerNico/rook/commit/f4821adcfae56cb380781b34a2e9d0f0a49e4b02))
+
 ## [0.9.0](https://github.com/ZerNico/rook/compare/v0.8.0...v0.9.0) (2026-12-17)
 
 
