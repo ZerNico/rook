@@ -49,6 +49,42 @@ export function sizePass(
   return budget
 }
 
+/** Each growth of an incomplete review raises its adaptive limits by this factor. */
+export const GROWTH_FACTOR = 1.5
+
+const STOP_KEY: Partial<Record<ReviewStopCode, AdaptiveKey>> = {
+  tokens: 'maxTokens',
+  requests: 'maxRequests',
+  tools: 'maxToolCalls',
+  time: 'wallSeconds',
+}
+
+/**
+ * The next size of a pass that is still finding code to review: every adaptive limit raised by
+ * GROWTH_FACTOR, never past `ceiling` (the operator, chain and repository limits sizing started
+ * from). Undefined when the limit that stopped work, or every adaptive limit, is already there.
+ */
+export const growBudget = (
+  budget: Budget,
+  ceiling: Budget,
+  keys: ReadonlyArray<AdaptiveKey>,
+  stop?: ReviewStopCode,
+): Budget | undefined => {
+  const limiting = stop === undefined ? undefined : STOP_KEY[stop]
+  if (stop !== undefined && (limiting === undefined || !keys.includes(limiting))) {
+    return undefined
+  }
+  const next = { ...budget }
+  for (const key of keys) {
+    next[key] = Math.min(
+      ceiling[key],
+      Math.max(budget[key], Math.ceil(budget[key] * GROWTH_FACTOR)),
+    )
+  }
+  const grew = limiting ? next[limiting] > budget[limiting] : keys.some((k) => next[k] > budget[k])
+  return grew ? next : undefined
+}
+
 /** Tool rounds a group is planned to need when sizing the default budget. */
 export const ROUNDS_PER_GROUP = 6
 

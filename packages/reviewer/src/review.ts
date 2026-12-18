@@ -30,6 +30,7 @@ import {
   sameCandidate,
   selectCandidates,
   sentence,
+  stillProgressing,
   summaryOf,
   walkthroughOf,
 } from './assemble'
@@ -112,6 +113,7 @@ import {
   adaptivePool,
   adaptiveKeys,
   admissionTokens,
+  growBudget,
   higher,
   sizePass,
   standardPass,
@@ -1010,8 +1012,21 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
         diagnostics: diagnosticsOf(run),
       } satisfies ReviewResult
     }
-    const remainingMs = budget.wallSeconds * 1000 - (Date.now() - startedAt)
-    return yield* inference(snap, run, input, options, skipped, coverageComplete, startedAt).pipe(
+    // A pass that keeps finding code may grow its clock up to the ceiling sizing started from.
+    const wallCeiling = keys.includes('wallSeconds')
+      ? snap.policy.budget.wallSeconds
+      : budget.wallSeconds
+    const remainingMs = wallCeiling * 1000 - (Date.now() - startedAt)
+    return yield* inference(
+      snap,
+      run,
+      input,
+      options,
+      skipped,
+      coverageComplete,
+      startedAt,
+      keys,
+    ).pipe(
       withModel(input.model),
       Effect.timeoutOrElse({
         duration: Math.max(1, remainingMs),
@@ -1084,6 +1099,7 @@ const inference = (
   skipped: ReviewResult['skipped'],
   coverageComplete: boolean,
   startedAt: number,
+  keys: ReadonlyArray<AdaptiveKey> = [],
 ) =>
   Effect.gen(function* () {
     setStage(run, 'investigation')
@@ -1122,7 +1138,7 @@ const inference = (
     }
     const maxTurns = options.maxInvestigationTurns ?? 16
     const maxVerifyTurns = options.maxVerificationTurns ?? 6
-    const wallMs = budget.wallSeconds * 1000
+    let wallMs = budget.wallSeconds * 1000
     const hard = hardCeiling(budget, startedAt)
     const systemTokens = estimateText(investigatorSystem(ctx))
     // Verifier input: the anchored diff plus exact excerpts, both bounded.
@@ -1164,7 +1180,28 @@ const inference = (
       tokensToBytes(Math.min(1024, Math.floor(outlineTarget * 0.1))),
     )
     const { perCandidate: perCandidateTokens, pool: investigationPool } = poolWith(outline)
-    const investigationHardDeadline = startedAt + wallMs * INVESTIGATION_HARD_TIME
+    let investigationHardDeadline = startedAt + wallMs * INVESTIGATION_HARD_TIME
+    /**
+     * Raise this pass's adaptive limits one step toward the ceiling sizing started from, when the
+     * limit that stopped work can still grow. Every reserve is computed from the new limits, and
+     * the investigation pool never shrinks.
+     */
+    const grow = (stop?: ReviewStopCode) => {
+      const next = growBudget(budget, original.policy.budget, keys, stop)
+      if (!next) {
+        return false
+      }
+      Object.assign(budget, next)
+      wallMs = budget.wallSeconds * 1000
+      Object.assign(hard, hardCeiling(budget, startedAt))
+      Object.assign(investigationPool, higher(investigationPool, poolWith(outline).pool))
+      investigationHardDeadline = startedAt + wallMs * INVESTIGATION_HARD_TIME
+      run.progress({
+        phase: 'investigating',
+        message: `The review is still finding code to check, so this pass may now use up to ${tokenCount(budget.maxTokens)} tokens, ${budget.maxRequests} requests and ${budget.maxToolCalls} tool calls`,
+      })
+      return true
+    }
     if (!coverageComplete) {
       noteStop(run, 'coverage')
     }
@@ -1309,6 +1346,7 @@ const inference = (
       failed.push(f)
       noteStop(run, f.code)
     }
+    const progressing = () => stillProgressing(done.at(-1))
     const promptOf = (part: Part) =>
       part.whole ? wholeTokens : overhead + Math.ceil(part.bytes / BYTES_PER_TOKEN)
     /**
@@ -1483,6 +1521,11 @@ const inference = (
             })
             continue
           }
+        }
+        // A pass that is still making progress may grow toward its ceiling instead of stopping.
+        if (code && progressing() && grow(code)) {
+          queue.unshift(part)
+          continue
         }
         if (code) {
           if (done.length === 0 && failed.length === 0) {
@@ -1687,7 +1730,8 @@ const inference = (
     ) {
       yield* recoverGaps(e, snap, done, failed, {
         hard,
-        deadline: investigationHardDeadline,
+        deadline: () => investigationHardDeadline,
+        grow: (code) => progressing() && grow(code),
         perCandidateTokens,
         assessmentTokens,
         title: input.title,
@@ -2240,7 +2284,10 @@ const recoverGaps = (
   failed: Array<PartFailure>,
   opts: {
     hard: Ceiling
-    deadline: number
+    /** Read on each use: a growing pass moves it. */
+    deadline: () => number
+    /** Grow the pass when the limit named by the code stopped a second look that still helps. */
+    grow?: (code: ReviewStopCode) => boolean
     perCandidateTokens: number
     assessmentTokens: number
     title?: string
@@ -2257,29 +2304,50 @@ const recoverGaps = (
     const batches = recoveryBatches(done, failed, Math.min(opts.partBytes, 36_000), opts.entryCap)
     // Retain room for two expected candidates and synthesis. Each batch also
     // reserves for all candidates actually known, including those recovered.
-    const requestLimit = Math.min(
-      run.requests + Math.ceil(hard.requests * 0.5),
-      Math.max(
-        Math.floor(hard.requests * INVESTIGATION_SHARE),
-        hard.requests - EXPECTED_CANDIDATES * VERIFY_REQUESTS - 2,
-      ),
-    )
+    const startRequests = run.requests
+    const requestLimit = () =>
+      Math.min(
+        startRequests + Math.ceil(hard.requests * 0.5),
+        Math.max(
+          Math.floor(hard.requests * INVESTIGATION_SHARE),
+          hard.requests - EXPECTED_CANDIDATES * VERIFY_REQUESTS - 2,
+        ),
+      )
     const planned = done.length + failed.length
     const seedBytes = Math.min(SEED_BYTES, tokensToBytes(Math.floor(ctx.initialTarget * 0.1)))
     let consecutiveErrors = 0
     for (const [index, batch] of batches.entries()) {
       const candidates = done.reduce((sum, d) => sum + d.final.candidates.length, 0)
       const reserve = verificationReserve(run.budget, candidates + 1, perCandidateTokens)
-      const ceiling = lower(reserveUnder(hard, reserve), {
-        ...hard,
-        requests: requestLimit,
-        deadline: opts.deadline,
-      })
-      const now = usageNow(run)
-      const left = leftUnder(ceiling, now)
-      if (left.requests < 2 || left.toolCalls < 1 || left.ms <= 2 * e.requestMs || hardStop(run)) {
+      const ceilingNow = () =>
+        lower(reserveUnder(hard, reserve), {
+          ...hard,
+          requests: requestLimit(),
+          deadline: opts.deadline(),
+        })
+      const shortOf = (c: Ceiling): ReviewStopCode | undefined => {
+        const l = leftUnder(c, usageNow(run))
+        return (
+          hardStop(run) ??
+          (l.requests < 2
+            ? 'requests'
+            : l.toolCalls < 1
+              ? 'tools'
+              : l.ms <= 2 * e.requestMs
+                ? 'time'
+                : undefined)
+        )
+      }
+      let short = shortOf(ceilingNow())
+      while (short && opts.grow?.(short)) {
+        short = shortOf(ceilingNow())
+      }
+      if (short) {
         break
       }
+      let ceiling = ceilingNow()
+      const now = usageNow(run)
+      let left = leftUnder(ceiling, now)
       const { target } = batch
       const retry = target.failure?.retry
       // Read what each open entry said it needs before spending a conversation on it. A need
@@ -2352,6 +2420,10 @@ const recoverGaps = (
         estimateText(investigatorSystem(ctx) + ASSESSMENT_RULE + prompt + budgetSection(2, 9999)) +
         40
       const cost = costsOf(e, size, assessmentTokens)
+      while (left.tokens < cost.round + cost.final && opts.grow?.('tokens')) {
+        ceiling = ceilingNow()
+        left = leftUnder(ceiling, now)
+      }
       if (
         size + Math.max(TOOL_TOKENS, assessmentTokens) > ctx.inputLimit ||
         left.tokens < cost.round + cost.final
@@ -2383,8 +2455,8 @@ const recoverGaps = (
         const held = verificationReserve(run.budget, candidates + found + 1, perCandidateTokens)
         const c = lower(reserveUnder(hard, held), {
           ...hard,
-          requests: requestLimit,
-          deadline: opts.deadline,
+          requests: requestLimit(),
+          deadline: opts.deadline(),
         })
         return {
           requests: c.requests - 2 * rest,

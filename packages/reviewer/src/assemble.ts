@@ -73,6 +73,27 @@ export function fileProgress(files: ReadonlyArray<FileDiff>) {
   }
 }
 
+/**
+ * Whether the last finished conversation still moved the review forward: it completed, or it
+ * checked some entries or reported candidates before it stopped. A conversation that stopped
+ * because a round found nothing new, or whose answer was unusable, did not.
+ */
+export const stillProgressing = (
+  last:
+    | {
+        stopped: ReviewStopCode | undefined
+        cause?: ReviewStopCode
+        checked?: ReadonlySet<number>
+        final: { candidates: ReadonlyArray<unknown> }
+      }
+    | undefined,
+) =>
+  last !== undefined &&
+  last.cause !== 'no-progress' &&
+  last.stopped !== 'no-progress' &&
+  last.stopped !== 'invalid-output' &&
+  (!last.stopped || (last.checked?.size ?? 0) > 0 || last.final.candidates.length > 0)
+
 /** Paths whose changes are mostly text, data, tests or generated output rather than logic. */
 const MECHANICAL =
   /(?:^|\/)(?:docs?|tests?|__tests__|spec|fixtures?|testdata|vendor|generated)\/|\.(?:md|mdx|rst|txt|json|jsonc|lock|snap|svg|csv|ya?ml|toml|ini|xml|html?)$|(?:^|[./_-])(?:test|spec)\.[a-z]+$|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.sum|Cargo\.lock)$/i

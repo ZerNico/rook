@@ -1,12 +1,12 @@
 // Offline regressions for how Rook proposes and verifies candidates: what the investigator is
 // asked for, how much it may propose and verify, and what the verifier sees.
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ChatRequest } from '../../../evals/scripted-provider'
+import type { ChatRequest, Script } from '../../../evals/scripted-provider'
 import { limitRanges } from '@rook/core'
 import { reviewWith, runEffect, verifyClaims } from '../src/index'
-import { newLogicLines, SUBSTANTIAL_LOGIC } from '../src/assemble'
+import { newLogicLines, stillProgressing, SUBSTANTIAL_LOGIC } from '../src/assemble'
 import { defaultBudget } from '../src/policy'
-import { EXPECTED_CANDIDATES } from '../src/schedule'
+import { EXPECTED_CANDIDATES, GROWTH_FACTOR, growBudget } from '../src/schedule'
 import {
   ASSESS_PART,
   ASSESSMENT_RULE,
@@ -352,5 +352,108 @@ describe('reading rounds', () => {
     expect(notes.length).toBeGreaterThan(0)
     expect(Math.max(...code)).toBe(3)
     expect(Math.max(...notes)).toBeLessThanOrEqual(2)
+  })
+})
+
+/** Reports a fixed, large usage for every request, so a pass runs out of its sized tokens. */
+const costly =
+  (script: Script, tokens: number): Script =>
+  async (req, i) => {
+    const reply = await script(req, i)
+    return typeof reply === 'object' && ('content' in reply || 'toolCalls' in reply)
+      ? { ...reply, usage: { prompt_tokens: tokens, completion_tokens: 200 } }
+      : reply
+  }
+
+const twelveModules = () =>
+  makeRepo({
+    base: { 'README.md': 'x\n' },
+    changes: [
+      Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [
+          `src/mod${i}.ts`,
+          Array.from(
+            { length: 30 },
+            (_, j) => `export const value_${i}_${j} = ${j} // filler`,
+          ).join('\n') + '\n',
+        ]),
+      ),
+    ],
+  })
+
+const SMALL_WINDOW = { contextWindowTokens: 8192, maxOutputTokens: 1024 }
+
+const final = (n: number) => ({ candidates: Array.from({ length: n }) })
+
+describe('budget growth', () => {
+  it('grows every adaptive limit one step, only up to the ceiling', () => {
+    const budget = {
+      ...defaultBudget,
+      maxTokens: 600_000,
+      maxRequests: 60,
+      maxToolCalls: 80,
+      wallSeconds: 600,
+    }
+    const next = growBudget(budget, defaultBudget, ['maxTokens', 'maxRequests'], 'tokens')
+    expect(next).toMatchObject({
+      maxTokens: 600_000 * GROWTH_FACTOR,
+      maxRequests: 90,
+      maxToolCalls: 80,
+    })
+    // The limit that stopped work is not adaptive, or already at its ceiling.
+    expect(growBudget(budget, defaultBudget, ['maxRequests'], 'tokens')).toBeUndefined()
+    const full = { ...budget, maxTokens: defaultBudget.maxTokens }
+    expect(growBudget(full, defaultBudget, ['maxTokens', 'maxRequests'], 'tokens')).toBeUndefined()
+    expect(growBudget(full, defaultBudget, ['maxTokens'])).toBeUndefined()
+    expect(
+      growBudget({ ...budget, maxTokens: 3_000_000 }, defaultBudget, ['maxTokens'])?.maxTokens,
+    ).toBe(defaultBudget.maxTokens)
+  })
+
+  it('lets a pass that keeps finishing groups grow past its sized share', async () => {
+    const repo = twelveModules()
+    const messages: Array<string> = []
+    const provider = await startScriptedProvider(costly(planned({}), 150_000))
+    cleanup.push(() => provider.close(), repo.cleanup)
+    const model = { baseUrl: provider.baseUrl, model: 'scripted', ...SMALL_WINDOW }
+    const input = { cwd: repo.dir, base: 'main', head: 'feature', model }
+    const grown = await runEffect(
+      reviewWith({ ...input, onProgress: (p) => messages.push(p.message) }),
+    )
+    expect(messages.some((m) => m.includes('still finding code to check'))).toBe(true)
+    expect(grown.coverage?.groupsCompleted).toBe(grown.coverage?.groupsPlanned)
+    expect(grown.complete).toBe(true)
+    const used = (grown.usage.inputTokens ?? 0) + (grown.usage.outputTokens ?? 0)
+    expect(used).toBeGreaterThan(600_000)
+    expect(used).toBeLessThanOrEqual(defaultBudget.maxTokens)
+    // An explicit token limit is the operator's, so the same review stops near it instead.
+    const kept: Array<string> = []
+    const fixed = await runEffect(
+      reviewWith(
+        { ...input, onProgress: (p) => kept.push(p.message) },
+        { budget: { maxTokens: 600_000 } },
+      ),
+    )
+    expect(fixed.complete).toBe(false)
+    expect(kept.some((m) => m.includes('still finding code to check'))).toBe(false)
+  })
+
+  it('counts a conversation as progress only when it moved the review forward', () => {
+    expect(stillProgressing(undefined)).toBe(false)
+    expect(stillProgressing({ stopped: undefined, final: final(0) })).toBe(true)
+    expect(
+      stillProgressing({ stopped: 'needs-context', checked: new Set([1]), final: final(0) }),
+    ).toBe(true)
+    expect(stillProgressing({ stopped: 'tokens', checked: new Set(), final: final(1) })).toBe(true)
+    expect(stillProgressing({ stopped: 'tokens', checked: new Set(), final: final(0) })).toBe(false)
+    expect(
+      stillProgressing({
+        stopped: 'needs-context',
+        cause: 'no-progress',
+        checked: new Set([1]),
+        final: final(2),
+      }),
+    ).toBe(false)
+    expect(stillProgressing({ stopped: 'invalid-output', final: final(1) })).toBe(false)
   })
 })
