@@ -11,7 +11,15 @@ import { categories, dataset, HELD_OUT_COUNT, problems, SPLIT_SEED, splitIds } f
 import { anchorLine, claimOf, decoys, summarizeOracle } from './oracle'
 import type { OracleRow } from './oracle'
 import { makeJudge } from './judge'
-import { diffSections, hunkRanges, nearbyDiff, nextCeiling, reviewCase, TOKEN_STOP } from './run'
+import {
+  descriptionAt,
+  diffSections,
+  hunkRanges,
+  nearbyDiff,
+  nextCeiling,
+  reviewCase,
+  TOKEN_STOP,
+} from './run'
 import type { CaseRun, Judge, RookFinding } from './score'
 import {
   candidatePairs,
@@ -537,5 +545,18 @@ describe('verifier oracle', () => {
     expect(s.notConfirmedRate).toBe(0.667)
     expect(s.falseConfirmRate).toBe(0.5)
     expect(s.tokens).toBe(66)
+  })
+})
+
+describe('description at review time', () => {
+  it('uses the last edit made by then, else the current body', () => {
+    const edits = [
+      { editedAt: '2026-11-19T08:00:00Z', text: 'second' },
+      { editedAt: '2026-11-18T11:00:00Z', text: 'first' },
+      { editedAt: '2026-11-20T08:00:00Z', text: 'third' },
+    ]
+    expect(descriptionAt('now', edits, '2026-11-19T09:00:00Z')).toBe('second')
+    expect(descriptionAt('now', edits, '2026-11-17T00:00:00Z')).toBe('first')
+    expect(descriptionAt('now', [], '2026-11-19T09:00:00Z')).toBe('now')
   })
 })

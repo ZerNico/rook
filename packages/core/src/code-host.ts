@@ -208,6 +208,15 @@ export interface CodeHost<Connection> {
   reviewConfig?(config: Connection, repo: Repository, baseSha: string): Promise<string | undefined>
   pulls(config: Connection, repo: Repository): Promise<Array<OpenPullRequest>>
   pullStatus(config: Connection, repo: Repository, number: number): Promise<PullStatus>
+  /**
+   * The current, untrusted pull request description, read when a review starts. The server passes
+   * it to the reviewer and never stores it or sends it to the browser.
+   */
+  pullDescription?(
+    config: Connection,
+    repo: Repository,
+    number: number,
+  ): Promise<string | undefined>
   withSnapshot<T>(
     config: Connection,
     repo: Repository,

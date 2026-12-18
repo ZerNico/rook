@@ -215,4 +215,13 @@ describe('live PR state', () => {
     ]
     expect(await api.pullStatus(CONFIG, REPO, 5)).not.toHaveProperty('authorId')
   })
+  it('reads the current description of one pull request for the reviewer', async () => {
+    const { api, fake } = setup()
+    fake.pulls = [pullPayload({ body: 'Adds a cache.' })]
+    expect(await api.pullDescription(CONFIG, REPO, 5)).toBe('Adds a cache.')
+    fake.pulls = [pullPayload({ body: null })]
+    expect(await api.pullDescription(CONFIG, REPO, 5)).toBeUndefined()
+    await expect(api.pullDescription(CONFIG, REPO, 0)).rejects.toThrow()
+    await expect(api.pullDescription(CONFIG, { ...REPO, id: '110' }, 5)).rejects.toThrow()
+  })
 })

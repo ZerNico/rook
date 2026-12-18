@@ -239,6 +239,8 @@ export const fakeEngines = (state: FakeState): Engines => ({
         await state.pullsImpl?.(r.id)
         return state.pulls
       },
+      pullDescription: async (_config, _repo, number) =>
+        state.pulls.find((item) => item.number === number)?.description,
       pullStatus: async (_config, _repo, number) => {
         const ended = state.ended?.get(number)
         if (ended) {

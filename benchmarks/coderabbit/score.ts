@@ -271,6 +271,8 @@ export interface CaseScore {
   pr: number
   language: string
   heldOut: boolean
+  /** One of the held-out cases added after the first run. */
+  fresh: boolean
   changedFiles: number
   state: CaseState
   error?: string
@@ -373,6 +375,7 @@ export async function scoreCase(
     pr: c.pr,
     language: c.language,
     heldOut: c.heldOut,
+    fresh: c.fresh === true,
     changedFiles: c.changedFiles,
     state: run?.state ?? 'not-run',
     ...(run?.error ? { error: run.error } : null),
@@ -515,7 +518,13 @@ export function summarize(cases: ReadonlyArray<CaseScore>) {
     incomplete: cases.filter((c) => c.state === 'incomplete').length,
     failed: cases.filter((c) => c.state === 'failed').length,
     notRun: cases.filter((c) => c.state === 'not-run').length,
-    recall: { overall: recallOf(cases), dev: recallOf(dev), heldOut: recallOf(held) },
+    recall: {
+      overall: recallOf(cases),
+      dev: recallOf(dev),
+      heldOut: recallOf(held),
+      heldOutOriginal: recallOf(held.filter((c) => !c.fresh)),
+      heldOutFresh: recallOf(held.filter((c) => c.fresh)),
+    },
     /** Recall over complete runs only, so incomplete runs do not hide behind the overall rate. */
     recallComplete: recallOf(cases.filter((c) => c.state === 'complete')),
     byCategory,

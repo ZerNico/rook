@@ -67,7 +67,7 @@ import type { ReviewGroup } from './planner'
 import type { ModelConfig } from './model'
 import { DEFAULT_SUMMARY_PLACEHOLDER, defaultBudget, exclusionReason } from './policy'
 import type { Budget, ReviewLearning } from './policy'
-import type { Candidate, EntryNeed } from './prompts'
+import type { Candidate, EntryNeed, PullText } from './prompts'
 import { dispositionsOf } from './disposition'
 import {
   ASSESS_PART,
@@ -94,6 +94,7 @@ import {
   extensionNote,
   groupPrompt,
   investigatorPrompt,
+  prDescription,
   roundsNote,
   synthesisPrompt,
   verifierPrompt,
@@ -140,6 +141,11 @@ export interface ReviewInput {
   base: string
   head: string
   title?: string
+  /**
+   * The pull request description, read when the run starts and never stored. Untrusted. Rook
+   * bounds and redacts it and shows it to investigation and synthesis only, as claims to check.
+   */
+  description?: string
   model: ModelConfig
   previous?: Array<Finding>
   /** Only scheduled reviews are subject to trusted automatic-review opt-outs. */
@@ -1136,6 +1142,8 @@ const inference = (
       timed: 0,
       growth: INITIAL_GROWTH,
     }
+    // Bounded and redacted once. Investigation and synthesis see it, verification never does.
+    const about: PullText = { title: input.title, description: prDescription(input.description) }
     const maxTurns = options.maxInvestigationTurns ?? 16
     const maxVerifyTurns = options.maxVerificationTurns ?? 6
     let wallMs = budget.wallSeconds * 1000
@@ -1220,7 +1228,7 @@ const inference = (
     // A later pass may have only one file left. Its consumers can still live
     // in the retired prefix. Include hints before measuring the whole prompt.
     const wholePrompt = [
-      investigatorPrompt(snap, input.title),
+      investigatorPrompt(snap, about),
       relationshipHints(links, snap.files, Math.min(2048, tokensToBytes(ctx.initialTarget * 0.05))),
     ]
       .filter(Boolean)
@@ -1265,7 +1273,7 @@ const inference = (
       responseOverhead +
       budgetTokens +
       estimateText(
-        groupPrompt(snap, input.title, { index: 999, total: 999, files, inventory: '' }, outline),
+        groupPrompt(snap, about, { index: 999, total: 999, files, inventory: '' }, outline),
       )
     const overhead = buckets.reduce((max, files) => Math.max(max, groupCost(files)), 0)
     // Largest inventory the window allows, then what the token share allows. A part normally gets a
@@ -1599,7 +1607,7 @@ const inference = (
         ? wholePrompt
         : groupPrompt(
             snap,
-            input.title,
+            about,
             { index, total: planned, files: part.files, inventory: part.inventory },
             // A gateway can enforce a much smaller window than advertised.
             // Trim only the optional map, not trusted guidance or changed lines.
@@ -1734,7 +1742,7 @@ const inference = (
         grow: (code) => progressing() && grow(code),
         perCandidateTokens,
         assessmentTokens,
-        title: input.title,
+        about,
         outline,
         entryCap,
         partBytes,
@@ -1803,7 +1811,7 @@ const inference = (
       const prior = contracts?.prior ?? []
       const prompt = synthesisPrompt(
         snap,
-        input.title,
+        about,
         outline,
         done.map((d, i) => ({
           index: i + 1,
@@ -2290,7 +2298,7 @@ const recoverGaps = (
     grow?: (code: ReviewStopCode) => boolean
     perCandidateTokens: number
     assessmentTokens: number
-    title?: string
+    about: PullText
     outline: string
     entryCap: number
     partBytes: number
@@ -2406,7 +2414,7 @@ const recoverGaps = (
               : 'Focus on the remaining entries. Trace missing context using narrow reads and check the callers.'
       const prompt = groupPrompt(
         snap,
-        opts.title,
+        opts.about,
         { index: index + 1, total: batches.length, files, inventory: renderInventory(files, []) },
         [
           `## Focused follow-up (trusted, from Rook)\n${instruction} Only the numbered entries below need assessment.`,

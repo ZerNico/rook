@@ -6,6 +6,8 @@ Suppose a function now returns `null` when it can't find a user. To see whether 
 
 Rook pins the target branch and the pull request to specific commits. It reviews the diff from their common ancestor to the pull request commit. The target branch is the trusted base for repository instructions. A pull request can't change the rules for its own review.
 
+The model also reads the pull request description, read again when the review starts and cut to about 2,000 characters. It treats it as the author's claims about what the change should do and checks the code against each one. The description never changes the rules or excuses a defect. The verifier doesn't see it, and Rook doesn't store it.
+
 [Path filters and exclusions](coderabbit-config.md#review-scope-and-instructions) apply to diffs, file reads and searches. If either name of a renamed file is excluded, the model can't read it under either name.
 
 ## How Rook investigates the change

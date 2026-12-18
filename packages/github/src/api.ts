@@ -8,7 +8,7 @@ import { publish } from './publish'
 import { publication } from './render'
 import { comment } from './replies'
 import { findingThreads, replyInThread, resolveThread } from './threads'
-import { connect, pulls, pullStatus, repositories } from './repos'
+import { connect, pullDescription, pulls, pullStatus, repositories } from './repos'
 import { reviewConfig } from './review-config'
 import { withSnapshot } from './snapshot'
 import { completeRegistration, configureWebhook, verifyWebhook } from './webhook'
@@ -23,6 +23,7 @@ export type GitHubApi = CodeHost<AppConfig> &
       | 'verifyWebhook'
       | 'completeRegistration'
       | 'comment'
+      | 'pullDescription'
       | 'findingThreads'
       | 'replyInThread'
       | 'resolveThread'
@@ -43,6 +44,7 @@ export function createGitHub(overrides: Partial<Deps> = {}): GitHubApi {
     reviewConfig: (config, repo, baseSha) => reviewConfig(ctx, config, repo, baseSha),
     pulls: (config, repo) => pulls(ctx, config, repo),
     pullStatus: (config, repo, number) => pullStatus(ctx, config, repo, number),
+    pullDescription: (config, repo, number) => pullDescription(ctx, config, repo, number),
     withSnapshot: (config, repo, pr, signal, run) =>
       withSnapshot(ctx, config, repo, pr, signal, run),
     publication,

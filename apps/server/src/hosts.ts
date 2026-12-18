@@ -115,6 +115,12 @@ export function defineHost<C>(
     reviewConfig: async (c, r, baseSha) => native.reviewConfig?.(config(c), local(c, r), baseSha),
     pulls: async (c, r) => (await native.pulls(config(c), local(c, r))).map(portrait),
     pullStatus: async (c, r, n) => portrait(await native.pullStatus(config(c), local(c, r), n)),
+    ...(native.pullDescription
+      ? {
+          pullDescription: (c: HostConfig, r: Repository, n: number) =>
+            native.pullDescription?.(config(c), local(c, r), n) ?? Promise.resolve(undefined),
+        }
+      : null),
     withSnapshot: (c, r, pr, signal, run) =>
       native.withSnapshot(config(c), local(c, r), pr, signal, run),
     publication: (review, descriptionSummary) => native.publication(review, descriptionSummary),

@@ -1,6 +1,7 @@
 // Manual only. Review pinned public pull requests with Rook exactly as the server would, then score
 // the findings against CodeRabbit comments the authors addressed. The reviewer never sees the
-// answer key, the comments, the PR description or later commits. Fetched code is never executed.
+// answer key, the comments or later commits. With --descriptions it gets each PR description as it
+// read when CodeRabbit reviewed, as the server would at that time. Fetched code is never executed.
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -15,10 +16,12 @@ import {
 } from '../../packages/reviewer/src/index'
 import type { Budget, ModelConfig } from '../../packages/reviewer/src/index'
 import { prepare } from '../../packages/reviewer/src/snapshot'
+import { isJsonObject } from '../json'
+import type { Json, JsonObject } from '../json'
 import { loadModelConfig, redact } from '../model-config'
 import { isFetchError, withPublicCommits } from '../public-git'
 import type { BenchmarkCase } from './dataset'
-import { dataset, problems, SPLIT_SEED } from './dataset'
+import { dataset, FRESH_SEED, problems, SPLIT_SEED } from './dataset'
 import { makeJudge } from './judge'
 import type { CaseRun, Excerpt } from './score'
 import { excerptKey, scoreCase, summarize } from './score'
@@ -137,8 +140,32 @@ const excerptsFor = (
   return out
 }
 
+/** One version of a PR description from GitHub's edit history. */
+export interface DescriptionEdit {
+  editedAt: string
+  text: string
+}
+
+/**
+ * The description as it read at `at`: the last edit made by then. Without history the current
+ * body is the only version. When every edit is later, the earliest one is the closest to `at`.
+ */
+export const descriptionAt = (
+  body: string,
+  edits: ReadonlyArray<DescriptionEdit>,
+  at: string,
+): string => {
+  if (!edits.length) {
+    return body
+  }
+  const sorted = [...edits].sort((a, b) => a.editedAt.localeCompare(b.editedAt))
+  return (sorted.findLast((e) => e.editedAt <= at) ?? sorted[0]).text
+}
+
 export interface ReviewOptions {
   model: ModelConfig
+  /** The PR description as it read at the reviewed head, untrusted. */
+  description?: string
   /** Token ceiling for this case, the default unless the run is near its hard stop. */
   maxTokens?: number
   signal?: AbortSignal
@@ -197,6 +224,7 @@ export async function reviewCase(
           base: c.base,
           head: c.head,
           title: c.title,
+          ...(options.description ? { description: options.description } : null),
           model: options.model,
           onProgress: (p) => {
             if (p.tool && p.path) {
@@ -311,7 +339,9 @@ const select = (args: ReadonlyArray<string>) => {
     (c) =>
       (!ids.length || ids.includes(c.id)) &&
       (!args.includes('--dev') || !c.heldOut) &&
-      (!args.includes('--held-out') || c.heldOut),
+      (!args.includes('--held-out') || c.heldOut) &&
+      (!args.includes('--fresh') || c.fresh === true) &&
+      (!args.includes('--original') || !c.fresh),
   )
 }
 
@@ -365,21 +395,111 @@ async function preflight(cases: ReadonlyArray<BenchmarkCase>) {
   }
 }
 
-async function review(cases: ReadonlyArray<BenchmarkCase>, model: ModelConfig, rawFile: string) {
+/** A read-only GitHub API call through the authenticated GitHub CLI. */
+const gh = (...args: Array<string>): JsonObject => {
+  const value: unknown = JSON.parse(
+    execFileSync('gh', ['api', ...args], {
+      encoding: 'utf8',
+      maxBuffer: 64 << 20,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }),
+  )
+  return isJsonObject(value) ? value : {}
+}
+
+/** `value.a.b...`, or undefined when a step is not an object. */
+const pathIn = (value: Json | undefined, ...keys: Array<string>): Json | undefined =>
+  keys.reduce<Json | undefined>((v, k) => (isJsonObject(v) ? v[k] : undefined), value)
+
+const descriptionsQuery = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    body userContentEdits(first: 100) { nodes { editedAt diff } } } } }`
+
+/**
+ * Read-only, through the GitHub CLI: each PR description as it read when CodeRabbit made its first
+ * answer-key comment. Written to a private file outside the repository, never checked in.
+ */
+async function descriptions(cases: ReadonlyArray<BenchmarkCase>, outFile: string) {
+  const out: Record<string, { at: string; text: string }> = {}
+  for (const c of cases) {
+    const [owner, name] = c.repo.split('/')
+    const comment = gh(`repos/${c.repo}/pulls/comments/${c.answers[0]?.id ?? ''}`)
+    const at = typeof comment.created_at === 'string' ? comment.created_at : ''
+    const data = gh(
+      'graphql',
+      '-f',
+      `query=${descriptionsQuery}`,
+      '-f',
+      `owner=${owner}`,
+      '-f',
+      `name=${name}`,
+      '-F',
+      `number=${c.pr}`,
+    )
+    const pull = pathIn(data, 'data', 'repository', 'pullRequest')
+    if (!at || !isJsonObject(pull)) {
+      log(`${c.id}: description unavailable`)
+      continue
+    }
+    const nodes = pathIn(pull, 'userContentEdits', 'nodes')
+    const edits = (Array.isArray(nodes) ? nodes : []).flatMap((n: Json) =>
+      isJsonObject(n) && typeof n.editedAt === 'string' && typeof n.diff === 'string'
+        ? [{ editedAt: n.editedAt, text: n.diff }]
+        : [],
+    )
+    out[c.id] = {
+      at,
+      text: descriptionAt(typeof pull.body === 'string' ? pull.body : '', edits, at),
+    }
+    log(`${c.id}: ${edits.length} edits, ${out[c.id].text.length} characters`)
+  }
+  await writeFile(outFile, `${JSON.stringify({ version: 1, descriptions: out }, null, 1)}\n`)
+}
+
+const readDescriptions = async (file: string | undefined): Promise<Record<string, string>> => {
+  if (!file) {
+    return {}
+  }
+  const value: unknown = JSON.parse(await readFile(file, 'utf8'))
+  const map = isJsonObject(value) ? pathIn(value, 'descriptions') : undefined
+  return Object.fromEntries(
+    Object.entries(isJsonObject(map) ? map : {}).flatMap(([id, d]) => {
+      const text = pathIn(d, 'text')
+      return typeof text === 'string' ? [[id, text]] : []
+    }),
+  )
+}
+
+async function review(
+  cases: ReadonlyArray<BenchmarkCase>,
+  model: ModelConfig,
+  rawFile: string,
+  texts: Record<string, string>,
+  parallel: number,
+) {
   // The server records what the endpoint reports about the model when a provider is tested.
   const detected = await discoverModelLimits(globalThis.fetch, model)
   const configured: ModelConfig = detected ? { ...model, detectedLimits: detected } : model
   const raw = await readRaw(rawFile)
-  for (const c of cases) {
+  const queue = [...cases]
+  const worker = async () => {
+    for (let c = queue.shift(); c; c = queue.shift()) {
+      await reviewOne(c)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, parallel) }, worker))
+
+  async function reviewOne(c: BenchmarkCase) {
     if (raw.runs.some((r) => r.id === c.id && r.state !== 'failed')) {
       log(`${c.id}: already reviewed, skipped`)
-      continue
+      return
     }
     const maxTokens = nextCeiling(reportedTokens(raw.runs))
     if (maxTokens === undefined) {
-      log(`Hard stop: ${reportedTokens(raw.runs)} reported tokens. Remaining cases not run.`)
-      break
+      log(`Hard stop: ${reportedTokens(raw.runs)} reported tokens. ${c.id} not run.`)
+      return
     }
+    const description = texts[c.id]
     const fetchStarted = Date.now()
     let run: CaseRun
     try {
@@ -387,7 +507,14 @@ async function review(cases: ReadonlyArray<BenchmarkCase>, model: ModelConfig, r
         { repo: c.repo, commits: [c.head, c.base], depth: FETCH_DEPTH },
         async (cwd) => {
           const fetchMs = Date.now() - fetchStarted
-          return { ...(await reviewCase(cwd, c, { model: configured, maxTokens })), fetchMs }
+          return {
+            ...(await reviewCase(cwd, c, {
+              model: configured,
+              maxTokens,
+              ...(description ? { description } : null),
+            })),
+            fetchMs,
+          }
         },
       )
     } catch (error) {
@@ -395,7 +522,7 @@ async function review(cases: ReadonlyArray<BenchmarkCase>, model: ModelConfig, r
         `${c.id}: ${isFetchError(error) ? 'Git fetch' : 'Preparation'} failed (${classifyError(error)})`,
       )
       process.exitCode = 1
-      continue
+      return
     }
     raw.runs = [...raw.runs.filter((r) => r.id !== c.id), run]
     await writeFile(rawFile, redact(JSON.stringify(raw, null, 1), model))
@@ -406,7 +533,13 @@ async function review(cases: ReadonlyArray<BenchmarkCase>, model: ModelConfig, r
   }
 }
 
-async function score(model: ModelConfig, rawFile: string, reportFile: string, force: boolean) {
+async function score(
+  model: ModelConfig,
+  rawFile: string,
+  reportFile: string,
+  force: boolean,
+  selected: ReadonlyArray<BenchmarkCase>,
+) {
   if (existsSync(reportFile) && !force) {
     throw new Error('The report file exists. Pass --force to replace it.')
   }
@@ -428,7 +561,7 @@ async function score(model: ModelConfig, rawFile: string, reportFile: string, fo
     return f()
   }
   const cases = []
-  for (const c of dataset) {
+  for (const c of selected) {
     cases.push(
       await scoreCase(
         c,
@@ -443,9 +576,10 @@ async function score(model: ModelConfig, rawFile: string, reportFile: string, fo
     schema: 1,
     generated: new Date().toISOString().slice(0, 10),
     dataset: {
-      cases: dataset.length,
-      answers: dataset.reduce((n, c) => n + c.answers.length, 0),
+      cases: selected.length,
+      answers: selected.reduce((n, c) => n + c.answers.length, 0),
       splitSeed: SPLIT_SEED,
+      freshSeed: FRESH_SEED,
     },
     limits: serverBudget(),
     tokenStop: TOKEN_STOP,
@@ -462,10 +596,15 @@ async function main() {
   if (issues.length) {
     throw new Error(`Invalid dataset: ${issues.join('; ')}`)
   }
-  const values = new Set(['--config', '--raw', '--report'].flatMap((n) => [n, flag(args, n)]))
+  const named = ['--config', '--raw', '--report', '--descriptions', '--out', '--parallel']
+  const values = new Set(named.flatMap((n) => [n, flag(args, n)]))
   const rest = args.filter((a) => !values.has(a))
   if (command === 'preflight') {
     return preflight(select(rest))
+  }
+  const outFile = flag(args, '--out')
+  if (command === 'descriptions' && outFile) {
+    return descriptions(select(rest), outFile)
   }
   const rawFile = flag(args, '--raw')
   if (!rawFile) {
@@ -473,14 +612,16 @@ async function main() {
   }
   const model = await loadModelConfig(flag(args, '--config'))
   if (command === 'review') {
-    return review(select(rest), model, rawFile)
+    const parallel = Math.min(4, Number(flag(args, '--parallel') ?? 1) || 1)
+    const texts = await readDescriptions(flag(args, '--descriptions'))
+    return review(select(rest), model, rawFile, texts, parallel)
   }
   const reportFile = flag(args, '--report')
   if (command === 'score' && reportFile) {
-    return score(model, rawFile, reportFile, args.includes('--force'))
+    return score(model, rawFile, reportFile, args.includes('--force'), select(rest))
   }
   throw new Error(
-    'Usage: run.ts preflight | review --raw <file> | score --raw <file> --report <file>',
+    'Usage: run.ts preflight | descriptions --out <file> | review --raw <file> [--descriptions <file>] [--parallel n] | score --raw <file> --report <file>',
   )
 }
 

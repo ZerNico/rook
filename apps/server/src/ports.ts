@@ -32,6 +32,8 @@ export interface ReviewInput {
   base: string
   head: string
   title?: string
+  /** The current, untrusted PR description, read at run time and never stored. */
+  description?: string
   model: ModelConfig
   automatic?: boolean
   /** An explicit `review` request may reuse automatic history. Never `full review`. */

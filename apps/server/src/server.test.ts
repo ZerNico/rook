@@ -810,6 +810,35 @@ describe('automatic polling and publication', () => {
     expect(await numbers()).toEqual([5, 5, 6])
   })
 
+  it('gives the reviewer the current description at run time and never stores it', async () => {
+    const { dir, client, running, state, providerId } = await ready()
+    const marker = 'DESCRIPTION_MARKER says the cache stays bounded'
+    state.pulls = state.pulls.map((p) => (p.number === 5 ? { ...p, description: marker } : p))
+    const created = await client.post('/api/reviews', {
+      repositoryId: '101',
+      number: 5,
+      providerId,
+      headSha: sha(2),
+    })
+    expect(created.status).toBe(200)
+    await drain(running)
+    expect(state.reviews.at(-1)?.description).toBe(marker)
+    expect(
+      JSON.stringify((await client.get(`/api/reviews/${created.json.id}`)).json),
+    ).not.toContain('DESCRIPTION_MARKER')
+    expect(JSON.stringify((await client.get('/api/snapshot')).json)).not.toContain(
+      'DESCRIPTION_MARKER',
+    )
+    const db = new DatabaseSync(join(dir, 'rook.sqlite'), { readOnly: true })
+    cleanups.push(() => db.close())
+    const tables = db
+      .prepare("select name from sqlite_master where type = 'table'")
+      .all()
+      .map((t) => String(t.name))
+    const dump = JSON.stringify(tables.map((t) => db.prepare(`select * from "${t}"`).all()))
+    expect(dump).not.toContain('DESCRIPTION_MARKER')
+  })
+
   it('applies operator skip rules together with the repository lists, across restart', async () => {
     const { dir, client, running, state } = await ready()
     const path = '/api/repositories/101'

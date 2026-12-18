@@ -89,7 +89,7 @@ const MAX_ERROR = 500
 
 const uniqueTrimmed = (list: Array<string>) => [...new Set(list.map((item) => item.trim()))]
 
-/** The description only gates automatic reviews. Never store it or send it to the browser. */
+/** The description gates automatic reviews, and the reviewer gets it again at run time. Never store it or send it to the browser. */
 const withoutDescription = (pr: OpenPullRequest): PullRequest => {
   const { description: _description, ...rest } = pr
   return rest
@@ -1469,6 +1469,15 @@ export const makeRook = (deps: RookDeps) => {
         // A prior preview is not a published finding. Always re-evaluate the head;
         // only the publisher can suppress duplicates against actual GitHub threads.
         const pr = row.pr
+        // Read when the run starts and passed only to the reviewer. Never stored or sent to the
+        // browser. A failed read just means the review runs without it.
+        const description = config.driver.pullDescription
+          ? yield* Effect.tryPromise(
+              () =>
+                config.driver.pullDescription?.(config, repo, pr.number) ??
+                Promise.resolve(undefined),
+            ).pipe(Effect.orElseSucceed(() => undefined))
+          : undefined
         let context: { diff: string; policy: Array<string> } | undefined
         let pendingContext: typeof context
         const result = yield* Effect.tryPromise({
@@ -1486,6 +1495,7 @@ export const makeRook = (deps: RookDeps) => {
                     base: pr.baseSha,
                     head: pr.headSha,
                     title: pr.title,
+                    ...(description ? { description } : null),
                     model,
                     automatic: row.trigger === 'automatic',
                     reuseBaseline: row.trigger === 'command' && row.command === 'review',

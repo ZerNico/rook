@@ -231,6 +231,34 @@ export async function pulls(
   return out
 }
 
+/** The current description of one pull request, for the reviewer only. Never stored. */
+export async function pullDescription(
+  ctx: Context,
+  config: AppConfig,
+  repo: Repository,
+  number: number,
+): Promise<string | undefined> {
+  const checked = checkRepository(repo)
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new GitHubError('invalid_input', 'Invalid pull request number')
+  }
+  const response = await ctx
+    .session(config)
+    .client.get(
+      { kind: 'installation', installationId: checked.installationId },
+      'GET /repos/{owner}/{repo}/pulls/{pull_number}',
+      { owner: checked.owner, repo: checked.name, pull_number: number },
+      { cache: true },
+    )
+  const item = rec(response.data, 'pull request')
+  // The same identity checks as the status: the payload must be this repository's pull request.
+  if (pullFromPayload(item, checked.repositoryId, repo.fullName).number !== number) {
+    throw new GitHubError('invalid_response', 'Unexpected pull request')
+  }
+  // GitHub caps descriptions at 65,536 characters. The reviewer bounds it much further.
+  return typeof item.body === 'string' && item.body ? item.body.slice(0, 65_536) : undefined
+}
+
 /** The open list cannot tell a merge from a close. Read the PR itself, even
  * for historical reviews and repositories with automatic reviews off. */
 export async function pullStatus(
