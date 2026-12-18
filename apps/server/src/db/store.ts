@@ -1599,11 +1599,15 @@ export const makeStore = Effect.gen(function* () {
           return rows[0] ? toRepository(rows[0]) : undefined
         }),
       ),
-    /** `advance: false` keeps the comment cursor, so the next poll reads those comments again. */
-    markPolled: (repo: Repository, at: string, advance = true) =>
+    /** Commands always move on. `replies` moves the separate reply cursor after a complete look. */
+    markPolled: (repo: Repository, at: string, replies?: string) =>
       db
         .update(repositoriesTable)
-        .set({ lastPolledAt: at, ...(advance ? { commandsSince: at } : null) })
+        .set({
+          lastPolledAt: at,
+          commandsSince: at,
+          ...(replies ? { repliesCursor: replies } : null),
+        })
         .where(
           and(
             eq(repositoriesTable.id, repo.id),

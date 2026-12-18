@@ -112,6 +112,8 @@ export const repositories = sqliteTable('repositories', {
   replyInThreads: integer('reply_in_threads', { mode: 'boolean' }).notNull().default(true),
   /** Replies from before this time never get an answer. Set whenever answering starts. */
   repliesSince: text('replies_since'),
+  /** Where the last complete look at replies in review threads ended. Separate from commands. */
+  repliesCursor: text('replies_cursor'),
   /** New learnings wait for approval in Rook before reviews use them. */
   approveLearnings: integer('approve_learnings', { mode: 'boolean' }).notNull().default(false),
 })

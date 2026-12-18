@@ -246,7 +246,15 @@ export class FakeGitHub implements Transport {
       case 'GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews':
         return this.page(this.reviews, params)
       case 'GET /repos/{owner}/{repo}/pulls/{pull_number}/comments':
-        return this.page(this.reviewComments, params)
+        // Comments that name their pull request only show up on that one.
+        return this.page(
+          this.reviewComments.filter(
+            (c) =>
+              typeof c.pull_request_url !== 'string' ||
+              c.pull_request_url.endsWith(`/pulls/${String(params.pull_number)}`),
+          ),
+          params,
+        )
       case 'GET /repos/{owner}/{repo}/pulls/comments':
         return this.etagged(call, this.page(this.reviewComments, params))
       case 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments':

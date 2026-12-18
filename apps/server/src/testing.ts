@@ -135,6 +135,10 @@ export interface FakeState {
   ) => Promise<WriteReceipt | undefined>
   /** People's replies in Rook's threads that the host reports as addressed to Rook. */
   replies: Array<ThreadReply>
+  /** The `since` of every reply lookup, in call order. */
+  replyLookups: Array<string>
+  /** Answer reply lookups with this instead, for failures and incomplete lists. */
+  repliesImpl?: (since: string) => Promise<{ replies: Array<ThreadReply>; complete: boolean }>
   /** Thread history per reply ID. Missing means a default question; null means deleted. */
   messages: Map<string, ThreadHistory | null>
   /** Every answer the reviewer was asked for, in call order. */
@@ -354,7 +358,12 @@ export const fakeEngines = (state: FakeState): Engines => ({
         thread.resolved = true
         return { status: 'sent', remoteId: thread.id }
       },
-      threadReplies: async () => state.replies,
+      threadReplies: async (_config, _repo, since) => {
+        state.replyLookups.push(since)
+        return state.repliesImpl
+          ? state.repliesImpl(since)
+          : { replies: state.replies, complete: true }
+      },
       threadMessages: async (_config, _repo, _number, _rootId, replyId) => {
         const known = state.messages.get(replyId)
         if (known === null) {
@@ -416,6 +425,7 @@ export const newState = (): FakeState => ({
   threads: [],
   threadWrites: [],
   replies: [],
+  replyLookups: [],
   messages: new Map(),
   answers: [],
   published: [],

@@ -2023,6 +2023,18 @@ export const makeRook = (deps: RookDeps) => {
       return true
     })
 
+  /** One warning per key until it recovers, so a stuck thread doesn't flood the log. */
+  const warned = new Set<string>()
+  const warnOnce = (key: string, message: string) => {
+    if (!warned.has(key)) {
+      if (warned.size >= 512) {
+        warned.clear()
+      }
+      warned.add(key)
+      log('warn', message)
+    }
+  }
+
   // `chat.auto_reply` from the trusted target, per base commit. A read failure means mentions only.
   const autoReply = new Map<string, boolean>()
   const answersUnmentioned = async (
@@ -2121,27 +2133,43 @@ export const makeRook = (deps: RookDeps) => {
         const startedAt = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString()
         const requests = await config.driver.commands(config, repo, since)
         const eligible = await eligiblePulls(config, repo, open)
-        // Answers in threads are optional work. A failure here never holds up reviews, it only
-        // keeps the cursor where it is so the next poll looks again.
+        // Answers in threads are optional work with their own cursor. A failure here never holds
+        // up commands or reviews. The reply cursor stays put so the next poll looks again.
         let replies: Array<ThreadReply> | undefined = []
+        let repliesDone = false
         if (repo.publish && repo.replyInThreads !== false && config.driver.threadReplies) {
           const floor = Date.now() - REPLY_LOOKBACK_MS
+          const cursor = row?.repliesCursor ?? row?.commandsSince
           const from = Math.max(
-            Date.parse(since) || floor,
+            (cursor && Date.parse(cursor)) || floor,
             row?.repliesSince ? Date.parse(row.repliesSince) || floor : floor,
             floor,
           )
           try {
-            replies = await config.driver.threadReplies(config, repo, new Date(from).toISOString())
+            const found = await config.driver.threadReplies(
+              config,
+              repo,
+              new Date(from).toISOString(),
+            )
+            replies = found.replies
+            repliesDone = found.complete
+            if (found.complete) {
+              warned.delete(`replies:${repo.id}`)
+            } else {
+              warnOnce(
+                `replies:${repo.id}`,
+                `Some review threads on ${repo.fullName} couldn’t be read. Rook will look again.`,
+              )
+            }
           } catch (error) {
             replies = undefined
-            log(
-              'warn',
+            warnOnce(
+              `replies:${repo.id}`,
               `Could not check replies in review threads on ${repo.fullName}: ${safeMessage(error, [config.credential])}`,
             )
           }
         }
-        return { open, eligible, requests, replies, startedAt }
+        return { open, eligible, requests, replies, repliesDone, startedAt }
       }).pipe(Effect.result)
       if (result._tag === 'Failure') {
         const count = (backoff?.count ?? 0) + 1
@@ -2156,7 +2184,7 @@ export const makeRook = (deps: RookDeps) => {
         return
       }
       failures.delete(repo.id)
-      const { open, eligible, requests, replies, startedAt } = result.success
+      const { open, eligible, requests, replies, repliesDone, startedAt } = result.success
       const activeHost = yield* q(store.hostConnection)
       if (!activeHost || connectionKey(activeHost) !== connectionKey(config)) {
         return
@@ -2184,7 +2212,7 @@ export const makeRook = (deps: RookDeps) => {
         })
       }
       yield* stopClosed(config, repo, open)
-      yield* q(store.markPolled(repo, startedAt, replies !== undefined))
+      yield* q(store.markPolled(repo, startedAt, repliesDone ? startedAt : undefined))
     })
 
   const pollOnce = Effect.gen(function* () {

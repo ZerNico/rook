@@ -182,10 +182,11 @@ export function defineHost<C>(
         if (!native.threadReplies) {
           throw new Error('Threads are not supported')
         }
-        return (await native.threadReplies(config(c), local(c, r), since)).map((reply) => ({
-          ...reply,
-          id: prefix(c) + reply.id,
-        }))
+        const found = await native.threadReplies(config(c), local(c, r), since)
+        return {
+          replies: found.replies.map((reply) => ({ ...reply, id: prefix(c) + reply.id })),
+          complete: found.complete,
+        }
       },
     }),
     ...(native.threadMessages && {

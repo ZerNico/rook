@@ -273,9 +273,14 @@ export interface CodeHost<Connection> {
   /**
    * People's replies in Rook's finding threads since `since`, addressed to Rook (mentioned, or
    * right after Rook's own comment). Only verified humans with write access on open pull requests
-   * of this repository, oldest first.
+   * of this repository, oldest first. A thread that couldn't be read is left out, and `complete` is
+   * false when looking again later could find more.
    */
-  threadReplies?(config: Connection, repo: Repository, since: string): Promise<Array<ThreadReply>>
+  threadReplies?(
+    config: Connection,
+    repo: Repository,
+    since: string,
+  ): Promise<{ replies: Array<ThreadReply>; complete: boolean }>
   /**
    * The thread a reply belongs to, up to and including that reply. Only Rook's comments and those
    * of people with write access, checked again now. Undefined when the reply was deleted or edited,

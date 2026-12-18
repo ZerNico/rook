@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addressees, answerBody } from '../src/conversations'
 import { verifyWebhook } from '../src/webhook'
 import { createHmac } from 'node:crypto'
+import { HttpError } from '../src/errors'
 import { BOT, CONFIG, FakeGitHub, REPO, SLUG, setup, user } from './fake'
 
 const FP = 'f'.repeat(24)
@@ -88,7 +89,7 @@ describe('threadReplies()', () => {
     ])
     const tagged = thread(fake, [{ login: 'alice', body: '@bob what do you think?', minute: 5 }])
     const { api } = setup(fake)
-    const replies = await api.threadReplies(CONFIG, REPO, SINCE)
+    const { replies } = await api.threadReplies(CONFIG, REPO, SINCE)
     expect(replies.map((r) => [r.id, r.mentioned, r.followsRook])).toEqual([
       // The first comment after Rook's, mentioning nobody else.
       [direct.ids[0], false, true],
@@ -121,16 +122,60 @@ describe('threadReplies()', () => {
     // Rook's thread without a finding marker, such as an old summary reply.
     thread(fake, [{ login: 'alice', body: `@${SLUG} explain`, minute: 6 }], { body: 'Hello' })
     const { api } = setup(fake)
-    expect(await api.threadReplies(CONFIG, REPO, SINCE)).toEqual([])
+    expect((await api.threadReplies(CONFIG, REPO, SINCE)).replies).toEqual([])
   })
 
   it('skips replies before the cursor and closed pull requests', async () => {
     const fake = world()
     thread(fake, [{ login: 'alice', body: `@${SLUG} before`, minute: 1 }])
     const { api } = setup(fake)
-    expect(await api.threadReplies(CONFIG, REPO, '2026-12-13T10:05:00Z')).toEqual([])
+    expect((await api.threadReplies(CONFIG, REPO, '2026-12-13T10:05:00Z')).replies).toEqual([])
     fake.pulls[0].state = 'closed'
-    expect(await api.threadReplies(CONFIG, REPO, SINCE)).toEqual([])
+    expect((await api.threadReplies(CONFIG, REPO, SINCE)).replies).toEqual([])
+  })
+})
+
+describe('threadReplies() with one bad thread', () => {
+  it('skips a thread it can’t read, keeps the rest and says the list is incomplete', async () => {
+    const fake = world()
+    fake.pulls.push({ ...fake.pulls[0], number: 6 })
+    const good = thread(fake, [{ login: 'alice', body: `@${SLUG} why?`, minute: 1 }])
+    const before = next
+    thread(fake, [{ login: 'alice', body: `@${SLUG} and here?`, minute: 2 }])
+    // That second thread lives on pull request 6, whose comments GitHub can't list right now.
+    for (const c of fake.reviewComments.filter((c) => Number(c.id) >= before)) {
+      c.pull_request_url = PULL_URL.replace(/5$/, '6')
+    }
+    fake.fail(
+      (call) =>
+        call.route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}/comments' &&
+        call.params.pull_number === 6,
+      new HttpError(403, 'Forbidden'),
+      { times: 5 },
+    )
+    const { api } = setup(fake)
+    const found = await api.threadReplies(CONFIG, REPO, SINCE)
+    expect(found.replies.map((r) => r.id)).toEqual([good.ids[0]])
+    expect(found.complete).toBe(false)
+  })
+
+  it('leaves a thread with too many comments out for good', async () => {
+    const fake = world()
+    fake.pulls.push({ ...fake.pulls[0], number: 6 })
+    const good = thread(fake, [{ login: 'alice', body: `@${SLUG} why?`, minute: 1 }])
+    const before = next
+    thread(
+      fake,
+      Array.from({ length: 11 }, (_, i) => ({ login: 'alice', body: `@${SLUG} ${i}`, minute: 2 })),
+    )
+    for (const c of fake.reviewComments.filter((c) => Number(c.id) >= before)) {
+      c.pull_request_url = PULL_URL.replace(/5$/, '6')
+    }
+    // One comment per page: pull request 6 needs more pages than Rook reads for one thread.
+    const { api } = setup(fake, { client: { writeSpacingMs: 0, retryBaseMs: 1, perPage: 1 } })
+    const found = await api.threadReplies(CONFIG, REPO, SINCE)
+    expect(found.replies.map((r) => r.id)).toEqual([good.ids[0]])
+    expect(found.complete).toBe(true)
   })
 })
 

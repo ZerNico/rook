@@ -102,7 +102,7 @@ export async function threadReplies(
   config: AppConfig,
   repo: Repository,
   since: string,
-): Promise<Array<ThreadReply>> {
+): Promise<{ replies: Array<ThreadReply>; complete: boolean }> {
   const checked = checkRepository(repo)
   const sinceMs = typeof since === 'string' ? Date.parse(since) : Number.NaN
   if (Number.isNaN(sinceMs)) {
@@ -167,11 +167,12 @@ export async function threadReplies(
     candidates.push({ comment, number, at })
   }
   if (candidates.length === 0) {
-    return []
+    return { replies: [], complete: true }
   }
   const { isMaintainer, isOpenPull } = accessChecks(ctx, config, checked)
-  const threads = new Map<number, Array<Rec>>()
+  const threads = new Map<number, Array<Rec> | 'closed' | 'unreadable' | 'too-long'>()
   const found: Array<ThreadReply & { at: number; order: number }> = []
+  let complete = true
   for (const { comment, number, at } of candidates) {
     const body = optStr(comment.body) ?? ''
     const { mentioned, others } = addressees(body, app.slug)
@@ -183,14 +184,23 @@ export async function threadReplies(
     if (!actorId || !rootId) {
       continue
     }
-    if (!(await isOpenPull(number))) {
-      continue
-    }
-    // Read the thread from the pull request itself: the reply must really sit in it.
+    // One thread Rook can't read never holds up the others. A pull request with more comments than
+    // Rook reads is left out for good. Anything else is looked at again on the next poll.
     let list = threads.get(number)
     if (!list) {
-      list = await pullComments(ctx, config, checked, number)
+      try {
+        list = (await isOpenPull(number))
+          ? await pullComments(ctx, config, checked, number)
+          : 'closed'
+      } catch (error) {
+        const tooLong = error instanceof GitHubError && error.code === 'pagination_limit'
+        list = tooLong ? 'too-long' : 'unreadable'
+        complete &&= tooLong
+      }
       threads.set(number, list)
+    }
+    if (typeof list === 'string') {
+      continue
     }
     const thread = threadOf(list, rootId)
     const fingerprint = rookRoot(thread[0], isBot)
@@ -202,7 +212,14 @@ export async function threadReplies(
     if (!mentioned && !followsRook) {
       continue
     }
-    if (!(await isMaintainer(login))) {
+    let allowed: boolean
+    try {
+      allowed = await isMaintainer(login)
+    } catch {
+      complete = false
+      continue
+    }
+    if (!allowed) {
       continue
     }
     found.push({
@@ -220,9 +237,12 @@ export async function threadReplies(
     })
   }
   // Same-second comments keep GitHub's numeric order. IDs are safe integers (`int` checks).
-  return found
-    .sort((a, b) => a.at - b.at || a.order - b.order)
-    .map(({ at: _at, order: _order, ...reply }) => reply)
+  return {
+    replies: found
+      .sort((a, b) => a.at - b.at || a.order - b.order)
+      .map(({ at: _at, order: _order, ...reply }) => reply),
+    complete,
+  }
 }
 
 /** Visible text of a comment: no hidden markers or HTML comments, plain and bounded. */

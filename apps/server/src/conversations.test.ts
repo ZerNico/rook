@@ -14,6 +14,7 @@ import {
   pr,
   removeDir,
   sha,
+  sleep,
   startTest,
   tempDir,
   testConfig,
@@ -224,6 +225,37 @@ describe('answers in review threads', () => {
     expect(state.threadWrites).toEqual([])
     const [action] = (await actions(running)).filter((a) => a.kind === 'answer')
     expect(action).toMatchObject({ state: 'skipped', reason: 'moved', headSha: sha(2) })
+  })
+
+  it('keeps commands and reviews going when replies can’t be read', async () => {
+    const { running, state } = await ready()
+    await published(running, state)
+    const cursor = async () =>
+      (await Effect.runPromise(running.store.repositoryRow('101')))?.commandsSince ?? ''
+    const before = await cursor()
+    state.replyLookups = []
+    state.repliesImpl = async () => {
+      throw new Error('GitHub refused to list review comments')
+    }
+    await sleep(1100)
+    await poll(running)
+    // The command cursor moved on. Replies keep their own place and are looked at again.
+    expect(await cursor()).not.toBe(before)
+    const readable = reply()
+    state.repliesImpl = async () => ({ replies: [readable], complete: false })
+    await poll(running)
+    await poll(running)
+    const [first, second, third] = state.replyLookups
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    // A thread skipped as unreadable doesn't stop the answers that could be read.
+    await answerAll(running)
+    expect(state.answers).toHaveLength(1)
+    state.repliesImpl = undefined
+    state.replies = []
+    await poll(running)
+    await poll(running)
+    expect(state.replyLookups[4]).not.toBe(first)
   })
 
   it('looks a lost answer up instead of posting it twice', async () => {
