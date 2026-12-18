@@ -108,6 +108,7 @@ export function resolveReply(target: ActionRow['target']): string {
   const resolved = count('resolved')
   const denied = count('denied')
   const unknown = count('unknown')
+  const reopened = count('reopened')
   if (threads.length === 0) {
     return target?.incomplete
       ? 'Rook couldn’t list every thread on this pull request, so it didn’t resolve any. Check them on GitHub.'
@@ -117,6 +118,11 @@ export function resolveReply(target: ActionRow['target']): string {
   if (denied) {
     parts.push(
       `GitHub didn’t let Rook resolve ${plural(denied, 'thread', 'threads')}, so ${denied === 1 ? 'it stays' : 'they stay'} open.`,
+    )
+  }
+  if (reopened) {
+    parts.push(
+      `${plural(reopened, 'thread', 'threads')} ${reopened === 1 ? 'stays' : 'stay'} open because someone reopened ${reopened === 1 ? 'it' : 'them'} after Rook resolved ${reopened === 1 ? 'it' : 'them'}.`,
     )
   }
   if (unknown) {
@@ -319,6 +325,15 @@ export function actionPump<E>(
       if (!thread.threadId || !thread.rootId) {
         return false
       }
+      // Rook resolved this thread before and it is open again, so a person reopened it.
+      if (
+        row.state === 'ready' &&
+        (yield* store.rookResolvedThreads(row.repositoryId, row.number, row.id)).has(
+          thread.threadId,
+        )
+      ) {
+        return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'reopened' })
+      }
       const guard = {
         number: row.number,
         threadId: thread.threadId,
@@ -356,9 +371,15 @@ export function actionPump<E>(
           return yield* settle(row.id, { status: 'retry', ...retryOf(found.failure) }, time, row)
         }
         const asked = Date.parse(target.requestedAt ?? '')
+        const before = yield* store.rookResolvedThreads(row.repositoryId, row.number, row.id)
         const threads = found.success.threads
           .filter((t) => !t.resolved && !(Date.parse(t.createdAt) > asked))
-          .map((t) => ({ threadId: t.id, rootId: t.rootId, state: 'pending' as const }))
+          .map((t) => ({
+            threadId: t.id,
+            rootId: t.rootId,
+            // A person reopened what Rook resolved. That decision stands.
+            state: before.has(t.id) ? ('reopened' as const) : ('pending' as const),
+          }))
         // The list is fixed now. A retry never adds threads.
         return yield* store.advanceAction(row.id, row, {
           step: 'resolve',

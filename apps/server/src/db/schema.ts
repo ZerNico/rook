@@ -234,8 +234,11 @@ export type ActionStep = 'discover' | 'reply' | 'resolve' | 'done'
 export interface ResolveTarget {
   threadId: string
   rootId: string
-  /** `already` was resolved by someone else meanwhile and isn't counted. */
-  state: 'pending' | 'sending' | 'resolved' | 'denied' | 'unknown' | 'already'
+  /**
+   * `already` was resolved by someone else meanwhile and isn't counted. `reopened` is a thread
+   * Rook resolved before that a person opened again, which Rook leaves alone.
+   */
+  state: 'pending' | 'sending' | 'resolved' | 'denied' | 'unknown' | 'already' | 'reopened'
 }
 
 /** Server-only details of a durable GitHub action. No comment text from GitHub, no credentials. */

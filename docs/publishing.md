@@ -64,7 +64,7 @@ Under **Repositories → Publishing on GitHub**, **Resolve addressed threads** i
 
 GitHub links the commit to the exact revision Rook checked. It isn't necessarily the commit that made the fix.
 
-Rook only does this when its recheck read the current code and confirmed the fix there. A finding that just disappeared, moved or went outdated on GitHub stays open. Rook also leaves a thread alone when someone replied after the review started, when a person reopened it after Rook resolved it, when the pull request is paused, or when it can't match the finding to exactly one of its own threads. If GitHub refuses to resolve the thread, the reply stays and the thread stays open.
+Rook only does this when its recheck read the current code and confirmed the fix there. A finding that just disappeared, moved or went outdated on GitHub stays open. Rook also leaves a thread alone when someone replied after the review started, when a person reopened it after Rook resolved it in any way, when the pull request is paused, or when it can't match the finding to exactly one of its own threads. If GitHub refuses to resolve the thread, the reply stays and the thread stays open.
 
 Resolving can matter if branch protection requires resolved conversations before merging. Turn the switch off to keep every thread open for people to resolve. The review workspace shows what happened to each thread under **Since the previous review**. A maintainer can also comment `/rook resolve` to resolve all of Rook's open threads at once.
 

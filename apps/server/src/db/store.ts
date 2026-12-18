@@ -2185,6 +2185,42 @@ export const makeStore = Effect.gen(function* () {
         .where(and(eq(deliveryTable.reviewId, id), eq(deliveryTable.channel, channel))),
 
     // --- host actions ---
+    /**
+     * Threads on this PR that Rook resolved, or may have resolved, through any earlier action.
+     * If one is open again, a person reopened it, and Rook never resolves it again.
+     */
+    rookResolvedThreads: (repositoryId: string, number: number, except: string) =>
+      db
+        .select()
+        .from(actionsTable)
+        .where(
+          and(
+            eq(actionsTable.repositoryId, repositoryId),
+            eq(actionsTable.number, number),
+            ne(actionsTable.id, except),
+            inArray(actionsTable.kind, ['address', 'resolve']),
+          ),
+        )
+        .pipe(
+          Effect.map(
+            (rows) =>
+              new Set(
+                rows.flatMap((row) => {
+                  if (row.kind === 'resolve') {
+                    return (row.target?.threads ?? [])
+                      .filter((t) => ['resolved', 'sending', 'unknown'].includes(t.state))
+                      .map((t) => t.threadId)
+                  }
+                  const id = row.target?.threadId
+                  const resolvedByRook =
+                    (row.state === 'done' && row.step === 'done' && row.reason === null) ||
+                    (row.step === 'resolve' &&
+                      (row.state === 'sending' || row.state === 'uncertain'))
+                  return id && resolvedByRook ? [id] : []
+                }),
+              ),
+          ),
+        ),
     /** Actions due now: new work, and writes whose outcome still has to be looked up. */
     dueActions: (time: number) =>
       db

@@ -331,6 +331,56 @@ describe('matching a verified fix to its thread', () => {
   })
 })
 
+describe('threads a person reopened', () => {
+  it('never resolves a thread again that /rook resolve closed and a person reopened', async () => {
+    const { running, client, state } = await ready()
+    await poll(running)
+    await drain(running)
+    state.threads = [{ ...THREAD, replies: [] }]
+    state.commands = [{ id: 'r', number: 5, createdAt: new Date().toISOString(), kind: 'resolve' }]
+    await poll(running)
+    for (let i = 0; i < 3; i++) {
+      await flush(running)
+    }
+    expect(state.threadWrites).toEqual(['resolve:T_1'])
+    // A person reopens it. The next push verifies the fix, but Rook leaves it alone.
+    state.threads[0].resolved = false
+    state.commands = []
+    state.pulls = [pr(5, 3)]
+    verified(state)
+    await poll(running)
+    await drain(running)
+    await flush(running)
+    await flush(running)
+    expect(state.threadWrites).toEqual(['resolve:T_1'])
+    const second = (await Effect.runPromise(running.store.snapshot(10))).reviews[0]
+    expect((await detail(client, second.id)).threads).toEqual([
+      { index: 0, state: 'open', reason: 'reopened' },
+    ])
+  })
+
+  it('leaves a reopened thread out of a later /rook resolve and says so', async () => {
+    const { dir, running, state } = await ready()
+    await twoPushes(running, state)
+    await flush(running)
+    await flush(running)
+    expect(state.threads[0].resolved).toBe(true)
+    state.threads[0].resolved = false
+    // Rook remembers what it resolved across a restart.
+    await running.stop()
+    const again = await launch(dir, state)
+    state.commands = [{ id: 'r', number: 5, createdAt: new Date().toISOString(), kind: 'resolve' }]
+    await poll(again)
+    for (let i = 0; i < 3; i++) {
+      await flush(again)
+    }
+    expect(state.threadWrites).toEqual(['reply:T_1', 'resolve:T_1'])
+    expect(state.comments.map((c) => c.body)).toEqual([
+      'Rook resolved 0 threads. 1 thread stays open because someone reopened it after Rook resolved it.',
+    ])
+  })
+})
+
 describe('the resolve command', () => {
   it('resolves the open Rook threads that existed when it was asked and counts them', async () => {
     const { running, state } = await ready()

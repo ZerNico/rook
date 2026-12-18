@@ -12,7 +12,7 @@ Comment on a pull request to talk to Rook. Use `/rook` or the connected App's sl
 | `/rook full review` | Reviews every change from scratch. It never reuses earlier results. |
 | `/rook pause` | Stops automatic reviews on this pull request. Queued and running automatic reviews stop too. A review that is already posting finishes. |
 | `/rook resume` | Turns automatic reviews back on and reviews the latest changes if they still qualify. |
-| `/rook resolve` | Resolves every open thread Rook started on this pull request, then replies with how many it resolved. |
+| `/rook resolve` | Resolves every open thread Rook started on this pull request, then replies with how many it resolved. A thread someone reopened after Rook resolved it stays open. |
 | `/rook help` | Replies with this list. |
 
 `review` and `full review` can sit on their own line in a longer comment. `pause`, `resume`, `resolve` and `help` must be the whole comment. Quoted text, code, HTML comments, a line with extra words or a second command don't count. The server doesn't add a separate `@coderabbitai` alias.
