@@ -12,8 +12,10 @@ import { WireInt } from './wire'
 const WRITING = `Write every summary, note, walkthrough description and finding in plain, short sentences, the way a colleague would explain it. Never use semicolons. Never use em dashes or en dashes as punctuation. Use a period or a comma instead.`
 
 /**
- * Most candidates one answer may hold. A reply has a length limit, and a model that reasons
- * before it answers spends part of it. When an answer is full, Rook asks once for the rest.
+ * How many candidates Rook asks for in one answer. A reply has a length limit, and a model that
+ * reasons before it answers spends part of it. This is a target for the model, not a cap in code:
+ * an answer with more keeps them all. An answer with at least this many may have left some out,
+ * so Rook asks once for the rest.
  */
 export const CANDIDATES_PER_ANSWER = 6
 

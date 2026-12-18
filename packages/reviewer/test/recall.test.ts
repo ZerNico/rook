@@ -240,6 +240,7 @@ describe('capacity', () => {
         evidence: ['src/values.ts:1 computes v0'],
       }),
     ]
+    // Ten candidates in one answer, more than the six Rook asks for. None is dropped for that.
     const provider = await startScriptedProvider(
       planned({ final: { summary: 'Values.', walkthrough: [], candidates: issues } }),
     )

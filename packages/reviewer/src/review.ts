@@ -898,11 +898,11 @@ const askReview = <A extends { candidates: ReadonlyArray<Candidate> }>(
   })
 
 /**
- * The candidates a full answer had no room for. One answer holds at most CANDIDATES_PER_ANSWER,
- * so an answer with that many gets one follow-up request for the rest. The follow-up is optional
- * work: it spends only what the shared pool can spare after every later group and the
- * verification of every known candidate keep their minimum, and when it fails the first answer
- * stands.
+ * The candidates a full answer had no room for. Rook asks for at most CANDIDATES_PER_ANSWER in
+ * one answer, so an answer with that many or more gets one follow-up request for the rest.
+ * Whatever the model gives is kept, also beyond that number. The follow-up is optional work: it
+ * spends only what the shared pool can spare after every later group and the verification of
+ * every known candidate keep their minimum, and when it fails the first answer stands.
  */
 const restOf = (
   e: Engine,
@@ -935,16 +935,7 @@ const restOf = (
       ),
     )
     const more = joinCandidates(kept, outcome._tag === 'Success' ? outcome.success.candidates : [])
-    const rest: Array<Candidate> = []
-    for (const c of more) {
-      if (
-        rest.length < CANDIDATES_PER_ANSWER &&
-        ![...listed, ...rest].some((k) => sameCandidate(k, c))
-      ) {
-        rest.push(c)
-      }
-    }
-    return rest
+    return more.filter((c) => !listed.some((k) => sameCandidate(k, c)))
   })
 
 const NO_REVIEW: Investigation = { candidates: [], summary: '', walkthrough: [] }

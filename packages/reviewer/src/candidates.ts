@@ -2,7 +2,7 @@
 // limit still holds every candidate it finished, and one candidate can never grow without bound.
 // Plain TS: nothing here talks to a model.
 import { Option, Schema } from 'effect'
-import { CANDIDATES_PER_ANSWER, Candidate } from './prompts'
+import { Candidate } from './prompts'
 
 const decodeCandidate = Schema.decodeUnknownOption(Candidate)
 
@@ -32,14 +32,12 @@ const objectEnd = (text: string, from: number) => {
   return -1
 }
 
-/** Most candidates kept from one cut answer: what two full answers could hold. */
-const MAX_SALVAGED = 2 * CANDIDATES_PER_ANSWER
-
 /**
  * The complete candidates at the start of a review answer that was cut off or is not valid JSON.
  * Candidates come first in the answer, so a reply that hit the length limit ends inside a later
  * candidate or after the list. Reading stops at the first entry that is unfinished or not a valid
- * candidate. Anything else in the text is ignored.
+ * candidate. Anything else in the text is ignored. Every finished candidate is kept: the reply
+ * limit already bounds how many one answer can hold.
  */
 export const salvageCandidates = (text: string): Array<Candidate> => {
   const match = /"candidates"\s*:\s*\[/.exec(text)
@@ -48,7 +46,7 @@ export const salvageCandidates = (text: string): Array<Candidate> => {
   }
   const out: Array<Candidate> = []
   let i = match.index + match[0].length
-  while (out.length < MAX_SALVAGED) {
+  for (;;) {
     while (i < text.length && /[\s,]/.test(text[i] ?? '')) {
       i++
     }

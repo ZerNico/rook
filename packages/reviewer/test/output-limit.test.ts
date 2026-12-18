@@ -74,11 +74,12 @@ describe('salvaging a cut answer', () => {
     expect(salvageCandidates(text)).toEqual([tricky])
   })
 
-  it('stops at an entry that is not a candidate and bounds how many it keeps', () => {
+  it('stops at an entry that is not a candidate and keeps all that are', () => {
     const text = `{"candidates":[${JSON.stringify(issue(0))},{"path":"src/values.ts"},${JSON.stringify(issue(2))}]`
     expect(salvageCandidates(text).map((c) => c.line)).toEqual([1])
+    // Every finished candidate is kept, however many the model wrote.
     const many = { candidates: Array.from({ length: 40 }, (_, i) => issue(i)) }
-    expect(salvageCandidates(JSON.stringify(many))).toHaveLength(2 * CANDIDATES_PER_ANSWER)
+    expect(salvageCandidates(JSON.stringify(many))).toHaveLength(40)
   })
 
   it('tells an unfinished answer from one that is only invalid', () => {
@@ -596,6 +597,28 @@ describe('a full answer', () => {
     expect(result.findings.map((f) => f.line).sort((a, b) => a - b)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 8,
     ])
+    expect(result.rejected).toEqual([])
+  })
+
+  it('never drops candidates the model gave beyond the number Rook asked for', async () => {
+    const verdicts = planned({})
+    const first = Array.from({ length: CANDIDATES_PER_ANSWER + 2 }, (_, i) => issue(i))
+    const more = Array.from({ length: CANDIDATES_PER_ANSWER + 1 }, (_, i) => issue(i + 8))
+    const { provider, result } = await run(
+      (req, i) => {
+        if (isVerifier(req) || !req.response_format) {
+          return verdicts(req, i)
+        }
+        return lastUser(req).includes('yours is full')
+          ? { content: JSON.stringify({ candidates: more }) }
+          : { content: answer(first) }
+      },
+      {},
+      largeRepo(),
+    )
+    // Six is what Rook asks for, not a cap: eight from the answer and seven from the follow-up.
+    expect(followUps(provider.requests)).toHaveLength(1)
+    expect(result.findings).toHaveLength(15)
     expect(result.rejected).toEqual([])
   })
 

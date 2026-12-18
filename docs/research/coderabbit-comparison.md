@@ -61,7 +61,7 @@ Rook now handles this in four ways:
 
 - When neither the operator nor the provider stated an output limit, a cut reply makes Rook raise the limit and ask again. A request may use the room the context window leaves free, up to 16,384 tokens. If the provider refuses the larger limit, Rook returns to the old one. A limit the operator set is never passed.
 - An answer that is cut off keeps every candidate it finished. One repair request names them and asks only for the rest.
-- One answer holds at most six candidates. A full answer gets one follow-up request for the rest.
+- Rook asks for at most six candidates per answer and keeps every one the model gives. An answer with six or more gets one follow-up request for the rest.
 - A group whose replies are still cut is reviewed again in smaller groups.
 
 On the six cases used for tuning, stops for a cut or unusable reply went from eight in iteration 2 to one in the final version, and that one was a tool call with invalid arguments.
