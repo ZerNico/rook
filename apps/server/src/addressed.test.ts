@@ -193,6 +193,21 @@ describe('resolving addressed findings', () => {
     expect(state.threadWrites).toEqual(['resolve:T_1'])
   })
 
+  it('waits when GitHub can’t list threads instead of giving up', async () => {
+    const { running, state } = await ready()
+    await twoPushes(running, state)
+    state.threadsError = Object.assign(new Error('secondary rate limit'), { retryAfterMs: 120_000 })
+    const start = Date.now()
+    for (let i = 0; i < 10; i++) {
+      await flush(running, start + i * 3_600_000)
+    }
+    expect((await actions(running))[0]).toMatchObject({ state: 'ready' })
+    state.threadsError = undefined
+    await flush(running, start + 11 * 3_600_000)
+    await flush(running, start + 11 * 3_600_000)
+    expect(state.threads[0].resolved).toBe(true)
+  })
+
   it('keeps a confirmed reply when GitHub refuses to resolve', async () => {
     const { running, client, state } = await ready()
     const second = await twoPushes(running, state)

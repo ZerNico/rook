@@ -114,6 +114,8 @@ export interface FakeState {
     /** The host refuses to resolve it. */
     denyResolve?: boolean
   }>
+  /** Listing threads fails with this. */
+  threadsError?: Error
   /** Every thread write, in order, for duplicate checks. */
   threadWrites: Array<string>
   /** Answer a thread write with this instead of the default behaviour. */
@@ -253,16 +255,21 @@ export const fakeEngines = (state: FakeState): Engines => ({
           }
         )
       },
-      findingThreads: async () => ({
-        threads: state.threads.map(({ id, rootId, fingerprint, createdAt, resolved }) => ({
-          id,
-          rootId,
-          fingerprint,
-          createdAt,
-          resolved,
-        })),
-        complete: true,
-      }),
+      findingThreads: async () => {
+        if (state.threadsError) {
+          throw state.threadsError
+        }
+        return {
+          threads: state.threads.map(({ id, rootId, fingerprint, createdAt, resolved }) => ({
+            id,
+            rootId,
+            fingerprint,
+            createdAt,
+            resolved,
+          })),
+          complete: true,
+        }
+      },
       replyInThread: async (_config, _repo, guard, body, delivery) => {
         const custom = await state.threadImpl?.('reply', guard, delivery)
         if (custom) {

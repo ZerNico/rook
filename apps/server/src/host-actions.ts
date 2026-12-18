@@ -8,9 +8,47 @@ import type { Logger } from './app'
 /** Five lookups over roughly a quarter of an hour, then Rook stops guessing. */
 const MAX_LOOKUPS = 5
 const LOOKUP_MS = 60_000
-/** A refused request for lack of rate budget waits at least this long. */
+/** Nothing was written yet: wait at least this long, doubling up to the longest wait. */
 const RETRY_MS = 60_000
-const MAX_RETRIES = 5
+const MAX_RETRY_MS = 30 * 60_000
+/** An action that still couldn't write after this long gives up. */
+const EXPIRY_MS = 24 * 3_600_000
+
+/** How long the host asked Rook to stay away, when the error says so. */
+const retryAfterOf = (error: unknown, depth = 0): number | undefined => {
+  if (typeof error !== 'object' || error === null || depth > 3) {
+    return undefined
+  }
+  const value: unknown = Object.getOwnPropertyDescriptor(error, 'retryAfterMs')?.value
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value
+  }
+  // Effect wraps a rejected promise. The host's own error is its cause.
+  return retryAfterOf(Object.getOwnPropertyDescriptor(error, 'cause')?.value, depth + 1)
+}
+
+const retryOf = (error: unknown) => {
+  const ms = retryAfterOf(error)
+  return ms === undefined ? {} : { retryAfterMs: ms }
+}
+
+/**
+ * Try again later when nothing was written: honour the host's retry time, back off, and give
+ * up once the action is a day old. The attempt count only shapes the backoff.
+ */
+const later = (row: ActionRow, time: number, retryAfterMs?: number) =>
+  time - Date.parse(row.createdAt) >= EXPIRY_MS
+    ? { state: 'failed' as const, reason: 'expired' }
+    : {
+        state: 'ready' as const,
+        attempts: row.attempts + 1,
+        dueAt:
+          time +
+          Math.max(
+            retryAfterMs ?? 0,
+            Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** Math.min(row.attempts, 5)),
+          ),
+      }
 
 const short = (sha: string | undefined) =>
   sha && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(sha) ? `\`${sha.slice(0, 7)}\`` : 'the latest commit'
@@ -139,15 +177,31 @@ export function actionPump<E>(
   type Step = Pick<ActionRow, 'state' | 'step'>
   type Delivery = Parameters<NonNullable<HostDriver['comment']>>[3]
 
-  /** Run one guarded write. Its intent is committed right before the request goes out. */
-  const write = (row: ActionRow, send: (delivery: Delivery) => Promise<WriteReceipt>) =>
-    Effect.tryPromise(() =>
+  /**
+   * Run one guarded write. Its intent is committed right before the request goes out. A failure
+   * before that point wrote nothing, so it is retried later. Only a failure after it is looked up.
+   */
+  const write = (row: ActionRow, send: (delivery: Delivery) => Promise<WriteReceipt>) => {
+    let intended = row.state === 'sending'
+    return Effect.tryPromise(() =>
       send({
         reconcileOnly: row.state === 'sending',
-        beforeWrite: () =>
-          Effect.runPromise(store.advanceAction(row.id, row, { state: 'sending', attempts: 1 })),
+        beforeWrite: async () => {
+          // Lookups count from here. Retries before this are bounded by the action's age.
+          intended = await Effect.runPromise(
+            store.advanceAction(row.id, row, { state: 'sending', attempts: 0 }),
+          )
+          return intended
+        },
       }),
-    ).pipe(Effect.catch(() => Effect.succeed<WriteReceipt>({ status: 'missing' })))
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.succeed<WriteReceipt>(
+          intended ? { status: 'missing' } : { status: 'retry', ...retryOf(error) },
+        ),
+      ),
+    )
+  }
 
   /** Record what one write did. `next` is where a confirmed write moves the row. */
   const settle = (id: string, receipt: WriteReceipt, time: number, next: Step) =>
@@ -178,28 +232,12 @@ export function actionPump<E>(
         case 'denied':
           return yield* store.advanceAction(row.id, row, { state: 'failed', reason: 'denied' })
         case 'retry':
-          // Nothing was written. Try again later, a bounded number of times.
-          return yield* store.advanceAction(
-            row.id,
-            row,
-            row.attempts >= MAX_RETRIES
-              ? { state: 'failed', reason: 'rate-limited' }
-              : {
-                  state: 'ready',
-                  attempts: row.attempts + 1,
-                  dueAt: time + Math.max(receipt.retryAfterMs ?? 0, RETRY_MS),
-                },
-          )
+          // Nothing was written. Try again later.
+          return yield* store.advanceAction(row.id, row, later(row, time, receipt.retryAfterMs))
         case 'missing':
           if (row.state !== 'sending') {
-            // Nothing went out, GitHub just didn't answer. Try again later, a few times.
-            return yield* store.advanceAction(
-              row.id,
-              row,
-              row.attempts >= MAX_RETRIES
-                ? { state: 'failed', reason: 'unavailable' }
-                : { attempts: row.attempts + 1, dueAt: time + LOOKUP_MS },
-            )
+            // Nothing went out, GitHub just didn't answer. Try again later.
+            return yield* store.advanceAction(row.id, row, later(row, time))
           }
           // Never repeat the write. After a few lookups, say Rook couldn't confirm it.
           return yield* store.advanceAction(
@@ -258,12 +296,12 @@ export function actionPump<E>(
       let thread = { threadId: target.threadId, rootId: target.rootId }
       if (!thread.threadId || !thread.rootId) {
         const found = yield* Effect.tryPromise(() => findingThreads(config, repo, row.number)).pipe(
-          Effect.option,
+          Effect.result,
         )
-        if (found._tag === 'None') {
-          return yield* settle(row.id, { status: 'missing' }, time, row)
+        if (found._tag === 'Failure') {
+          return yield* settle(row.id, { status: 'retry', ...retryOf(found.failure) }, time, row)
         }
-        const matches = found.value.threads.filter((t) => t.fingerprint === target.fingerprint)
+        const matches = found.success.threads.filter((t) => t.fingerprint === target.fingerprint)
         if (matches.length !== 1) {
           return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'unmatched' })
         }
@@ -312,20 +350,20 @@ export function actionPump<E>(
       }
       if (row.step === 'discover') {
         const found = yield* Effect.tryPromise(() => findingThreads(config, repo, row.number)).pipe(
-          Effect.option,
+          Effect.result,
         )
-        if (found._tag === 'None') {
-          return yield* settle(row.id, { status: 'missing' }, time, row)
+        if (found._tag === 'Failure') {
+          return yield* settle(row.id, { status: 'retry', ...retryOf(found.failure) }, time, row)
         }
         const asked = Date.parse(target.requestedAt ?? '')
-        const threads = found.value.threads
+        const threads = found.success.threads
           .filter((t) => !t.resolved && !(Date.parse(t.createdAt) > asked))
           .map((t) => ({ threadId: t.id, rootId: t.rootId, state: 'pending' as const }))
         // The list is fixed now. A retry never adds threads.
         return yield* store.advanceAction(row.id, row, {
           step: 'resolve',
           attempts: 0,
-          target: { ...target, threads, ...(found.value.complete ? null : { incomplete: true }) },
+          target: { ...target, threads, ...(found.success.complete ? null : { incomplete: true }) },
         })
       }
       const threads = target.threads ?? []
@@ -338,11 +376,14 @@ export function actionPump<E>(
       }
       const save = (state: (typeof threads)[number]['state']) =>
         store.advanceAction(row.id, row, {
+          // Lookups of a resolve that may have gone out count from here.
+          ...(state === 'sending' ? { attempts: 0 } : null),
           target: {
             ...target,
             threads: threads.map((t) => (t.threadId === next.threadId ? { ...t, state } : t)),
           },
         })
+      let intended = next.state === 'sending'
       const receipt = yield* Effect.tryPromise(() =>
         resolveThread(
           config,
@@ -350,10 +391,20 @@ export function actionPump<E>(
           { number: row.number, threadId: next.threadId, rootId: next.rootId, key: row.id },
           {
             reconcileOnly: next.state === 'sending',
-            beforeWrite: () => Effect.runPromise(save('sending')),
+            beforeWrite: async () => {
+              intended = await Effect.runPromise(save('sending'))
+              return intended
+            },
           },
         ),
-      ).pipe(Effect.catch(() => Effect.succeed<WriteReceipt>({ status: 'missing' })))
+      ).pipe(
+        // Before the intent was saved nothing was sent, so it is retried, never looked up.
+        Effect.catch((error) =>
+          Effect.succeed<WriteReceipt>(
+            intended ? { status: 'missing' } : { status: 'retry', ...retryOf(error) },
+          ),
+        ),
+      )
       const fresh = (yield* store.action(row.id)) ?? row
       const freshTarget = fresh.target ?? target
       const mark = (state: (typeof threads)[number]['state']) =>
@@ -383,16 +434,17 @@ export function actionPump<E>(
                 : 'unknown',
           )
         case 'retry':
-          return yield* store.advanceAction(row.id, fresh, {
-            dueAt: time + Math.max(receipt.retryAfterMs ?? 0, RETRY_MS),
-          })
+          return yield* store.advanceAction(row.id, fresh, later(fresh, time, receipt.retryAfterMs))
         case 'missing': {
           // A resolve that may have gone out is only looked up again, then counted as
           // unconfirmed. It is never sent twice.
           const sent =
             (freshTarget.threads ?? threads).find((t) => t.threadId === next.threadId)?.state ===
             'sending'
-          if (fresh.attempts >= (sent ? MAX_LOOKUPS : MAX_RETRIES)) {
+          if (!sent) {
+            return yield* store.advanceAction(row.id, fresh, later(fresh, time))
+          }
+          if (fresh.attempts >= MAX_LOOKUPS) {
             return yield* mark('unknown')
           }
           return yield* store.advanceAction(row.id, fresh, {

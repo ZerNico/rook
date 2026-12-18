@@ -261,6 +261,48 @@ describe('pull request commands', () => {
     expect(state.comments).toEqual([])
   })
 
+  it('waits out GitHub trouble before any write, honouring its retry time, for up to a day', async () => {
+    const { running, state } = await ready()
+    state.commands = [command('h', 'help')]
+    // A read before the write hits a rate limit that asks for 30 minutes.
+    state.commentImpl = async () => {
+      throw Object.assign(new Error('rate limited'), { retryAfterMs: 30 * 60_000 })
+    }
+    await poll(running)
+    const start = Date.now()
+    await Effect.runPromise(running.rook.flushActions(start))
+    const [waiting] = await actions(running)
+    expect(waiting).toMatchObject({ state: 'ready' })
+    expect(waiting.dueAt).toBeGreaterThanOrEqual(start + 30 * 60_000)
+    // Twenty hours of trouble later it is still waiting, not failed.
+    for (let hour = 1; hour <= 20; hour++) {
+      await Effect.runPromise(running.rook.flushActions(start + hour * 3_600_000))
+    }
+    expect((await actions(running))[0]).toMatchObject({ state: 'ready' })
+    // Once GitHub answers again, the reply goes out once.
+    state.commentImpl = undefined
+    await Effect.runPromise(running.rook.flushActions(start + 21 * 3_600_000))
+    expect((await actions(running))[0]).toMatchObject({ state: 'done' })
+    expect(state.comments).toHaveLength(1)
+  })
+
+  it('stops retrying a write GitHub keeps refusing for its rate limit after a day', async () => {
+    const { running, state } = await ready()
+    state.commands = [command('h', 'help')]
+    state.commentImpl = async (_write, delivery) => {
+      await delivery.beforeWrite()
+      return { status: 'retry', retryAfterMs: 1000 }
+    }
+    await poll(running)
+    const start = Date.now()
+    for (let hour = 0; hour <= 30; hour++) {
+      await Effect.runPromise(running.rook.flushActions(start + hour * 3_600_000))
+    }
+    expect(await actions(running)).toEqual([
+      expect.objectContaining({ state: 'failed', reason: 'expired' }),
+    ])
+  })
+
   it('forgets paused pull requests when the repository goes manual', async () => {
     const { running, client, state } = await ready()
     state.commands = [command('p', 'pause')]
