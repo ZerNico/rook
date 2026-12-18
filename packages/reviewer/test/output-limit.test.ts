@@ -731,6 +731,35 @@ describe('candidates of a conversation that did not finish', () => {
     expect(result.findings.map((f) => f.line).sort((a, b) => a - b)).toEqual([1, 2])
     expect(result.complete).toBe(true)
   })
+
+  it('stay when a smaller group restates one with evidence that does not exist', async () => {
+    const none = planned({ final: { summary: 'Values.', walkthrough: [], candidates: [] } })
+    const broken = planned({
+      final: {
+        summary: 'Values.',
+        walkthrough: [],
+        candidates: [issue(0, { evidence: ['src/values.ts:9999 computes v0'] })],
+      },
+    })
+    const { result } = await run(
+      (req, i) => {
+        if (isVerifier(req) || !whole(req)) {
+          const first = firstUser(req)
+          return first.includes('compute(0)') && !first.includes('Cross-part check')
+            ? broken(req, i)
+            : none(req, i)
+        }
+        return req.response_format ? { content: cutAfterTwo(), cut: true } : { content: 'done' }
+      },
+      { maxOutputTokens: 4096 },
+      largeRepo(),
+    )
+    // The restated candidate is set aside for its evidence. The one it restated is still valid.
+    expect(result.findings.map((f) => f.line).sort((a, b) => a - b)).toEqual([1, 2])
+    expect(result.rejected.map((r) => r.reason)).toEqual([
+      expect.stringMatching(/^Set aside because /),
+    ])
+  })
 })
 
 describe('answer limit wording', () => {

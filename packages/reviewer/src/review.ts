@@ -1989,13 +1989,6 @@ const inference = (
       }
       if (outcome._tag === 'Success') {
         modelErrors = 0
-        // A smaller group that reports one of those candidates again replaces it.
-        for (const c of outcome.success.final.candidates) {
-          const at = orphans.findIndex((k) => sameCandidate(k, c))
-          if (at >= 0) {
-            orphans.splice(at, 1)
-          }
-        }
         done.push({ part, ...outcome.success })
         progressFiles.credit({ part, ...outcome.success })
         if (outcome.success.stopped) {
@@ -2131,7 +2124,7 @@ const inference = (
     }
 
     // Whatever length the model wrote, a candidate goes on within fixed bounds.
-    const pool = [...orphans, ...done.flatMap((d) => d.final.candidates)].map(boundCandidate)
+    const pool = done.flatMap((d) => d.final.candidates).map(boundCandidate)
     const fromParts = pool.length
     let contractSnap = snap
     const boundaries = boundaryLinks(snap, links)
@@ -2150,7 +2143,7 @@ const inference = (
       // Cross-part contract check, only with what verifying the known candidates does not need.
       const reserve = verificationReserve(
         budget,
-        pool.length + (acrossPasses ? 1 : 0),
+        pool.length + orphans.length + (acrossPasses ? 1 : 0),
         perCandidateTokens,
       )
       const ceiling = lower(reserveUnder(hard, reserve), {
@@ -2279,6 +2272,21 @@ const inference = (
           invalid = 'it spans earlier passes but lacks evidence with a location on both sides'
         }
       }
+      if (!invalid && reported.has(`${candidate.path}:${candidate.line}`)) {
+        invalid = 'it was already reported in an earlier pass'
+      }
+      screened.push({ candidate, invalid })
+    }
+    // Candidates of conversations that were split or failed come last. One that a group stated
+    // again counts once, but only when the restated candidate passed screening itself. An invalid
+    // restatement must not take a valid candidate with it.
+    for (const raw of orphans) {
+      const bound = boundCandidate(raw)
+      const candidate = { ...bound, path: reader.normalize(bound.path) }
+      if (screened.some((s) => !s.invalid && sameCandidate(s.candidate, candidate))) {
+        continue
+      }
+      let invalid = yield* validate(snap, reader, candidate)
       if (!invalid && reported.has(`${candidate.path}:${candidate.line}`)) {
         invalid = 'it was already reported in an earlier pass'
       }
