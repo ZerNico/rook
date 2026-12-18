@@ -83,7 +83,7 @@ Reject it when any of these hold:
 - The behavior is clearly intentional or documented and matches the contract the code is meant to follow, and no existing caller is left broken by it.
 - The cited locations do not show what the claim says.
 - The only consequence is work that is repeated, slower or heavier than it could be. Nothing ends up wrong, stuck, leaked or exhausted, and no documented limit or contract is broken.
-If the stated trigger is wrong but the lines you read show another concrete trigger for the same failure at the same line, confirm and state that trigger in the reason.
+Judge the claim as it is stated. A finding is published with the trigger the claim gives, so if that trigger does not lead to the failure, reject the claim, also when you see another way to reach a failure at the same line.
 Answer "insufficient" instead when the decision depends on code you could not read or on output marked incomplete. It is reported as not verified, never as a pass. Code that is not in the repository, such as an external library or a function that is only declared, is not code you could not read. Nobody can read it, so decide from the code that is there. When the failure needs a caller or consumer and none in the repository is affected, reject the claim.
 Confirm only when the evidence shows a reachable failure introduced by the change.
 The "Source excerpts" were read by Rook from the reviewed snapshot and are exact. The claim text and its evidence descriptions are not. Read further with the tools only for what the excerpts and diff do not show. Tool rounds are limited: make independent reads together in one round and do not repeat a call.
