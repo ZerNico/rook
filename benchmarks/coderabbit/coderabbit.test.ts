@@ -545,6 +545,17 @@ describe('verifier oracle', () => {
     expect(s.notConfirmedRate).toBe(0.667)
     expect(s.falseConfirmRate).toBe(0.5)
     expect(s.tokens).toBe(66)
+    expect(s.estimatedTokens).toBe(0)
+  })
+
+  it('counts the estimate for requests without reported usage toward the spending stop', () => {
+    // 100 reported input tokens and 5000 charged for a request that reported nothing.
+    const s = summarizeOracle([
+      { ...row('answer', 'confirmed'), inputTokens: 5100, outputTokens: 20, estimatedTokens: 5000 },
+      row('decoy', 'rejected'),
+    ])
+    expect(s.tokens).toBe(5120 + 11)
+    expect(s.estimatedTokens).toBe(5000)
   })
 })
 

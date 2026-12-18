@@ -3276,8 +3276,15 @@ export interface ClaimAllowance {
 export interface ClaimVerdict {
   verdict: Verdict['verdict'] | 'skipped' | 'error'
   reason: string
+  /** Reported input tokens, plus `estimatedTokens` when a request reported no usage. */
   inputTokens: number
+  /** Reported output tokens. */
   outputTokens: number
+  /**
+   * What Rook charged for requests that reported no usage: their estimated input and the reply
+   * limit. Counted in `inputTokens`, so a spending stop that adds the two never undercounts.
+   */
+  estimatedTokens?: number
 }
 
 /**
@@ -3351,7 +3358,18 @@ export const verifyClaims = (
         ),
       )
       const usage = usageOf(run)
-      const tokens = { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 }
+      // With a request that reported no usage the exact totals are unknown. Keep the reported
+      // part and add the estimate the scheduler charged for the rest.
+      const known = usage.reported ?? {
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+      }
+      const estimated = Math.max(0, run.tokensSeen - known.inputTokens - known.outputTokens)
+      const tokens = {
+        inputTokens: known.inputTokens + estimated,
+        outputTokens: known.outputTokens,
+        ...(estimated ? { estimatedTokens: estimated } : null),
+      }
       if (outcome._tag === 'Failure') {
         out.push({
           verdict: 'error',

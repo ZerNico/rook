@@ -92,8 +92,11 @@ export interface OracleRow {
   line?: number
   verdict: ClaimVerdict['verdict'] | 'not-anchorable'
   reason: string
+  /** Reported input tokens plus `estimatedTokens`. */
   inputTokens: number
   outputTokens: number
+  /** Charged for requests that reported no usage. Part of `inputTokens`. */
+  estimatedTokens?: number
 }
 
 const rate = (n: number, total: number) => (total ? Math.round((n / total) * 1000) / 1000 : null)
@@ -134,7 +137,9 @@ export function summarizeOracle(rows: ReadonlyArray<OracleRow>) {
     notConfirmedRate: rate(answers.claims - answers.confirmed, answers.claims),
     /** Decoys the verifier confirmed. */
     falseConfirmRate: decoys.confirmRate,
+    /** Reported tokens plus the estimate charged for requests that reported no usage. */
     tokens: rows.reduce((n, r) => n + r.inputTokens + r.outputTokens, 0),
+    estimatedTokens: rows.reduce((n, r) => n + (r.estimatedTokens ?? 0), 0),
   }
 }
 
@@ -199,6 +204,7 @@ async function oracleCase(
       reason: v?.reason ?? 'No added line near the comment',
       inputTokens: v?.inputTokens ?? 0,
       outputTokens: v?.outputTokens ?? 0,
+      ...(v?.estimatedTokens ? { estimatedTokens: v.estimatedTokens } : null),
     }
   })
 }

@@ -144,6 +144,41 @@ describe('verifier oracle safeguards', () => {
     ).rejects.toThrow(/review settings have errors.*path_filters must be a list/)
     expect(provider.requests).toHaveLength(0)
   })
+
+  it('counts reported tokens and an estimate for requests without usage', async () => {
+    const script = planned({})
+    const provider = await startScriptedProvider(async (req, i) => {
+      const reply = await script(req, i)
+      if (typeof reply !== 'object' || !('content' in reply)) {
+        return reply
+      }
+      // The tool round reports its usage. The verdict request does not.
+      return req.response_format
+        ? { ...reply, usage: null }
+        : { ...reply, usage: { prompt_tokens: 1000, completion_tokens: 50 } }
+    })
+    const repo = fixture()
+    cleanup.push(() => provider.close(), repo.cleanup)
+    const [verdict] = await runEffect(
+      verifyClaims(
+        {
+          cwd: repo.dir,
+          base: 'main',
+          head: 'feature',
+          model: { baseUrl: provider.baseUrl, model: 'scripted' },
+        },
+        claims,
+        allowance,
+      ),
+    )
+    expect(provider.requests).toHaveLength(2)
+    expect(verdict?.verdict).toBe('confirmed')
+    expect(verdict?.outputTokens).toBe(50)
+    // 1000 reported input tokens, plus what Rook charged for the request that reported nothing:
+    // its estimated input and the whole reply limit.
+    expect(verdict?.estimatedTokens).toBeGreaterThan(4096)
+    expect(verdict?.inputTokens).toBe(1000 + (verdict?.estimatedTokens ?? 0))
+  })
 })
 
 const propertiesOf = (req: ChatRequest) => {
