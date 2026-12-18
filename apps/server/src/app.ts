@@ -39,8 +39,8 @@ import {
   manualLimits,
 } from './db/store'
 import type { Continuation, SeriesProgress } from './db/schema'
-import type { ProviderRow, ReviewRow, Store } from './db/store'
-import { actionPump, commandReply } from './host-actions'
+import type { NewAction, ProviderRow, ReviewRow, Store } from './db/store'
+import { actionPump, addressedReply, commandReply, sameTitle } from './host-actions'
 import type { Hub } from './hub'
 import { discoverModelLimits } from './model-metadata'
 import type { Fetcher } from './model-metadata'
@@ -778,6 +778,17 @@ export const makeRook = (deps: RookDeps) => {
       return repo ?? (yield* fail(404, 'Repository not found'))
     })
 
+  /** Only for automatic publishing. Changes future closures, never ones already sent. */
+  const setThreadResolution = (id: string, resolveAddressed: boolean) =>
+    Effect.gen(function* () {
+      yield* requireRepository(id)
+      const repo = yield* notify(q(store.setResolveAddressed(id, resolveAddressed)))
+      return (
+        repo ??
+        (yield* fail(409, 'Turn on Automatic · Publish to GitHub for this repository first'))
+      )
+    })
+
   const setRepositoryFlags = (id: string, enabled: boolean, publish: boolean) =>
     Effect.gen(function* () {
       if (publish && !enabled) {
@@ -1151,7 +1162,8 @@ export const makeRook = (deps: RookDeps) => {
     update: Parameters<Store['transition']>[1],
     message: string,
     phase: Phase,
-  ) => notify(q(store.transition(id, { ...update, phase }, { phase, message })))
+    actions: ReadonlyArray<NewAction> = [],
+  ) => notify(q(store.transition(id, { ...update, phase }, { phase, message }, actions)))
 
   /** Separate from the worker and its automatic publication policy. A lost
    * connection must not leave the operator guessing whether it is safe to retry. */
@@ -1262,6 +1274,56 @@ export const makeRook = (deps: RookDeps) => {
       return yield* review(id)
     }).pipe(Effect.uninterruptible)
 
+  /**
+   * One durable reply-and-resolve per earlier finding this automatic run verified as fixed, when
+   * its thread can be matched to exactly one finding Rook posted earlier on this PR.
+   */
+  const addressActions = (
+    row: ReviewRow,
+    repo: Repository,
+    host: HostIdentity,
+    proofs: ReviewRow['proofs'],
+  ) =>
+    Effect.gen(function* () {
+      if (
+        row.trigger !== 'automatic' ||
+        repo.resolveAddressed === false ||
+        !proofs?.findings.length ||
+        proofs.head !== row.headSha
+      ) {
+        return []
+      }
+      const posted = yield* q(store.publishedInline(row.repositoryId, row.number, row.createdAt))
+      return proofs.findings.map((proof): NewAction => {
+        const prints = new Set(
+          posted
+            .filter((p) => p.path === proof.path && sameTitle(p.title, proof.title))
+            .map((p) => p.fingerprint),
+        )
+        const fingerprint = prints.size === 1 ? [...prints][0] : undefined
+        return {
+          key: `address:${row.id}:${proof.index}`,
+          kind: 'address',
+          connection: connectionKey(host),
+          installationId: repo.installationId || null,
+          repositoryId: row.repositoryId,
+          number: row.number,
+          reviewId: row.id,
+          headSha: row.headSha,
+          body: addressedReply(proof.verifiedPath, proof.verifiedLine, row.headSha),
+          step: 'reply',
+          target: {
+            index: proof.index,
+            path: proof.verifiedPath,
+            line: proof.verifiedLine,
+            ...(fingerprint ? { fingerprint } : null),
+          },
+          // Without one clear thread, Rook leaves it alone and says so in the workspace.
+          ...(fingerprint ? null : { state: 'skipped' as const, reason: 'unmatched' }),
+        }
+      })
+    })
+
   const execute = (id: string) =>
     Effect.gen(function* () {
       const row = yield* q(store.reviewRow(id))
@@ -1326,6 +1388,7 @@ export const makeRook = (deps: RookDeps) => {
         }
         const progress: { checkpoint?: ReviewCheckpoint } = {}
         let memory: ReviewRow['memory'] = null
+        let proofs: ReviewRow['proofs'] = null
         const baseline = yield* q(store.automaticBaseline(row))
         // A prior preview is not a published finding. Always re-evaluate the head;
         // only the publisher can suppress duplicates against actual GitHub threads.
@@ -1353,6 +1416,9 @@ export const makeRook = (deps: RookDeps) => {
                     ...(baseline ? { baseline } : null),
                     onMemory: (next) => {
                       memory = next
+                    },
+                    onProofs: (next) => {
+                      proofs = next
                     },
                     onProgress: (p) => {
                       // Attach the filtered patch once to the next real activity, so
@@ -1394,6 +1460,7 @@ export const makeRook = (deps: RookDeps) => {
                 ...(result.success.complete && row.trigger === 'automatic' && memory
                   ? { memory }
                   : null),
+                ...(proofs ? { proofs } : null),
                 ...seriesUpdate(row.series, progress.checkpoint, result.success.complete, {
                   model: provider.model,
                   origin: originOf(provider.baseUrl),
@@ -1526,13 +1593,17 @@ export const makeRook = (deps: RookDeps) => {
             outcome,
           )
         }
+        const receipt = published.success
         return yield* finish(
           id,
-          { publication: 'published' },
+          { publication: 'published', ...(receipt ? { inline: receipt.inline } : null) },
           gap
             ? 'Published with a note on what Rook did not review. The next push reviews it again.'
             : 'Published',
           outcome,
+          // Closing verified threads is a separate, durable step that exists only once this
+          // publication is confirmed. A posted gap never closes anything.
+          gap ? [] : yield* addressActions(row, publishTo, config, proofs),
         )
       } finally {
         clearTimeout(timeout)
@@ -1953,6 +2024,7 @@ export const makeRook = (deps: RookDeps) => {
     pulls,
     pullStatus,
     setRepositoryProgress,
+    setThreadResolution,
     setRepositoryFlags,
     setDescriptionSummary,
     setPathFilters,

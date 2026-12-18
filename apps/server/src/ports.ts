@@ -1,6 +1,12 @@
 import type { HostDriver } from './hosts'
 import type { ModelLimits, Progress, ProviderCheck, ReviewLimits, ReviewResult } from '@rook/core'
-import type { AdaptiveKey, ReviewCheckpoint, ReviewMemory, Baseline } from '@rook/reviewer'
+import type {
+  AdaptiveKey,
+  AddressedProofs,
+  ReviewCheckpoint,
+  ReviewMemory,
+  Baseline,
+} from '@rook/reviewer'
 import type { Effect } from 'effect'
 
 // Mirrors the internal interfaces in CONTRACT.md. The server depends on these
@@ -29,6 +35,8 @@ export interface ReviewInput {
   reuseBaseline?: boolean
   baseline?: Baseline
   onMemory?: (memory: ReviewMemory) => void
+  /** Earlier findings this run verified as fixed, from code it read. Server only. */
+  onProofs?: (proofs: AddressedProofs) => void
   onProgress?: (p: Progress) => void
   onContext?: (c: { diff: string; policy: Array<string> }) => void
 }

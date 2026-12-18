@@ -302,6 +302,12 @@ const api = Group.make('rook').add(
     success: Repository,
     error,
   }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.patch('setThreadResolution', '/api/repositories/:id/thread-resolution', {
+    params,
+    payload: S.Struct({ resolveAddressed: flag }),
+    success: Repository,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
   Endpoint.patch('setRepositoryFlags', '/api/repositories/:id', {
     params,
     payload: RepositoryFlags,

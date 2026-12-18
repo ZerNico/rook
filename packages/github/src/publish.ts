@@ -1,5 +1,12 @@
 import { hasCompleteCoverage, publishableGap } from '@rook/core'
-import type { Publication, PullRequest, Repository, Review, ReviewResult } from '@rook/core'
+import type {
+  Publication,
+  PublishReceipt,
+  PullRequest,
+  Repository,
+  Review,
+  ReviewResult,
+} from '@rook/core'
 import type { Context } from './context'
 import { placeDescription } from './description'
 import type { SignDescription } from './description'
@@ -166,7 +173,7 @@ export async function publish(
   approval?: OneTimeApproval,
   signDescription: SignDescription | undefined = approval?.signDescription,
   canCreateSummary = approval?.canCreateSummary,
-): Promise<void> {
+): Promise<PublishReceipt> {
   const checked = checkRepository(repo)
   checkPullRequest(review.pr)
   const result = eligibleResult(repo, review, approval)
@@ -185,7 +192,7 @@ export async function publish(
     list('GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews', { pull_number: number }).then(
       (items) => recs(items, 'reviews'),
     )
-  await ctx.exclusive(publicationLock(checked, number), async () => {
+  return ctx.exclusive(publicationLock(checked, number), async (): Promise<PublishReceipt> => {
     // 1. Current PR state, read fresh.
     const checkLive = async () => {
       const response = await client.get(scope, 'GET /repos/{owner}/{repo}/pulls/{pull_number}', {
@@ -416,6 +423,14 @@ export async function publish(
         async () => hasRunMarker(await reviews()),
         approval?.onWrite,
       )
+    }
+    // Which inline finding became which thread, including ones an earlier run already posted.
+    return {
+      inline: rendered.comments.map(({ path, title, fingerprint }) => ({
+        path,
+        title,
+        fingerprint,
+      })),
     }
   })
 }

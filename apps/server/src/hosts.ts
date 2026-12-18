@@ -5,6 +5,7 @@ import type {
   HostWrite,
   Repository,
   PullRequest,
+  ThreadGuard,
   PullStatus,
   WebhookRequest,
   WebhookVerdict,
@@ -139,6 +140,41 @@ export function defineHost<C>(
           throw new Error('Replies are not supported')
         }
         return native.comment(config(c), local(c, r), write, delivery)
+      },
+    }),
+    ...(native.findingThreads && {
+      findingThreads: async (c: HostConfig, r: Repository, number: number) => {
+        if (!native.findingThreads) {
+          throw new Error('Threads are not supported')
+        }
+        return native.findingThreads(config(c), local(c, r), number)
+      },
+    }),
+    ...(native.replyInThread && {
+      replyInThread: async (
+        c: HostConfig,
+        r: Repository,
+        guard: ThreadGuard,
+        body: string,
+        delivery: WriteDelivery,
+      ): Promise<WriteReceipt> => {
+        if (!native.replyInThread) {
+          throw new Error('Threads are not supported')
+        }
+        return native.replyInThread(config(c), local(c, r), guard, body, delivery)
+      },
+    }),
+    ...(native.resolveThread && {
+      resolveThread: async (
+        c: HostConfig,
+        r: Repository,
+        guard: ThreadGuard,
+        delivery: WriteDelivery,
+      ): Promise<WriteReceipt> => {
+        if (!native.resolveThread) {
+          throw new Error('Threads are not supported')
+        }
+        return native.resolveThread(config(c), local(c, r), guard, delivery)
       },
     }),
     ...(native.configureWebhook && {

@@ -1,13 +1,17 @@
 export type {
   CodeHost,
   CommandKind,
+  FindingThread,
   HostCommand,
   HostWrite,
   HostProgress,
   OpenPullRequest,
   ProgressDelivery,
   ProgressReceipt,
+  PublishReceipt,
   ProgressChannel,
+  StaleReason,
+  ThreadGuard,
   WebhookRequest,
   WebhookVerdict,
   WebhookWake,
@@ -44,6 +48,7 @@ export type Repository = RecordOf<'Repository'>
 export type PullRequest = RecordOf<'PullRequest'>
 export type PullStatus = RecordOf<'PullStatus'>
 export type ReviewSeries = RecordOf<'ReviewSeries'>
+export type ThreadOutcome = RecordOf<'ThreadOutcome'>
 export type Review = RecordOf<'Review'>
 export type Provider = RecordOf<'Provider'>
 export type Status = RecordOf<'Status'>

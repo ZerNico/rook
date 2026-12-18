@@ -15,6 +15,7 @@ import type {
   Repository,
   RepositoryDefaults,
   Review,
+  ThreadOutcome,
 } from '@rook/core'
 import {
   and,
@@ -232,6 +233,7 @@ const toRepository = (row: typeof repositoriesTable.$inferSelect): Repository =>
   ...(row.pathFilters && row.pathFilters.length > 0 ? { pathFilters: [...row.pathFilters] } : null),
   ...(row.skipAuthors?.length ? { skipAuthors: [...row.skipAuthors] } : null),
   ...(row.skipTitleKeywords?.length ? { skipTitleKeywords: [...row.skipTitleKeywords] } : null),
+  ...(row.resolveAddressed ? null : { resolveAddressed: false }),
 })
 
 /** Bound on the stored checkpoint; a larger one just makes the review non-continuable. */
@@ -308,7 +310,10 @@ const toReview = (
   activity: Array<Activity>,
   detail: boolean,
   next?: Next,
+  extra: Pick<Review, 'paused' | 'threads'> = {},
 ): Review => ({
+  ...(extra.paused ? { paused: true } : null),
+  ...(extra.threads?.length ? { threads: extra.threads } : null),
   id: row.id,
   repo: row.repo,
   repositoryId: row.repositoryId,
@@ -327,6 +332,26 @@ const toReview = (
   ...(detail && row.policy ? { policy: row.policy } : null),
   ...(row.series ? { series: toSeries(row, row.series, next) } : null),
 })
+
+/** The browser's view of an address action. Last observed state, no host text. */
+const threadOutcome = (row: ActionRow): ThreadOutcome | undefined => {
+  const index = row.target?.index
+  if (index === undefined) {
+    return undefined
+  }
+  const reason = row.reason ?? undefined
+  const state: ThreadOutcome['state'] =
+    row.state === 'ready' || row.state === 'sending'
+      ? 'waiting'
+      : row.state === 'uncertain'
+        ? 'unconfirmed'
+        : row.state === 'done'
+          ? 'resolved'
+          : row.remoteId
+            ? 'replied'
+            : 'open'
+  return { index, state, ...(reason ? { reason } : null) }
+}
 
 export const makeStore = Effect.gen(function* () {
   const db = yield* makeWithDefaults()
@@ -1376,6 +1401,57 @@ export const makeStore = Effect.gen(function* () {
           return toRepository(row)
         }),
       ),
+    /** Only a publishing repository can change it. Undefined when that isn't the case now. */
+    setResolveAddressed: (id: string, resolveAddressed: boolean) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const [row] = yield* tx
+            .update(repositoriesTable)
+            .set({ resolveAddressed })
+            .where(
+              and(
+                eq(repositoriesTable.id, id),
+                eq(repositoriesTable.active, true),
+                eq(repositoriesTable.enabled, true),
+                eq(repositoriesTable.publish, true),
+              ),
+            )
+            .returning()
+          if (!row) {
+            return undefined
+          }
+          if (!resolveAddressed) {
+            // Turning it off stops closures that haven't started. A write already sent is looked up.
+            yield* tx
+              .update(actionsTable)
+              .set({ state: 'skipped', reason: 'off', updatedAt: now() })
+              .where(
+                and(
+                  eq(actionsTable.repositoryId, id),
+                  eq(actionsTable.kind, 'address'),
+                  eq(actionsTable.state, 'ready'),
+                  eq(actionsTable.step, 'reply'),
+                ),
+              )
+          }
+          yield* tx.insert(eventsTable).values({ kind: 'snapshot', at: now() })
+          return toRepository(row)
+        }),
+      ),
+    /** What earlier publications of this PR posted inline, to find a finding's thread again. */
+    publishedInline: (repositoryId: string, number: number, before: string) =>
+      db
+        .select({ inline: reviewsTable.inline })
+        .from(reviewsTable)
+        .where(
+          and(
+            eq(reviewsTable.repositoryId, repositoryId),
+            eq(reviewsTable.number, number),
+            eq(reviewsTable.publication, 'published'),
+            lt(reviewsTable.createdAt, before),
+          ),
+        )
+        .pipe(Effect.map((rows) => rows.flatMap((r) => r.inline ?? []))),
     setDescriptionSummary: (id: string, descriptionSummary: boolean, summaryDisabled = false) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
@@ -1619,7 +1695,15 @@ export const makeStore = Effect.gen(function* () {
           return undefined
         }
         const next = (yield* liveChildren(db, [id])).get(id)
-        return toReview(row, yield* activityFor(id), true, next)
+        const paused = yield* pausedTx(db, row.repositoryId, row.number)
+        const actions = yield* db
+          .select()
+          .from(actionsTable)
+          .where(and(eq(actionsTable.reviewId, id), eq(actionsTable.kind, 'address')))
+        const threads = actions
+          .flatMap((a) => threadOutcome(a) ?? [])
+          .sort((a, b) => a.index - b.index)
+        return toReview(row, yield* activityFor(id), true, next, { paused, threads })
       }),
     /** Consistent snapshot: cursor and rows from one read transaction. */
     snapshot: (limit: number) =>
@@ -1660,11 +1744,22 @@ export const makeStore = Effect.gen(function* () {
             .select()
             .from(providersTable)
             .orderBy(providerPriority, asc(providersTable.createdAt), asc(providersTable.id))
+          const paused = new Set(
+            (yield* tx
+              .select({
+                repositoryId: pullStatesTable.repositoryId,
+                number: pullStatesTable.number,
+              })
+              .from(pullStatesTable)
+              .where(eq(pullStatesTable.paused, true))).map((p) => `${p.repositoryId}#${p.number}`),
+          )
           return {
             cursor: toNumber(cursorRows[0]?.m),
             reviews: rows.map((row) => {
               const last = latest.get(row.id)
-              return toReview(row, last ? [last] : [], false, next.get(row.id))
+              return toReview(row, last ? [last] : [], false, next.get(row.id), {
+                paused: paused.has(`${row.repositoryId}#${row.number}`),
+              })
             }),
             repositories: repositories.map(toRepository),
             providers,
@@ -1790,13 +1885,20 @@ export const makeStore = Effect.gen(function* () {
           | 'summaryDisabled'
           | 'series'
           | 'continuation'
+          | 'proofs'
+          | 'inline'
         >
       >,
       activity?: Omit<Activity, 'id' | 'at'>,
+      /** Durable follow-up writes that exist only if this transition commits. */
+      actions: ReadonlyArray<NewAction> = [],
     ) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
           const at = now()
+          for (const action of actions) {
+            yield* insertAction(tx, action)
+          }
           yield* tx
             .update(reviewsTable)
             .set({ ...update, updatedAt: at })

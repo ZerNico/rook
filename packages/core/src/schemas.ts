@@ -159,6 +159,8 @@ export const Repository = S.Struct({
   /** Operator skip rules for automatic reviews, added to the repository's own lists. */
   skipAuthors: S.optionalKey(list(S.String)),
   skipTitleKeywords: S.optionalKey(list(S.String)),
+  /** Absent means on. Only applies to automatic publishing. */
+  resolveAddressed: S.optionalKey(S.Boolean),
 })
 // Mutable GitHub metadata is not the pinned revision in a review record.
 const authorId = S.optionalKey(S.Int.check(S.isGreaterThan(0)))
@@ -197,7 +199,21 @@ export const ReviewSeries = S.Struct({
   priorFindings: count,
   canContinue: S.Boolean,
 })
+/**
+ * What Rook did on GitHub for an earlier finding this run verified as fixed. `index` points into
+ * `result.followUp.findings`. Last observed state, not a live check.
+ */
+export const ThreadOutcome = S.Struct({
+  index: count,
+  state: S.Literals(['waiting', 'resolved', 'replied', 'open', 'unconfirmed']),
+  /** A short code for why, such as `disputed`, `reopened`, `denied` or `paused`. */
+  reason: optionalString,
+})
 export const Review = S.Struct({
+  /** A maintainer paused automatic reviews of this pull request. */
+  paused: S.optionalKey(S.Boolean),
+  /** Detail only. */
+  threads: S.optionalKey(list(ThreadOutcome)),
   repositoryId: optionalString,
   series: S.optionalKey(ReviewSeries),
   id: S.String,

@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { hasCompleteCoverage } from '@rook/core'
 import { reviewWith, runEffect } from '../src/index'
-import type { Baseline, ReviewCheckpoint, ReviewMemory } from '../src/index'
+import type {
+  AddressedProofs,
+  Baseline,
+  ReviewCheckpoint,
+  ReviewInput,
+  ReviewMemory,
+} from '../src/index'
 import { candidate, git, makeRepo, planned, startScriptedProvider, textOf } from './helpers'
 
 const dispose: Array<() => void | Promise<void>> = []
@@ -113,7 +119,7 @@ async function pair(
   const cursors: Array<ReviewCheckpoint> = []
   let diff = ''
   const run = async (
-    over: Partial<typeof input & { baseline: Baseline }> = {},
+    over: Partial<typeof input & { baseline: Baseline; onProofs: ReviewInput['onProofs'] }> = {},
     pathFilters?: Array<string>,
     budget?: { maxVerifications: number },
   ) => {
@@ -282,6 +288,45 @@ describe('review memory', () => {
     // It read the current file through the read-only tool before answering.
     expect(rechecks.at(-1)).toContain(fixed)
     expect(value.diagnostics?.stages.verification.toolCalls).toBeGreaterThanOrEqual(1)
+  })
+  it('proves a fix only when the recheck read the cited line itself', async () => {
+    const fixed = 'export const getName = () => lookup() ?? fallbackName'
+    const file = [
+      'const fallbackName = "guest"',
+      'const lookup = (): string | null => null',
+      fixed,
+      '',
+    ]
+    const proofsOf = async (readFirst: boolean) => {
+      const { run } = await pair(
+        { 'src/store.ts': file.join('\n') },
+        {
+          issue: true,
+          readFirst,
+          recheck: { status: 'addressed', line: 3, quote: fixed, reason: 'Falls back to a name.' },
+        },
+      )
+      const proofs: Array<AddressedProofs> = []
+      const { value } = await run({ onProofs: (p) => proofs.push(p) })
+      expect(value.followUp?.findings).toMatchObject([{ status: 'addressed' }])
+      return proofs
+    }
+    const [proof] = await proofsOf(true)
+    expect(proof).toMatchObject({
+      previousId: 'prior',
+      findings: [
+        {
+          index: 0,
+          path: 'src/store.ts',
+          title: 'No name returned',
+          verifiedPath: 'src/store.ts',
+          verifiedLine: 3,
+        },
+      ],
+    })
+    expect(proof.head).toMatch(/^[0-9a-f]{40}$/)
+    // A correct quote it never read is still addressed in the workspace, but proves nothing.
+    expect(await proofsOf(false)).toEqual([])
   })
   it('reports a finding the recheck shows is still there', async () => {
     const broken = 'export const getName = () => null // renamed nothing'

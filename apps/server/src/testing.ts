@@ -3,6 +3,8 @@
 import type {
   CommandKind,
   HostWrite,
+  PublishReceipt,
+  ThreadGuard,
   WriteDelivery,
   WriteReceipt,
   Progress,
@@ -97,6 +99,29 @@ export interface FakeState {
   /** Answer the next comment writes with this instead of posting. */
   commentImpl?: (write: HostWrite, delivery: WriteDelivery) => Promise<WriteReceipt | undefined>
   published: Array<Review>
+  /** What publish reports as posted inline. Defaults to each finding with fingerprint `fp:<title>`. */
+  publishReceipt?: (review: Review) => PublishReceipt
+  /** Rook's finding threads on the host. */
+  threads: Array<{
+    id: string
+    rootId: string
+    fingerprint: string
+    createdAt: string
+    resolved: boolean
+    replies: Array<{ key: string; body: string }>
+    /** A person commented after the review began. */
+    disputed?: boolean
+    /** The host refuses to resolve it. */
+    denyResolve?: boolean
+  }>
+  /** Every thread write, in order, for duplicate checks. */
+  threadWrites: Array<string>
+  /** Answer a thread write with this instead of the default behaviour. */
+  threadImpl?: (
+    kind: 'reply' | 'resolve',
+    guard: ThreadGuard,
+    delivery: WriteDelivery,
+  ) => Promise<WriteReceipt | undefined>
   reviews: Array<ReviewInput>
   /** Operator limits passed with each review, in call order. */
   budgets: Array<ReviewLimits>
@@ -217,6 +242,77 @@ export const fakeEngines = (state: FakeState): Engines => ({
           throw state.publishError
         }
         state.published.push(review)
+        return (
+          state.publishReceipt?.(review) ?? {
+            inline: (review.result?.findings ?? []).map((f) => ({
+              path: f.path,
+              title: f.title,
+              fingerprint: `fp:${f.title}`,
+            })),
+          }
+        )
+      },
+      findingThreads: async () => ({
+        threads: state.threads.map(({ id, rootId, fingerprint, createdAt, resolved }) => ({
+          id,
+          rootId,
+          fingerprint,
+          createdAt,
+          resolved,
+        })),
+        complete: true,
+      }),
+      replyInThread: async (_config, _repo, guard, body, delivery) => {
+        const custom = await state.threadImpl?.('reply', guard, delivery)
+        if (custom) {
+          return custom
+        }
+        const thread = state.threads.find((t) => t.id === guard.threadId)
+        if (delivery.reconcileOnly) {
+          return thread?.replies.some((r) => r.key === guard.key)
+            ? { status: 'sent', remoteId: `reply:${guard.key}` }
+            : { status: 'missing' }
+        }
+        if (!thread) {
+          return { status: 'stale', reason: 'missing' }
+        }
+        if (thread.resolved) {
+          return { status: 'stale', reason: 'resolved' }
+        }
+        if (thread.disputed && guard.quietSince) {
+          return { status: 'stale', reason: 'disputed' }
+        }
+        if (!(await delivery.beforeWrite())) {
+          return { status: 'stale' }
+        }
+        state.threadWrites.push(`reply:${thread.id}`)
+        thread.replies.push({ key: guard.key, body })
+        return { status: 'sent', remoteId: `reply:${guard.key}` }
+      },
+      resolveThread: async (_config, _repo, guard, delivery) => {
+        const custom = await state.threadImpl?.('resolve', guard, delivery)
+        if (custom) {
+          return custom
+        }
+        const thread = state.threads.find((t) => t.id === guard.threadId)
+        if (delivery.reconcileOnly) {
+          return thread?.resolved ? { status: 'sent', remoteId: thread.id } : { status: 'missing' }
+        }
+        if (!thread) {
+          return { status: 'stale', reason: 'missing' }
+        }
+        if (thread.resolved) {
+          return { status: 'stale', reason: 'resolved' }
+        }
+        if (!(await delivery.beforeWrite())) {
+          return { status: 'stale' }
+        }
+        state.threadWrites.push(`resolve:${thread.id}`)
+        if (thread.denyResolve) {
+          return { status: 'denied' }
+        }
+        thread.resolved = true
+        return { status: 'sent', remoteId: thread.id }
       },
       reportProgress: async () => ({ status: 'unsupported' }),
       commands: async () =>
@@ -261,6 +357,8 @@ export const newState = (): FakeState => ({
   pulls: [pr(5, 2)],
   commands: [],
   comments: [],
+  threads: [],
+  threadWrites: [],
   published: [],
   reviews: [],
   budgets: [],

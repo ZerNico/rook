@@ -671,3 +671,23 @@ describe('publish: committable suggestions', () => {
     expect(fake.writes()).toEqual([])
   })
 })
+
+describe('publish: receipt', () => {
+  it('names each inline finding and its fingerprint, including ones posted before', async () => {
+    const { api, fake } = setup(world())
+    const first = await api.publish(CONFIG, REPO, withFinding())
+    expect(first).toEqual({
+      inline: [
+        {
+          path: 'src/a.ts',
+          title: 'Lookup returns null on a miss',
+          fingerprint: expect.stringMatching(/^[0-9a-f]{24}$/),
+        },
+      ],
+    })
+    // A later run with the same finding posts nothing new but still reports the thread.
+    const again = await api.publish(CONFIG, REPO, { ...withFinding(), id: 'run_2' })
+    expect(again).toEqual(first)
+    expect(fake.reviewComments).toHaveLength(1)
+  })
+})

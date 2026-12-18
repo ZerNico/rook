@@ -110,6 +110,21 @@ export function mayWrite(
   )
 }
 
+const normalized = (text: string) =>
+  text
+    .toLowerCase()
+    .replaceAll(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+
+/** The same finding title, as GitHub's fingerprint compares it. */
+export const sameTitle = (a: string, b: string) => normalized(a) === normalized(b)
+
+/** Rook's reply in a thread whose fix it verified. A full commit ID links to that commit. */
+export function addressedReply(path: string, line: number, head: string): string {
+  const where = /^[^`\r\n]{1,200}$/.test(path) ? `\`${path}\` line ${line}` : `line ${line}`
+  return `Rook verified the fix in ${where} at ${head}.`
+}
+
 /**
  * One bounded worker for Rook's own replies and thread changes. No network I/O inside a DB
  * transaction. Each write is marked `sending` right before it goes out, so a crash or a lost
@@ -119,63 +134,47 @@ export function actionPump<E>(
   store: Store,
   connection: Effect.Effect<Connection | undefined, E>,
   log: Logger,
-  extra: (
-    row: ActionRow,
-    config: Connection,
-    repo: Repository,
-    time: number,
-  ) => Effect.Effect<boolean, unknown> = () => Effect.succeed(false),
 ) {
   const mutex = Semaphore.makeUnsafe(1)
+  type Step = Pick<ActionRow, 'state' | 'step'>
+  type Delivery = Parameters<NonNullable<HostDriver['comment']>>[3]
 
-  /** Post the row's reply text with its own key. Returns when the row moved on. */
-  const reply = (row: ActionRow, config: Connection, repo: Repository, time: number) =>
-    Effect.gen(function* () {
-      const comment = config.driver.comment
-      if (!comment || !row.body) {
-        return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'unsupported' })
-      }
-      const body = row.body
-      const reconcileOnly = row.state === 'sending'
-      const receipt: WriteReceipt = yield* Effect.tryPromise(() =>
-        comment(
-          config,
-          repo,
-          { number: row.number, key: row.id, body },
-          {
-            reconcileOnly,
-            beforeWrite: () =>
-              Effect.runPromise(
-                store.advanceAction(row.id, row, { state: 'sending', attempts: 1 }),
-              ),
-          },
-        ),
-      ).pipe(Effect.catch(() => Effect.succeed<WriteReceipt>({ status: 'missing' })))
-      const now = yield* store.action(row.id)
-      if (!now) {
-        return false
-      }
-      return yield* settleWrite(now, receipt, time, { state: 'done', step: 'done' })
-    })
+  /** Run one guarded write. Its intent is committed right before the request goes out. */
+  const write = (row: ActionRow, send: (delivery: Delivery) => Promise<WriteReceipt>) =>
+    Effect.tryPromise(() =>
+      send({
+        reconcileOnly: row.state === 'sending',
+        beforeWrite: () =>
+          Effect.runPromise(store.advanceAction(row.id, row, { state: 'sending', attempts: 1 })),
+      }),
+    ).pipe(Effect.catch(() => Effect.succeed<WriteReceipt>({ status: 'missing' })))
 
   /** Record what one write did. `next` is where a confirmed write moves the row. */
-  const settleWrite = (
-    row: ActionRow,
-    receipt: WriteReceipt,
-    time: number,
-    next: { state: ActionRow['state']; step: ActionRow['step'] },
-  ) =>
+  const settle = (id: string, receipt: WriteReceipt, time: number, next: Step) =>
     Effect.gen(function* () {
+      const row = yield* store.action(id)
+      if (!row) {
+        return false
+      }
       switch (receipt.status) {
         case 'sent':
           return yield* store.advanceAction(row.id, row, {
             ...next,
-            remoteId: receipt.remoteId,
+            remoteId: row.remoteId ?? receipt.remoteId,
             attempts: 0,
             dueAt: 0,
           })
         case 'stale':
-          return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'stale' })
+          // Someone resolved it already. Rook leaves it as it is and doesn't claim it.
+          return yield* store.advanceAction(
+            row.id,
+            row,
+            receipt.reason === 'resolved'
+              ? { state: 'done', step: 'done', reason: 'already-resolved' }
+              : receipt.reason === 'not-allowed'
+                ? { state: 'failed', reason: 'denied' }
+                : { state: 'skipped', reason: receipt.reason ?? 'stale' },
+          )
         case 'denied':
           return yield* store.advanceAction(row.id, row, { state: 'failed', reason: 'denied' })
         case 'retry':
@@ -213,6 +212,197 @@ export function actionPump<E>(
       }
     })
 
+  /** Post the row's own reply text as a PR conversation comment. */
+  const reply = (row: ActionRow, config: Connection, repo: Repository, time: number) =>
+    Effect.gen(function* () {
+      const comment = config.driver.comment
+      if (!comment || !row.body) {
+        return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'unsupported' })
+      }
+      const body = row.body
+      const receipt = yield* write(row, (delivery) =>
+        comment(config, repo, { number: row.number, key: row.id, body }, delivery),
+      )
+      return yield* settle(row.id, receipt, time, { state: 'done', step: 'done' })
+    })
+
+  /** Reply where the fix was verified, then resolve. Only for a thread Rook started. */
+  const address = (row: ActionRow, config: Connection, repo: Repository, time: number) =>
+    Effect.gen(function* () {
+      const { findingThreads, replyInThread, resolveThread } = config.driver
+      const review = row.reviewId ? yield* store.reviewRow(row.reviewId) : undefined
+      const target = row.target ?? {}
+      if (!findingThreads || !replyInThread || !resolveThread || !review || !row.body) {
+        return yield* store.advanceAction(
+          row.id,
+          row,
+          row.state === 'sending'
+            ? { state: 'uncertain', reason: 'unconfirmed' }
+            : { state: 'skipped', reason: 'unsupported' },
+        )
+      }
+      if (row.state === 'ready') {
+        // Decided again right before each write: newest run, switch on, not paused.
+        const stop =
+          repo.resolveAddressed === false
+            ? 'off'
+            : (yield* store.paused(row.repositoryId, row.number))
+              ? 'paused'
+              : (yield* store.newerReviewExists(review))
+                ? 'stale'
+                : undefined
+        if (stop) {
+          return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: stop })
+        }
+      }
+      let thread = { threadId: target.threadId, rootId: target.rootId }
+      if (!thread.threadId || !thread.rootId) {
+        const found = yield* Effect.tryPromise(() => findingThreads(config, repo, row.number)).pipe(
+          Effect.option,
+        )
+        if (found._tag === 'None') {
+          return yield* settle(row.id, { status: 'missing' }, time, row)
+        }
+        const matches = found.value.threads.filter((t) => t.fingerprint === target.fingerprint)
+        if (matches.length !== 1) {
+          return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'unmatched' })
+        }
+        const [match] = matches
+        if (match.resolved) {
+          return yield* store.advanceAction(row.id, row, {
+            state: 'done',
+            step: 'done',
+            reason: 'already-resolved',
+          })
+        }
+        thread = { threadId: match.id, rootId: match.rootId }
+        yield* store.advanceAction(row.id, row, { target: { ...target, ...thread } })
+      }
+      if (!thread.threadId || !thread.rootId) {
+        return false
+      }
+      const guard = {
+        number: row.number,
+        threadId: thread.threadId,
+        rootId: thread.rootId,
+        ...(row.headSha ? { headSha: row.headSha } : null),
+        quietSince: review.createdAt,
+        respectReopen: true,
+        key: row.id,
+      }
+      const body = row.body
+      if (row.step === 'reply') {
+        const receipt = yield* write(row, (delivery) =>
+          replyInThread(config, repo, guard, body, delivery),
+        )
+        // A confirmed reply survives whatever happens to the resolve step.
+        return yield* settle(row.id, receipt, time, { state: 'ready', step: 'resolve' })
+      }
+      const receipt = yield* write(row, (delivery) => resolveThread(config, repo, guard, delivery))
+      return yield* settle(row.id, receipt, time, { state: 'done', step: 'done' })
+    })
+
+  /** `resolve` from a maintainer: every open Rook thread found when the request came in. */
+  const resolveAll = (row: ActionRow, config: Connection, repo: Repository, time: number) =>
+    Effect.gen(function* () {
+      const { findingThreads, resolveThread } = config.driver
+      const target = row.target ?? {}
+      if (!findingThreads || !resolveThread) {
+        return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'unsupported' })
+      }
+      if (row.step === 'discover') {
+        const found = yield* Effect.tryPromise(() => findingThreads(config, repo, row.number)).pipe(
+          Effect.option,
+        )
+        if (found._tag === 'None') {
+          return yield* settle(row.id, { status: 'missing' }, time, row)
+        }
+        const asked = Date.parse(target.requestedAt ?? '')
+        const threads = found.value.threads
+          .filter((t) => !t.resolved && !(Date.parse(t.createdAt) > asked))
+          .map((t) => ({ threadId: t.id, rootId: t.rootId, state: 'pending' as const }))
+        // The list is fixed now. A retry never adds threads.
+        return yield* store.advanceAction(row.id, row, {
+          step: 'resolve',
+          attempts: 0,
+          target: { ...target, threads, ...(found.value.complete ? null : { incomplete: true }) },
+        })
+      }
+      const threads = target.threads ?? []
+      const next = threads.find((t) => t.state === 'pending' || t.state === 'sending')
+      if (!next) {
+        return yield* store.advanceAction(row.id, row, {
+          step: 'reply',
+          body: resolveReply(target),
+        })
+      }
+      const save = (state: (typeof threads)[number]['state']) =>
+        store.advanceAction(row.id, row, {
+          target: {
+            ...target,
+            threads: threads.map((t) => (t.threadId === next.threadId ? { ...t, state } : t)),
+          },
+        })
+      const receipt = yield* Effect.tryPromise(() =>
+        resolveThread(
+          config,
+          repo,
+          { number: row.number, threadId: next.threadId, rootId: next.rootId, key: row.id },
+          {
+            reconcileOnly: next.state === 'sending',
+            beforeWrite: () => Effect.runPromise(save('sending')),
+          },
+        ),
+      ).pipe(Effect.catch(() => Effect.succeed<WriteReceipt>({ status: 'missing' })))
+      const fresh = (yield* store.action(row.id)) ?? row
+      const freshTarget = fresh.target ?? target
+      const mark = (state: (typeof threads)[number]['state']) =>
+        store.advanceAction(row.id, fresh, {
+          attempts: 0,
+          target: {
+            ...freshTarget,
+            threads: (freshTarget.threads ?? threads).map((t) =>
+              t.threadId === next.threadId ? { ...t, state } : t,
+            ),
+          },
+        })
+      switch (receipt.status) {
+        case 'sent':
+          return yield* mark('resolved')
+        case 'denied':
+          return yield* mark('denied')
+        case 'stale':
+          if (receipt.reason === 'closed' || receipt.reason === 'moved') {
+            return yield* store.advanceAction(row.id, fresh, { state: 'skipped', reason: 'stale' })
+          }
+          return yield* mark(
+            receipt.reason === 'not-allowed'
+              ? 'denied'
+              : receipt.reason === 'resolved' || receipt.reason === 'missing'
+                ? 'already'
+                : 'unknown',
+          )
+        case 'retry':
+          return yield* store.advanceAction(row.id, fresh, {
+            dueAt: time + Math.max(receipt.retryAfterMs ?? 0, RETRY_MS),
+          })
+        case 'missing': {
+          // A resolve that may have gone out is only looked up again, then counted as
+          // unconfirmed. It is never sent twice.
+          const sent =
+            (freshTarget.threads ?? threads).find((t) => t.threadId === next.threadId)?.state ===
+            'sending'
+          if (fresh.attempts >= (sent ? MAX_LOOKUPS : MAX_RETRIES)) {
+            return yield* mark('unknown')
+          }
+          return yield* store.advanceAction(row.id, fresh, {
+            attempts: fresh.attempts + 1,
+            dueAt: time + LOOKUP_MS,
+          })
+        }
+      }
+    })
+
   const run = (id: string, time: number) =>
     Effect.gen(function* () {
       const row = yield* store.action(id)
@@ -232,11 +422,13 @@ export function actionPump<E>(
         )
         return
       }
-      if (row.kind === 'ack' && row.step === 'reply') {
+      if (row.kind === 'address') {
+        yield* address(row, config, repo, time)
+      } else if (row.step === 'reply') {
         yield* reply(row, config, repo, time)
-        return
-      }
-      if (!(yield* extra(row, config, repo, time))) {
+      } else if (row.kind === 'resolve') {
+        yield* resolveAll(row, config, repo, time)
+      } else {
         yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'unsupported' })
       }
     }).pipe(
@@ -255,5 +447,5 @@ export function actionPump<E>(
         return ids.length
       }),
     )
-  return { flush, reply, settleWrite }
+  return { flush }
 }

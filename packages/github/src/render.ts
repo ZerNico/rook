@@ -28,6 +28,8 @@ export interface InlineComment {
   startLine?: number
   body: string
   fingerprint: string
+  /** The finding's title, so a later push can find this thread again. */
+  title: string
 }
 
 /** Always accepted in a PR description, in addition to the trusted CodeRabbit placeholder. */
@@ -367,6 +369,7 @@ export function render(
       ...(start < finding.line ? { startLine: start } : null),
       body: commentBody(finding, fp, edit),
       fingerprint: fp,
+      title: finding.title,
     })
   }
 

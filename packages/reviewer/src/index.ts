@@ -1,6 +1,6 @@
 export { adaptiveKeys, type AdaptiveKey } from './schedule'
 export type { ReviewMemory } from './memory'
-export type { Baseline } from './follow-up'
+export type { AddressedProof, AddressedProofs, Baseline } from './follow-up'
 export type { ReviewCheckpoint } from './checkpoint'
 import { Effect } from 'effect'
 import { resolveCommit } from './git'

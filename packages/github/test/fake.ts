@@ -102,6 +102,18 @@ export class FakeGitHub implements Transport {
   reviews: Array<Record<string, unknown>> = []
   reviewComments: Array<Record<string, unknown>> = []
   checkRuns: Array<Record<string, unknown>> = []
+  /** Review threads as GraphQL shows them. Comments use GraphQL field names. */
+  threads: Array<{
+    id: string
+    isResolved: boolean
+    viewerCanReply?: boolean
+    viewerCanResolve?: boolean
+    comments: Array<Record<string, unknown>>
+  }> = []
+  /** GraphQL answers this instead of resolving (an error list, like GitHub with HTTP 200). */
+  resolveErrors: Array<Record<string, unknown>> | undefined
+  /** GraphQL repository database ID, if it should differ. */
+  graphqlRepositoryId = 900
   roles = new Map<string, string>()
   hookConfig: Record<string, unknown> | undefined
   /** Answer for `POST /app-manifests/{code}/conversions`, keyed by code. */
@@ -305,6 +317,72 @@ export class FakeGitHub implements Transport {
         const { owner: _o, repo: _r, check_run_id: _id, ...fields } = params
         Object.assign(run, fields)
         return ok(run)
+      }
+      case 'POST /graphql': {
+        const query = String(params.query)
+        const variables = isRec(params.variables) ? params.variables : {}
+        if (query.startsWith('mutation RookResolve')) {
+          if (this.resolveErrors) {
+            return ok({ data: { resolveReviewThread: null }, errors: this.resolveErrors })
+          }
+          const thread = this.threads.find((t) => t.id === variables.id)
+          if (!thread) {
+            return ok({ data: null, errors: [{ type: 'NOT_FOUND' }] })
+          }
+          thread.isResolved = true
+          return ok({
+            data: { resolveReviewThread: { thread: { id: thread.id, isResolved: true } } },
+          })
+        }
+        const start = typeof variables.after === 'string' ? Number(variables.after) : 0
+        const page = this.threads.slice(start, start + 50)
+        return ok({
+          data: {
+            repository: {
+              databaseId: this.graphqlRepositoryId,
+              pullRequest: {
+                number: variables.number,
+                reviewThreads: {
+                  pageInfo: {
+                    endCursor: String(start + 50),
+                    hasNextPage: start + 50 < this.threads.length,
+                  },
+                  nodes: page.map((t) => ({
+                    id: t.id,
+                    isResolved: t.isResolved,
+                    viewerCanReply: t.viewerCanReply ?? true,
+                    viewerCanResolve: t.viewerCanResolve ?? true,
+                    root: { nodes: t.comments.slice(0, 1) },
+                    recent: { nodes: t.comments.slice(-50) },
+                  })),
+                },
+              },
+            },
+          },
+        })
+      }
+      case 'POST /repos/{owner}/{repo}/pulls/{pull_number}/comments/{comment_id}/replies': {
+        const thread = this.threads.find(
+          (t) => String(t.comments[0]?.fullDatabaseId) === String(params.comment_id),
+        )
+        if (!thread) {
+          throw new HttpError(404, 'Not Found')
+        }
+        const id = this.nextId++
+        const reply = {
+          id,
+          user: user(BOT, 'Bot'),
+          body: String(params.body),
+          in_reply_to_id: params.comment_id,
+        }
+        this.reviewComments.push(reply)
+        thread.comments.push({
+          fullDatabaseId: String(id),
+          createdAt: new Date().toISOString(),
+          body: reply.body,
+          author: { __typename: 'Bot', login: SLUG },
+        })
+        return { status: 201, headers: {}, data: reply }
       }
       case 'PATCH /app/hook/config': {
         // Like Octokit, a top-level `url` would replace the request address.

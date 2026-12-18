@@ -6,7 +6,7 @@ import type {
   PullRequest,
   ReviewResult,
 } from '@rook/core'
-import type { ReviewMemory, ReviewCheckpoint } from '@rook/reviewer'
+import type { AddressedProofs, ReviewMemory, ReviewCheckpoint } from '@rook/reviewer'
 import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
@@ -34,6 +34,13 @@ export interface SeriesProgress {
   completedFiles: number
   totalFiles: number
   reviewedLines: number
+}
+
+/** One inline finding as posted: the thread's fingerprint and what it was about. */
+export interface PostedFinding {
+  path: string
+  title: string
+  fingerprint: string
 }
 
 /** Phases in which a review no longer occupies its parent's continuation slot. */
@@ -96,6 +103,8 @@ export const repositories = sqliteTable('repositories', {
   /** Operator skip rules for automatic reviews (JSON arrays); null means none. */
   skipAuthors: text('skip_authors', { mode: 'json' }).$type<Array<string>>(),
   skipTitleKeywords: text('skip_title_keywords', { mode: 'json' }).$type<Array<string>>(),
+  /** Reply and resolve a thread once a later push verifiably fixes it. Publishing only. */
+  resolveAddressed: integer('resolve_addressed', { mode: 'boolean' }).notNull().default(true),
 })
 
 export const reviews = sqliteTable(
@@ -139,6 +148,10 @@ export const reviews = sqliteTable(
     parentId: text('parent_id'),
     /** Present only for continuable runs and their descendants. */
     series: text('series', { mode: 'json' }).$type<SeriesProgress>(),
+    /** Server only: earlier findings this run verified as fixed in code it read. */
+    proofs: text('proofs', { mode: 'json' }).$type<AddressedProofs>(),
+    /** Server only: what the publication posted inline, to find each thread again later. */
+    inline: text('inline', { mode: 'json' }).$type<Array<PostedFinding>>(),
     /** Server-only; present only when this run's result is incomplete and can be continued. */
     continuation: text('continuation', { mode: 'json' }).$type<Continuation>(),
     createdAt: text('created_at').notNull(),
@@ -218,7 +231,9 @@ export type ActionStep = 'discover' | 'reply' | 'resolve' | 'done'
 /** One thread an explicit resolve request found, and what happened to it. */
 export interface ResolveTarget {
   threadId: string
-  state: 'pending' | 'sending' | 'resolved' | 'denied' | 'unknown'
+  rootId: string
+  /** `already` was resolved by someone else meanwhile and isn't counted. */
+  state: 'pending' | 'sending' | 'resolved' | 'denied' | 'unknown' | 'already'
 }
 
 /** Server-only details of a durable GitHub action. No comment text from GitHub, no credentials. */
@@ -237,6 +252,7 @@ export interface ActionTarget {
   path?: string
   line?: number
   threadId?: string
+  rootId?: string
 }
 
 /**

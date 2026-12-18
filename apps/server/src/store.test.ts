@@ -195,7 +195,7 @@ describe('provider limit migration', () => {
 })
 
 describe('command migration', () => {
-  it('keeps earlier command rows as processed reviews and adds no replies on upgrade', async () => {
+  it('keeps earlier command rows as processed reviews, adds no replies and turns on thread resolution', async () => {
     const dir = tempDir()
     dirs.push(dir)
     const file = join(dir, 'rook.sqlite')
@@ -222,15 +222,25 @@ describe('command migration', () => {
         "insert into commands (id, repository_id, number, created_at, review_id) values ('c1', '101', 5, '2026-12-01T00:00:00.000Z', 'r1')",
       )
       .run()
+    raw
+      .prepare(
+        "insert into repositories (id, full_name, installation_id, enabled, publish) values ('101', 'example/widgets', 7, 1, 1)",
+      )
+      .run()
     raw.close()
     for (let boot = 0; boot < 2; boot++) {
-      const [rows, actions, paused] = await withStore(file, (store) =>
+      const [rows, actions, paused, repos] = await withStore(file, (store) =>
         Effect.all([
           store.db.select().from(commands),
           store.db.select().from(hostActions),
           store.paused('101', 5),
+          store.repositories,
         ]),
       )
+      // Existing publishing repositories resolve verified threads unless turned off.
+      expect(repos).toEqual([
+        { id: '101', fullName: 'example/widgets', installationId: 7, enabled: true, publish: true },
+      ])
       expect(rows).toEqual([
         {
           id: 'c1',

@@ -66,6 +66,35 @@ export interface HostWrite {
   body: string
 }
 
+/** One review thread Rook started for an inline finding, as the host shows it now. */
+export interface FindingThread {
+  id: string
+  /** The host's ID of the thread's first comment, which Rook wrote. */
+  rootId: string
+  /** From the hidden finding marker on that first comment. */
+  fingerprint: string
+  createdAt: string
+  resolved: boolean
+}
+
+/** Conditions a thread must still meet, checked inside the PR lock right before a write. */
+export interface ThreadGuard {
+  number: number
+  threadId: string
+  rootId: string
+  /** The PR head must still be exactly this commit. */
+  headSha?: string
+  /** Leave the thread alone if anyone but Rook commented after this time. */
+  quietSince?: string
+  /**
+   * Leave the thread alone if Rook already said a fix was verified there under another key.
+   * Someone reopened it, and Rook never overrides that.
+   */
+  respectReopen?: boolean
+  /** The durable key of this action. Rook's own reply with it never counts against the guard. */
+  key: string
+}
+
 export interface WriteDelivery {
   /** An earlier attempt may have landed. Only look for it and never write again. */
   reconcileOnly: boolean
@@ -73,10 +102,25 @@ export interface WriteDelivery {
   beforeWrite: () => Promise<boolean>
 }
 
+/** What a publication posted inline: enough to find each finding's thread on a later push. */
+export interface PublishReceipt {
+  inline: Array<{ path: string; title: string; fingerprint: string }>
+}
+
+/** Why a guarded write was left out. */
+export type StaleReason =
+  | 'closed'
+  | 'moved'
+  | 'resolved'
+  | 'reopened'
+  | 'disputed'
+  | 'missing'
+  | 'not-allowed'
+
 export type WriteReceipt =
   | { status: 'sent'; remoteId: string }
   /** Nothing was written: the PR closed or moved, or the write is no longer wanted. */
-  | { status: 'stale' }
+  | { status: 'stale'; reason?: StaleReason }
   /** The host refused the request for good, for example for lack of permission. */
   | { status: 'denied' }
   /** Nothing was written yet. Try again later. */
@@ -127,7 +171,7 @@ export interface CodeHost<Connection> {
     review: Review,
     signDescription?: (text: string) => string,
     canCreateSummary?: () => Promise<boolean>,
-  ): Promise<void>
+  ): Promise<PublishReceipt | void>
   publishOnce(
     config: Connection,
     repo: Repository,
@@ -152,6 +196,27 @@ export interface CodeHost<Connection> {
     config: Connection,
     repo: Repository,
     write: HostWrite,
+    delivery: WriteDelivery,
+  ): Promise<WriteReceipt>
+  /** Rook's own open and resolved finding threads on a PR. `complete` is false if cut short. */
+  findingThreads?(
+    config: Connection,
+    repo: Repository,
+    number: number,
+  ): Promise<{ threads: Array<FindingThread>; complete: boolean }>
+  /** Reply in one of Rook's finding threads, at most once per key. */
+  replyInThread?(
+    config: Connection,
+    repo: Repository,
+    guard: ThreadGuard,
+    body: string,
+    delivery: WriteDelivery,
+  ): Promise<WriteReceipt>
+  /** Resolve one of Rook's finding threads. Never reopens one. */
+  resolveThread?(
+    config: Connection,
+    repo: Repository,
+    guard: ThreadGuard,
     delivery: WriteDelivery,
   ): Promise<WriteReceipt>
   /** Point the host's webhook at `url`, signed with `secret`. Optional: polling still works. */

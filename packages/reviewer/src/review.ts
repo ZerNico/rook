@@ -51,7 +51,7 @@ import type { ContextBudget } from './context'
 import { compareFindings, creditReused, planMemory } from './memory'
 import type { Issue, ReviewMemory } from './memory'
 import { renderInventory } from './diff'
-import type { Baseline } from './follow-up'
+import type { AddressedProof, AddressedProofs, Baseline } from './follow-up'
 import { excerptsFor, isLocated, parseLocation } from './excerpts'
 import { checkModelConfig, describeError, modelLimits, normalizeBaseUrl, withModel } from './model'
 import { importLinks, planRelated, relationshipHints, linkedOutline } from './relationships'
@@ -146,6 +146,8 @@ export interface ReviewInput {
   reuseBaseline?: boolean
   baseline?: Baseline
   onMemory?: (memory: ReviewMemory) => void
+  /** Server only: earlier findings this run verified as fixed, with where it checked. */
+  onProofs?: (proofs: AddressedProofs) => void
   onProgress?: (p: Progress) => void
   onContext?: (c: { diff: string; policy: Array<string> }) => void
 }
@@ -2036,8 +2038,9 @@ const inference = (
       unverified,
     })
     const followUp = compareFindings(original, plan, findings, complete)
+    let proofs: Array<AddressedProof> = []
     if (followUp) {
-      yield* checkPriorFindings(e, original, followUp, plan.previous?.issues ?? [], hard, {
+      proofs = yield* checkPriorFindings(e, original, followUp, plan.previous?.issues ?? [], hard, {
         slots: budget.maxVerifications - total,
         complete,
         maxTurns: maxVerifyTurns,
@@ -2089,6 +2092,14 @@ const inference = (
     }
     if (complete && plan.memory) {
       input.onMemory?.(plan.memory)
+    }
+    if (complete && followUp && proofs.length) {
+      input.onProofs?.({
+        previousId: followUp.previousId,
+        previousHead: followUp.head,
+        head: snap.head,
+        findings: proofs,
+      })
     }
     if (snap.pass) {
       creditReused(original, plan)
@@ -2591,6 +2602,7 @@ const checkPriorFindings = (
   },
 ) =>
   Effect.gen(function* () {
+    const proofs: Array<AddressedProof> = []
     const touched = snap.followUp?.touched
     const queue: Array<{ id: number; issue: Issue }> = []
     for (const [id, f] of follow.findings.entries()) {
@@ -2620,7 +2632,7 @@ const checkPriorFindings = (
     }
     const from = snap.followUp?.head
     if (!checks.length || !from) {
-      return
+      return proofs
     }
     setStage(e.run, 'verification')
     for (const [i, { id, issue }] of checks.entries()) {
@@ -2666,15 +2678,15 @@ const checkPriorFindings = (
           noteReason(follow, rest.id, RECHECK_REASON.budget)
         }
         noteStop(e.run, stop)
-        return
+        return proofs
       }
+      const talk = makeTalk(ceiling, options.maxTurns, 'verifying', finalTokens)
       const outcome = yield* Effect.result(
         Effect.gen(function* () {
           const chat = yield* Chat.fromPrompt([
             { role: 'system', content: RECHECK_SYSTEM },
             { role: 'user', content: prompt },
           ])
-          const talk = makeTalk(ceiling, options.maxTurns, 'verifying', finalTokens)
           const { stopped, text: answer } = yield* investigate(e, chat, talk)
           return (
             directAnswer(decodeRecheck, answer) ??
@@ -2714,7 +2726,24 @@ const checkPriorFindings = (
         ...(answer.status === 'still-present' && path === f.path ? { line: answer.line } : null),
         status: answer.status,
       }
+      // Proof for the server: the fix was verified in current code this recheck actually read.
+      // Recited text alone is not enough, and nothing here comes from a model-controlled field.
+      if (
+        answer.status === 'addressed' &&
+        talk.scope.shown.some(
+          (r) => r.path === path && r.from <= answer.line && answer.line <= r.to,
+        )
+      ) {
+        proofs.push({
+          index: id,
+          path: f.path,
+          title: f.title,
+          verifiedPath: path,
+          verifiedLine: answer.line,
+        })
+      }
     }
+    return proofs
   })
 
 /** Review merge-base(base, head)..head. Fails rather than returning a partial result as clean. */

@@ -19,6 +19,28 @@ export interface Baseline {
   findingPaths: ReadonlyArray<string>
 }
 
+/**
+ * One earlier finding a complete follow-up verified as fixed: the recheck answered "addressed",
+ * quoted the full current line and had read that line itself. `index` points into
+ * `ReviewResult.followUp.findings`. Server only, never part of a DTO or a prompt.
+ */
+export interface AddressedProof {
+  index: number
+  /** The earlier finding, as it was posted. */
+  path: string
+  title: string
+  /** Where the fix was verified at `head`. */
+  verifiedPath: string
+  verifiedLine: number
+}
+
+export interface AddressedProofs {
+  previousId: string
+  previousHead: string
+  head: string
+  findings: Array<AddressedProof>
+}
+
 export interface FollowUp {
   head: string
   touched: Set<string>

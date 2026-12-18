@@ -84,10 +84,13 @@ export interface ToolScope {
   unavailable: number
   /** Compact descriptions of calls that returned code, oldest first, bounded. */
   reads: Array<string>
+  /** Head lines this conversation was actually shown, by path. Evidence for a verified fix. */
+  shown: Array<{ path: string; from: number; to: number }>
 }
 
 /** Longest list of earlier reads kept for a later conversation. */
 export const MAX_READ_LOG = 24
+const MAX_SHOWN = 64
 
 export const makeToolScope = (ceiling: number): ToolScope => ({
   ceiling,
@@ -97,6 +100,7 @@ export const makeToolScope = (ceiling: number): ToolScope => ({
   repeats: 0,
   unavailable: 0,
   reads: [],
+  shown: [],
 })
 
 /** Reader answers that carry no evidence: the target is excluded, missing or unreadable. */
@@ -162,7 +166,7 @@ export const reviewToolsLayer = (
         p.startLine !== undefined || p.endLine !== undefined
           ? `:${p.startLine ?? 1}${p.endLine !== undefined ? `-${p.endLine}` : ''}`
           : ''
-      return guard(
+      const read = guard(
         'readFile',
         p,
         `Read ${reader.normalize(p.path)}`,
@@ -173,6 +177,20 @@ export const reviewToolsLayer = (
         p,
         `read ${reader.normalize(p.path)}${range}${rev === 'base' ? '@base' : ''}`,
       )
+      // Remember exactly which head lines came back, from Rook's own header, not the request.
+      return rev === 'head'
+        ? read.pipe(
+            Effect.tap((out) =>
+              Effect.sync(() => {
+                const path = reader.normalize(p.path)
+                const header = /^(.+) @ head, lines (\d+)-(\d+) of \d+/.exec(out)
+                if (header?.[1] === path && scope.shown.length < MAX_SHOWN) {
+                  scope.shown.push({ path, from: Number(header[2]), to: Number(header[3]) })
+                }
+              }),
+            ),
+          )
+        : read
     },
     searchCode: (p) => {
       const rev = revisionOf(p.revision)

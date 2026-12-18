@@ -280,6 +280,8 @@ const handlers = (deps: ApiDeps) => {
         ),
       setRepositoryProgress: ({ params, payload }) =>
         typed(rook.setRepositoryProgress(params.id, payload)),
+      setThreadResolution: ({ params, payload }) =>
+        typed(rook.setThreadResolution(params.id, payload.resolveAddressed)),
       setRepositoryFlags: ({ params, payload }) =>
         typed(rook.setRepositoryFlags(params.id, payload.enabled, payload.publish)),
       setBaseBranches: ({ params, payload }) =>

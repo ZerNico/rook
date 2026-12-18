@@ -6,6 +6,7 @@ import { reportProgress } from './progress'
 import { publish } from './publish'
 import { publication } from './render'
 import { comment } from './replies'
+import { findingThreads, replyInThread, resolveThread } from './threads'
 import { connect, pulls, pullStatus, repositories } from './repos'
 import { reviewConfig } from './review-config'
 import { withSnapshot } from './snapshot'
@@ -17,7 +18,13 @@ export type GitHubApi = CodeHost<AppConfig> &
   Required<
     Pick<
       CodeHost<AppConfig>,
-      'configureWebhook' | 'verifyWebhook' | 'completeRegistration' | 'comment'
+      | 'configureWebhook'
+      | 'verifyWebhook'
+      | 'completeRegistration'
+      | 'comment'
+      | 'findingThreads'
+      | 'replyInThread'
+      | 'resolveThread'
     >
   >
 
@@ -38,9 +45,16 @@ export function createGitHub(overrides: Partial<Deps> = {}): GitHubApi {
     publication,
     publish: (config, repo, review, signDescription, canCreateSummary) =>
       publish(ctx, config, repo, review, undefined, signDescription, canCreateSummary),
-    publishOnce: (config, repo, review, approval) => publish(ctx, config, repo, review, approval),
+    publishOnce: async (config, repo, review, approval) => {
+      await publish(ctx, config, repo, review, approval)
+    },
     commands: (config, repo, since) => commands(ctx, config, repo, since),
     comment: (config, repo, write, delivery) => comment(ctx, config, repo, write, delivery),
+    findingThreads: (config, repo, number) => findingThreads(ctx, config, repo, number),
+    replyInThread: (config, repo, guard, body, delivery) =>
+      replyInThread(ctx, config, repo, guard, body, delivery),
+    resolveThread: (config, repo, guard, delivery) =>
+      resolveThread(ctx, config, repo, guard, delivery),
     reportProgress: (config, repo, channel, progress, delivery) =>
       reportProgress(ctx, config, repo, channel, progress, delivery),
     configureWebhook: (config, hook) => configureWebhook(ctx, config, hook),
