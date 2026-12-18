@@ -12,6 +12,7 @@ import {
   FINAL_INVESTIGATION,
   INVESTIGATOR_SYSTEM,
   MORE_CANDIDATES,
+  VERIFIER_SYSTEM,
   compactRetry,
 } from '../src/prompts'
 import { candidate, makeRepo, planned, startScriptedProvider, textOf } from './helpers'
@@ -574,5 +575,38 @@ describe('answer limit wording', () => {
     }
     expect(compactRetry('Finish.', [])).not.toContain('Rook kept')
     expect(compactRetry('Finish.', [])).toContain('List your candidates, at most 6')
+  })
+})
+
+describe('what counts as a defect', () => {
+  it('leaves repeated or slower work to the author unless something ends up wrong', () => {
+    expect(INVESTIGATOR_SYSTEM).toContain(
+      'The consequence must be something that ends up wrong. Work that is only repeated, slower or heavier than it could be, such as a retry without a pause, is a "consider" remark.',
+    )
+    expect(INVESTIGATOR_SYSTEM).toContain(
+      'It becomes a defect only when a documented limit or contract requires the missing behavior, or when it can hang, leak or exhaust a resource.',
+    )
+    expect(COMPACT_INVESTIGATOR).toContain(
+      'Work that is only repeated, slower or heavier than it could be is not a defect',
+    )
+    expect(VERIFIER_SYSTEM).toContain(
+      'The only consequence is work that is repeated, slower or heavier than it could be. Nothing ends up wrong, stuck, leaked or exhausted, and no documented limit or contract is broken.',
+    )
+    // The defect list itself is unchanged.
+    expect(INVESTIGATOR_SYSTEM).toContain(
+      'Lifetime and limits: unbounded caches, queues or buffers, missing timeouts, slow work under a lock.',
+    )
+  })
+
+  it('has the verifier decide when the missing code is not in the repository', () => {
+    expect(VERIFIER_SYSTEM).toContain(
+      'Code that is not in the repository, such as an external library or a function that is only declared, is not code you could not read.',
+    )
+    expect(VERIFIER_SYSTEM).toContain(
+      'When the failure needs a caller or consumer and none in the repository is affected, reject the claim.',
+    )
+    expect(VERIFIER_SYSTEM).toContain(
+      'Answer "insufficient" instead when the decision depends on code you could not read or on output marked incomplete.',
+    )
   })
 })

@@ -14,7 +14,7 @@ The model also reads the pull request description, read again when the review st
 
 Rook groups related files where possible and splits large patches to fit the model's context window. Each group gets a fresh conversation with read-only tools to list files, search code, read lines and inspect diffs. The model never gets a shell, network access or credentials.
 
-The model reads new code as its first reviewer. For every new or rewritten function it tries unusual inputs, failures and retries, cancellation and cleanup, two callers at once, unbounded growth, permission checks, error states in the UI and differences from the code it replaces. For changed contracts it also checks existing callers. It lists every defect it believes with a concrete trigger. A separate verifier drops the wrong ones, so the model doesn't hold back a plausible defect it couldn't fully prove.
+The model reads new code as its first reviewer. For every new or rewritten function it tries unusual inputs, failures and retries, cancellation and cleanup, two callers at once, unbounded growth, permission checks, error states in the UI and differences from the code it replaces. For changed contracts it also checks existing callers. It lists every defect it believes with a concrete trigger. A separate verifier drops the wrong ones, so the model doesn't hold back a plausible defect it couldn't fully prove. Work that is only repeated, slower or heavier than it could be, such as a retry without a pause, is not a defect unless a documented limit requires otherwise or it can hang, leak or exhaust a resource.
 
 When Rook asks for an assessment of individual files, the model must mark every file or section:
 
@@ -30,7 +30,7 @@ After working through the groups, Rook can give open files a second look within 
 
 Once the groups are covered, Rook can use spare budget to check interactions across groups. For example, one group might change the return value and another might add a caller that assumes it always gets a user.
 
-Rook checks reported locations, removes duplicates (the same line with a similar title, so two different issues on one line both stay) and sends each remaining claim to a separate conversation for verification. The verifier gets source excerpts and can read more code if the budget allows. For code that is new in the change it checks that the trigger reaches the failure at head. It rules a claim out as unreachable only when every way to reach the code is guarded. Only verified claims become findings. Rook doesn't run the code.
+Rook checks reported locations, removes duplicates (the same line with a similar title, so two different issues on one line both stay) and sends each remaining claim to a separate conversation for verification. The verifier gets source excerpts and can read more code if the budget allows. For code that is new in the change it checks that the trigger reaches the failure at head. It rules a claim out as unreachable only when every way to reach the code is guarded. When a claim depends on code that is not in the repository, such as a library or a function that is only declared, the verifier decides from the code that is there instead of leaving the claim unverified. Only verified claims become findings. Rook doesn't run the code.
 
 ## What coverage means
 
