@@ -39,6 +39,9 @@ export function createInvalidator(qc: QueryClient, delayMs = 150) {
       void qc.invalidateQueries({ queryKey: keys.settings })
       void qc.invalidateQueries({ queryKey: keys.repositoryDefaults })
       void qc.invalidateQueries({ queryKey: keys.status })
+      // Answers and learnings change without a review event.
+      void qc.invalidateQueries({ queryKey: keys.learningsAll })
+      void qc.invalidateQueries({ queryKey: keys.threadRepliesAll })
     }
     for (const id of reviews) {
       void qc.invalidateQueries({ queryKey: keys.review(id) })

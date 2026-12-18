@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import type { ReactNode } from 'react'
 import type { Repository } from '@rook/core'
 import { TriangleAlertIcon } from 'lucide-react'
 import { Switch } from './ui/switch'
@@ -147,6 +148,50 @@ export function ThreadResolutionControl({
           onCheckedChange={onChange}
         />
       </div>
+    </div>
+  )
+}
+
+/**
+ * Whether Rook answers people in its own review threads. Only automatic publishing can use it,
+ * so it reads as off and can't be changed in other modes. Absent means on.
+ */
+export function ThreadRepliesControl({
+  repo,
+  slug,
+  publishing,
+  pending,
+  onChange,
+  children,
+}: {
+  repo: Repository
+  slug?: string
+  publishing: boolean
+  pending: boolean
+  onChange: (replyInThreads: boolean) => void
+  children?: ReactNode
+}) {
+  const id = useId()
+  return (
+    <div role="group" aria-labelledby={`${id}-title`} aria-describedby={`${id}-hint`}>
+      <p id={`${id}-title`} className="text-[0.9rem] font-medium">
+        Replies in review threads
+      </p>
+      <p id={`${id}-hint`} className="mt-0.5 text-[0.82rem] leading-snug text-muted-foreground">
+        {publishing
+          ? `When someone with write access replies to one of Rook’s findings, Rook answers in that thread with your model.${slug ? ` In a conversation between people, mention @${slug} to ask Rook.` : ''} Rook doesn’t answer bots or people without write access.`
+          : 'Available when automatic reviews publish to GitHub.'}
+      </p>
+      <div className="mt-2">
+        <ProgressSwitch
+          label="Reply in review threads"
+          name={repo.fullName}
+          checked={publishing && repo.replyInThreads !== false}
+          disabled={pending || !publishing}
+          onCheckedChange={onChange}
+        />
+      </div>
+      {children}
     </div>
   )
 }

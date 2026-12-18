@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { groupWalkthrough } from '@rook/core'
 import type { Finding, Review, ReviewResult, Severity } from '@rook/core'
@@ -27,7 +28,18 @@ import { formatCount, formatDuration, plural } from '../lib/format'
 import { cn } from '../lib/utils'
 
 export interface FindingsPanelProps {
-  review: Pick<Review, 'phase' | 'result' | 'error' | 'policy' | 'model' | 'activity' | 'series'>
+  review: Pick<
+    Review,
+    | 'phase'
+    | 'result'
+    | 'error'
+    | 'policy'
+    | 'model'
+    | 'activity'
+    | 'series'
+    | 'learnings'
+    | 'repositoryId'
+  >
   files: Array<DiffFile>
   elapsedMs: number
   onViewInDiff: (path: string, line: number) => void
@@ -569,6 +581,36 @@ function ReviewDetails({
                   No files were listed as skipped, but the review didn’t finish.
                 </p>
               )}
+            </DetailSection>
+          )}
+          {review.learnings && review.learnings.length > 0 && (
+            <DetailSection title="Learnings included" count={review.learnings.length}>
+              <ul className="m-0 list-none space-y-2.5 p-0">
+                {review.learnings.map((l) => (
+                  <li key={l.id} className="text-[0.86rem] leading-snug [overflow-wrap:anywhere]">
+                    {l.text}
+                    <span className="mt-0.5 block text-[0.78rem] text-muted-foreground">
+                      {l.path === null ? (
+                        'Whole repository'
+                      ) : (
+                        <code className="font-mono">{l.path}</code>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {review.repositoryId && (
+                <Link
+                  to="/repositories"
+                  search={{ repo: review.repositoryId, panel: 'learnings' }}
+                  className="mt-3 inline-flex min-h-8 items-center rounded-sm text-[0.84rem] font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Manage learnings
+                </Link>
+              )}
+              <p className="mt-2 max-w-prose text-[0.82rem] leading-snug text-muted-foreground">
+                Rook sent these to the model as guidance for this review, as they read then.
+              </p>
             </DetailSection>
           )}
           {policy && policy.length > 0 && (

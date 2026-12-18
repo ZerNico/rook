@@ -61,7 +61,7 @@ Rook polls GitHub every 30 seconds by default, with a small random delay. Pollin
 
 1. Open Rook at its public HTTPS address. Loopback and plain HTTP addresses won't work.
 2. Go to **Repositories → Instant updates → Set up instant updates**. Rook generates a secret and sets the App’s webhook URL to `https://<your-rook>/api/github/webhook`.
-3. In the App settings on GitHub, tick **Active** under Webhook and subscribe to **Pull request** and **Issue comment**. GitHub's API can't do these steps for Rook. You may need to grant **Issues: Read** first.
+3. In the App settings on GitHub, tick **Active** under Webhook and subscribe to **Pull request**, **Issue comment** and **Pull request review comment**. GitHub's API can't do these steps for Rook. You may need to grant **Issues: Read** first. Without the review comment event, [replies in review threads](learnings.md) still arrive with the next poll.
 4. Check **Instant updates** for the delivery time after the first event arrives.
 
 Behind an authentication proxy such as Authelia or Authentik, allow only `POST /api/github/webhook` through without a browser login. GitHub can't sign in. Rook [verifies the delivery signature](security.md#webhook-authentication) whether it arrives through the proxy or directly.

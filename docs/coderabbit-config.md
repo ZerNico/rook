@@ -30,6 +30,21 @@ These lines in the **PR description** aren't comments but work alongside them:
 | `@rook ignore` or `@coderabbitai ignore` | Skip automatic reviews while the line is present |
 | `@rook summary` or `@coderabbitai summary` | Choose where an authorized description summary goes |
 
+## Replies in review threads
+
+Commands go in the PR conversation. In one of Rook's own finding threads, a person with write access can simply reply, and Rook answers. Mentioning the App, for example `@northwind-review`, always works. See [replies and learnings](learnings.md).
+
+| V2 and V3 | How Rook uses it |
+| --- | --- |
+| `chat.auto_reply` | Defaults to `true`. With `false`, Rook answers a reply in its thread only when it mentions the App. |
+
+```yaml
+chat:
+  auto_reply: false
+```
+
+Rook reads this setting from the target branch, like other rules. If it can't read the file, it answers mentions only. Other `chat` settings aren't supported. The repository switch **Reply in review threads** turns answers off completely.
+
 ## Automatic review rules
 
 This V2 example adds two target branch patterns, requires either `ready` or `urgent`, and skips blocked PRs, a bot and work in progress.

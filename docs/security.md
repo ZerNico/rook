@@ -4,7 +4,7 @@ Rook is a single-operator service. **Private** means Rook doesn't post to GitHub
 
 ## What leaves the instance
 
-- **Model provider:** Rook sends the selected diff, applicable guidance, review context such as the PR title and the results of permitted tool calls. The provider may retain logs. Treat those logs, credentials and repository content as sensitive. The PR description isn't model input.
+- **Model provider:** Rook sends the selected diff, applicable guidance, review context such as the PR title and the results of permitted tool calls. The provider may retain logs. Treat those logs, credentials and repository content as sensitive. The PR description isn't model input. When Rook [answers in a review thread](learnings.md), it also sends the finding, the last few messages of that thread and the code it reads. Path filters can't recognize a secret someone pastes into a comment.
 - **GitHub:** Rook uses a GitHub App to read repository and PR data. Only the publisher can post reviews. [Public output](publishing.md) can include findings, comments, checks and edits to the PR description. Start with a read-only App installed on selected repositories and inspect a private preview before allowing writes.
 - **Author pictures:** The browser requests photos from Rook. Rook requests them from `avatars.githubusercontent.com` by numeric ID without forwarding browser cookies or reviewer credentials. Missing pictures fall back to initials.
 
@@ -14,7 +14,7 @@ Rook has no telemetry, license server or hosted account requirement. The update 
 
 Rook treats incoming code, PR text and model output as untrusted. Repository policy and instructions come from the pinned target revision, never the incoming version. The GitHub adapter fetches Git objects into a temporary bare repository without a checkout, hooks, submodules or package installation.
 
-The investigator and verifier can request bounded file reads, searches, file listings and diffs. The model gets no shell, arbitrary network access, credentials or publishing tool. The application handles GitHub and model requests. Rook doesn't run the reviewed project or require a workflow runner.
+The investigator, verifier and thread answers can request bounded file reads, searches, file listings and diffs. The model gets no shell, arbitrary network access, credentials or publishing tool. The application handles GitHub and model requests. Rook doesn't run the reviewed project or require a workflow runner.
 
 [Path restrictions](coderabbit-config.md#review-scope-and-instructions) apply to the model's diff and tools, including both names of a rename. Built-in secret patterns exclude paths such as `.env`, `.env.*`, `*.pem`, `*.key`, SSH keys, `.npmrc` and `secrets/**`. See the [full pattern list](../packages/reviewer/src/policy.ts). These filters match paths. They can't protect a secret pasted into an otherwise allowed source file.
 

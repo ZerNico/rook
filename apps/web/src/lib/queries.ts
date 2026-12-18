@@ -1,9 +1,10 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
-import type { RepositoryDefaults, Review, Snapshot, Status } from '@rook/core'
+import type { Repository, RepositoryDefaults, Review, Snapshot, Status } from '@rook/core'
 import type {
   ConnectHost,
   CreatePreview,
+  LearningEdit,
   Login,
   SaveProvider,
   SettingsPatch,
@@ -23,6 +24,12 @@ export const keys = {
   publications: ['publication'] as const,
   publication: (id: string) => ['publication', id] as const,
   pulls: (repoId: string) => ['pulls', repoId] as const,
+  /** Prefix of every repository's learnings. */
+  learningsAll: ['learnings'] as const,
+  learnings: (repoId: string) => ['learnings', repoId] as const,
+  /** Prefix of every repository's answers in review threads. */
+  threadRepliesAll: ['thread-replies'] as const,
+  threadReplies: (repoId: string) => ['thread-replies', repoId] as const,
 }
 
 /** Retry transient failures once; a 4xx (missing, forbidden) will not get better by waiting. */
@@ -506,4 +513,86 @@ export function useAuthMutations() {
       onSuccess: setStatus,
     }),
   }
+}
+
+/** Guidance people taught Rook for one repository. Refetched on every live snapshot event. */
+export const learningsQuery = (repoId: string) =>
+  queryOptions({
+    queryKey: keys.learnings(repoId),
+    queryFn: ({ signal }) => rook((c) => c.rook.learnings({ params: { id: repoId } }), signal),
+    retry: retryTransient,
+  })
+
+/** Rook's recent answers in review threads on one repository, with their usage. */
+export const threadRepliesQuery = (repoId: string) =>
+  queryOptions({
+    queryKey: keys.threadReplies(repoId),
+    queryFn: ({ signal }) => rook((c) => c.rook.threadReplies({ params: { id: repoId } }), signal),
+    retry: retryTransient,
+  })
+
+const storeRepository = (qc: QueryClient, repository: Repository) =>
+  qc.setQueryData<Snapshot>(keys.snapshot, (old) =>
+    old
+      ? {
+          ...old,
+          repositories: old.repositories.map((r) => (r.id === repository.id ? repository : r)),
+        }
+      : old,
+  )
+
+/** Whether Rook answers people in its own review threads. Publishing repositories only. */
+export function useSetReplyInThreads() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { id: string; replyInThreads: boolean }) =>
+      rook((c) =>
+        c.rook.setReplyInThreads({
+          params: { id: input.id },
+          payload: { replyInThreads: input.replyInThreads },
+        }),
+      ),
+    onSuccess: (repository) => storeRepository(qc, repository),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.snapshot }),
+  })
+}
+
+/** Whether new learnings wait for approval before reviews use them. */
+export function useSetApproveLearnings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { id: string; approveLearnings: boolean }) =>
+      rook((c) =>
+        c.rook.setApproveLearnings({
+          params: { id: input.id },
+          payload: { approveLearnings: input.approveLearnings },
+        }),
+      ),
+    onSuccess: (repository) => storeRepository(qc, repository),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.snapshot }),
+  })
+}
+
+/** Edit, approve, enable or disable one learning. Never optimistic: the reply is what's stored. */
+export function useUpdateLearning(repoId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { learningId: string } & LearningEdit) =>
+      rook((c) =>
+        c.rook.updateLearning({
+          params: { id: repoId, learningId: input.learningId },
+          payload: { text: input.text, path: input.path, state: input.state },
+        }),
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.learnings(repoId) }),
+  })
+}
+
+export function useDeleteLearning(repoId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (learningId: string) =>
+      rook((c) => c.rook.deleteLearning({ params: { id: repoId, learningId }, payload: {} })),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.learnings(repoId) }),
+  })
 }

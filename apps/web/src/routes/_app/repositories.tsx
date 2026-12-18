@@ -1,6 +1,6 @@
 import { connectedHost } from '../../lib/code-host'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import type { Repository } from '@rook/core'
@@ -37,10 +37,13 @@ import type { BranchChoice } from '../../components/base-branches'
 import { SkipRulesDialog, skipSummary } from '../../components/skip-rules'
 import {
   ProgressControls,
+  ThreadRepliesControl,
   ThreadResolutionControl,
   progressChoices,
   progressSummary,
 } from '../../components/progress-controls'
+import { LearningsManager, ReplyUsage, learningsSummary } from '../../components/learnings'
+import type { LearningFilter } from '../../components/learnings'
 import { RepositoryDefaults } from '../../components/repository-defaults'
 import {
   MODES,
@@ -67,12 +70,15 @@ import { Spinner } from '../../components/ui/spinner'
 import { errorMessage } from '../../lib/api'
 import { FormError } from '../../components/form'
 import {
+  learningsQuery,
   repositoryDefaultsQuery,
   statusQuery,
+  threadRepliesQuery,
   useEnableWebhook,
   usePatchRepository,
   useSetBaseBranches,
   useSetDescriptionSummary,
+  useSetReplyInThreads,
   useSetRepositoryProgress,
   useSetThreadResolution,
   useSyncRepositories,
@@ -91,6 +97,10 @@ interface RepositoriesSearch {
   repo?: string
   /** The list filter, kept while moving between the list and one repository. */
   q?: string
+  /** A part of the selected repository's settings shown in place of the rest. */
+  panel?: 'learnings'
+  /** Which learnings the manager lists. */
+  show?: Exclude<LearningFilter, 'all'>
 }
 
 export const Route = createFileRoute('/_app/repositories')({
@@ -99,6 +109,8 @@ export const Route = createFileRoute('/_app/repositories')({
     state: searchString(s, 'state')?.slice(0, 100),
     repo: searchString(s, 'repo')?.slice(0, 200),
     q: searchString(s, 'q')?.slice(0, 200) || undefined,
+    panel: searchString(s, 'panel') === 'learnings' ? 'learnings' : undefined,
+    show: (['pending', 'active', 'disabled'] as const).find((v) => v === searchString(s, 'show')),
   }),
   component: RepositoriesPage,
 })
@@ -301,6 +313,7 @@ function RepositoriesPage() {
                       key={selected.id}
                       repo={selected}
                       query={query}
+                      slug={host.slug}
                       checksDenied={checksDenied}
                     />
                   </div>
@@ -625,7 +638,10 @@ function InstantUpdates({
               </a>
               , tick Active under Webhook.
             </li>
-            <li>Subscribe to Pull request and Issue comment events, then save.</li>
+            <li>
+              Subscribe to Pull request, Issue comment and Pull request review comment events, then
+              save.
+            </li>
           </ol>
         )}
         {webhook && !lastLabel && (
@@ -701,13 +717,16 @@ function OpenButton({
   label,
   children,
   onClick,
+  ref,
 }: {
   label: string
   children: ReactNode
   onClick: () => void
+  ref?: Ref<HTMLButtonElement>
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-label={label}
       onClick={onClick}
@@ -784,16 +803,28 @@ function Section({ title, children }: { title?: string; children: ReactNode }) {
 function RepoSettings({
   repo,
   query,
+  slug,
   checksDenied,
 }: {
   repo: Repository
   query: string
+  slug?: string
   checksDenied: boolean
 }) {
   const patch = usePatchRepository()
   const descriptionPatch = useSetDescriptionSummary()
   const progressPatch = useSetRepositoryProgress()
   const resolvePatch = useSetThreadResolution()
+  const repliesPatch = useSetReplyInThreads()
+  const learnings = useQuery(learningsQuery(repo.id))
+  const replies = useQuery({
+    ...threadRepliesQuery(repo.id),
+    enabled: repo.enabled && repo.publish,
+  })
+  const navigate = useNavigate()
+  const learningsHeading = useRef<HTMLHeadingElement>(null)
+  const learningsButton = useRef<HTMLButtonElement>(null)
+  const returning = useRef(false)
   const branchesPatch = useSetBaseBranches()
   const [confirmPost, setConfirmPost] = useState(false)
   const [confirmDescription, setConfirmDescription] = useState(false)
@@ -806,10 +837,28 @@ function RepoSettings({
 
   // On a phone, opening a repository moves focus to its settings instead of a hidden list item.
   useEffect(() => {
-    if (search.repo === repo.id && isPhone()) {
+    if (search.repo === repo.id && isPhone() && !search.panel) {
       heading.current?.focus()
     }
-  }, [search.repo, repo.id])
+  }, [search.repo, repo.id, search.panel])
+
+  // Back from learnings, focus returns to the field that opened them.
+  useEffect(() => {
+    if (!search.panel && returning.current) {
+      returning.current = false
+      learningsButton.current?.focus()
+    }
+  }, [search.panel])
+
+  const openLearnings = () =>
+    void navigate({
+      to: '/repositories',
+      search: { repo: repo.id, q: query || undefined, panel: 'learnings' },
+    })
+  const closeLearnings = () => {
+    returning.current = true
+    void navigate({ to: '/repositories', search: { repo: repo.id, q: query || undefined } })
+  }
 
   const mode = modeOf(repo)
   const summary: Summary = summaryOf(repo)
@@ -903,134 +952,187 @@ function RepoSettings({
             </Button>
           </div>
         </div>
-        <div className="divide-y divide-border">
-          <Section>
-            <Field label="Review mode" hint={modeNote(repo, mode)}>
-              <SettingsSelect
-                label={`Reviews for ${repo.fullName}`}
-                value={mode}
-                options={MODES}
-                disabled={patch.isPending}
-                onChange={chooseMode}
-              />
-            </Field>
-            {patch.isError && (
-              <p role="alert" className="text-[0.8rem] text-destructive">
-                {errorMessage(patch.error)}
-              </p>
-            )}
-          </Section>
-          <Section title="Automatic reviews">
-            <Field
-              label="Target branches"
-              hint={
-                <>
-                  {BRANCH_NOTES[editPatterns ? 'custom' : branches]}
-                  {branchesPatch.isError && !editPatterns && (
-                    <span role="alert" className="mt-1 block text-destructive">
-                      {errorMessage(branchesPatch.error)}
-                    </span>
-                  )}
-                </>
-              }
-            >
-              <SettingsSelect
-                label={`Target branches for ${repo.fullName}`}
-                value={editPatterns ? 'custom' : branches}
-                options={BRANCH_CHOICES}
-                disabled={branchesPatch.isPending}
-                onChange={chooseBranches}
-              />
-            </Field>
-            {branches === 'custom' && (
-              <Field label="Branch patterns">
+        {search.panel === 'learnings' ? (
+          <LearningsManager
+            repo={repo}
+            filter={search.show ?? 'all'}
+            onFilter={(next) =>
+              void navigate({
+                to: '/repositories',
+                search: {
+                  repo: repo.id,
+                  q: query || undefined,
+                  panel: 'learnings',
+                  show: next === 'all' ? undefined : next,
+                },
+                replace: true,
+              })
+            }
+            onBack={closeLearnings}
+            headingRef={learningsHeading}
+          />
+        ) : (
+          <div className="divide-y divide-border">
+            <Section>
+              <Field label="Review mode" hint={modeNote(repo, mode)}>
+                <SettingsSelect
+                  label={`Reviews for ${repo.fullName}`}
+                  value={mode}
+                  options={MODES}
+                  disabled={patch.isPending}
+                  onChange={chooseMode}
+                />
+              </Field>
+              {patch.isError && (
+                <p role="alert" className="text-[0.8rem] text-destructive">
+                  {errorMessage(patch.error)}
+                </p>
+              )}
+            </Section>
+            <Section title="Automatic reviews">
+              <Field
+                label="Target branches"
+                hint={
+                  <>
+                    {BRANCH_NOTES[editPatterns ? 'custom' : branches]}
+                    {branchesPatch.isError && !editPatterns && (
+                      <span role="alert" className="mt-1 block text-destructive">
+                        {errorMessage(branchesPatch.error)}
+                      </span>
+                    )}
+                  </>
+                }
+              >
+                <SettingsSelect
+                  label={`Target branches for ${repo.fullName}`}
+                  value={editPatterns ? 'custom' : branches}
+                  options={BRANCH_CHOICES}
+                  disabled={branchesPatch.isPending}
+                  onChange={chooseBranches}
+                />
+              </Field>
+              {branches === 'custom' && (
+                <Field label="Branch patterns">
+                  <OpenButton
+                    label={`Edit branch patterns for ${repo.fullName}`}
+                    onClick={() => setEditPatterns(true)}
+                  >
+                    {patternSummary(repo.baseBranches)}
+                  </OpenButton>
+                </Field>
+              )}
+              <Field label="Skip pull requests">
                 <OpenButton
-                  label={`Edit branch patterns for ${repo.fullName}`}
-                  onClick={() => setEditPatterns(true)}
+                  label={`Edit skipped pull requests for ${repo.fullName}`}
+                  onClick={() => setEditSkip(true)}
                 >
-                  {patternSummary(repo.baseBranches)}
+                  {skipSummary(repo)}
                 </OpenButton>
               </Field>
-            )}
-            <Field label="Skip pull requests">
-              <OpenButton
-                label={`Edit skipped pull requests for ${repo.fullName}`}
-                onClick={() => setEditSkip(true)}
+            </Section>
+            <Section>
+              <Field label="Path filters" hint="Limit which files Rook reads in any review.">
+                <OpenButton
+                  label={`Edit path filters for ${repo.fullName}`}
+                  onClick={() => setEditFilters(true)}
+                >
+                  {filterCount === 0
+                    ? 'No extra filters'
+                    : filterCount === 1
+                      ? '1 filter'
+                      : `${filterCount} filters`}
+                </OpenButton>
+              </Field>
+              <Field
+                label="Learnings"
+                hint="Guidance people with write access taught Rook in its review threads."
               >
-                {skipSummary(repo)}
-              </OpenButton>
-            </Field>
-          </Section>
-          <Section>
-            <Field label="Path filters" hint="Limit which files Rook reads in any review.">
-              <OpenButton
-                label={`Edit path filters for ${repo.fullName}`}
-                onClick={() => setEditFilters(true)}
+                <OpenButton
+                  ref={learningsButton}
+                  label={`Learnings for ${repo.fullName}: ${learnings.isError ? 'couldn’t load' : learningsSummary(learnings.data?.items)}`}
+                  onClick={openLearnings}
+                >
+                  {learnings.isError ? 'Couldn’t load' : learningsSummary(learnings.data?.items)}
+                </OpenButton>
+              </Field>
+            </Section>
+            <Section title="Publishing on GitHub">
+              <Field
+                label="Summary placement"
+                labelId={`${ids}-summary`}
+                hint={
+                  <>
+                    {SUMMARY_NOTES[summary]}
+                    {descriptionPatch.isError && !confirmDescription && (
+                      <span role="alert" className="mt-1 block text-destructive">
+                        {errorMessage(descriptionPatch.error)}
+                      </span>
+                    )}
+                  </>
+                }
               >
-                {filterCount === 0
-                  ? 'No extra filters'
-                  : filterCount === 1
-                    ? '1 filter'
-                    : `${filterCount} filters`}
-              </OpenButton>
-            </Field>
-          </Section>
-          <Section title="Publishing on GitHub">
-            <Field
-              label="Summary placement"
-              labelId={`${ids}-summary`}
-              hint={
-                <>
-                  {SUMMARY_NOTES[summary]}
-                  {descriptionPatch.isError && !confirmDescription && (
-                    <span role="alert" className="mt-1 block text-destructive">
-                      {errorMessage(descriptionPatch.error)}
-                    </span>
+                <SettingsSelect
+                  labelledBy={`${ids}-summary`}
+                  value={summary}
+                  options={SUMMARIES}
+                  disabled={descriptionPatch.isPending}
+                  onChange={chooseSummary}
+                />
+              </Field>
+              <div className="border-t border-hair pt-4">
+                <ProgressControls
+                  repo={repo}
+                  checksDenied={checksDenied}
+                  publishing={mode === 'publish'}
+                  pending={progressPatch.isPending}
+                  onChange={(next) => {
+                    progressPatch.mutate({ id: repo.id, ...next })
+                  }}
+                />
+                {progressPatch.isError && (
+                  <p role="alert" className="mt-1 text-[0.8rem] text-destructive">
+                    {errorMessage(progressPatch.error)}
+                  </p>
+                )}
+              </div>
+              <div className="border-t border-hair pt-4">
+                <ThreadResolutionControl
+                  repo={repo}
+                  publishing={mode === 'publish'}
+                  pending={resolvePatch.isPending}
+                  onChange={(resolveAddressed) => {
+                    resolvePatch.mutate({ id: repo.id, resolveAddressed })
+                  }}
+                />
+                {resolvePatch.isError && (
+                  <p role="alert" className="mt-1 text-[0.8rem] text-destructive">
+                    {errorMessage(resolvePatch.error)}
+                  </p>
+                )}
+              </div>
+              <div className="border-t border-hair pt-4">
+                <ThreadRepliesControl
+                  repo={repo}
+                  slug={slug}
+                  publishing={mode === 'publish'}
+                  pending={repliesPatch.isPending}
+                  onChange={(replyInThreads) => {
+                    repliesPatch.mutate({ id: repo.id, replyInThreads })
+                  }}
+                >
+                  {mode === 'publish' && replies.data && (
+                    <ReplyUsage totals={replies.data.totals} />
                   )}
-                </>
-              }
-            >
-              <SettingsSelect
-                labelledBy={`${ids}-summary`}
-                value={summary}
-                options={SUMMARIES}
-                disabled={descriptionPatch.isPending}
-                onChange={chooseSummary}
-              />
-            </Field>
-            <div className="border-t border-hair pt-4">
-              <ProgressControls
-                repo={repo}
-                checksDenied={checksDenied}
-                publishing={mode === 'publish'}
-                pending={progressPatch.isPending}
-                onChange={(next) => {
-                  progressPatch.mutate({ id: repo.id, ...next })
-                }}
-              />
-              {progressPatch.isError && (
-                <p role="alert" className="mt-1 text-[0.8rem] text-destructive">
-                  {errorMessage(progressPatch.error)}
-                </p>
-              )}
-            </div>
-            <div className="border-t border-hair pt-4">
-              <ThreadResolutionControl
-                repo={repo}
-                publishing={mode === 'publish'}
-                pending={resolvePatch.isPending}
-                onChange={(resolveAddressed) => {
-                  resolvePatch.mutate({ id: repo.id, resolveAddressed })
-                }}
-              />
-              {resolvePatch.isError && (
-                <p role="alert" className="mt-1 text-[0.8rem] text-destructive">
-                  {errorMessage(resolvePatch.error)}
-                </p>
-              )}
-            </div>
-          </Section>
-        </div>
+                </ThreadRepliesControl>
+                {repliesPatch.isError && (
+                  <p role="alert" className="mt-1 text-[0.8rem] text-destructive">
+                    {errorMessage(repliesPatch.error)}
+                  </p>
+                )}
+              </div>
+            </Section>
+          </div>
+        )}
       </div>
       <PathFiltersDialog repo={repo} open={editFilters} onOpenChange={setEditFilters} />
       <BranchPatternsDialog repo={repo} open={editPatterns} onOpenChange={setEditPatterns} />
@@ -1106,6 +1208,12 @@ function RepoSettings({
             <li>
               When a later push fixes a finding and Rook verifies it, Rook replies in that thread
               and resolves it. You can turn this off below.
+            </li>
+          )}
+          {repo.replyInThreads !== false && (
+            <li>
+              When someone with write access replies to one of Rook’s findings, Rook answers in that
+              thread with your model and can save what it learns. You can turn this off below.
             </li>
           )}
           <li>Reviews you start yourself stay private until you publish them.</li>

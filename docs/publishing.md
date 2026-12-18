@@ -68,6 +68,14 @@ Rook only does this when its recheck read the current code and confirmed the fix
 
 Resolving can matter if branch protection requires resolved conversations before merging. Turn the switch off to keep every thread open for people to resolve. The review workspace shows what happened to each thread under **Since the previous review**. A maintainer can also comment `/rook resolve` to resolve all of Rook's open threads at once.
 
+## Replies in review threads
+
+Under **Repositories → Publishing on GitHub**, **Reply in review threads** is on for repositories in **Automatic · Publish to GitHub**. When someone with write access replies to one of Rook's findings, Rook answers in that thread from the current code. When the reply explains a convention, Rook saves it as a [learning](learnings.md) and says so:
+
+> Rook saved this as a learning for future reviews of this repository.
+
+Rook stays out of conversations between people unless someone mentions the App. See [replies and learnings](learnings.md) for the exact rule, limits and how to manage learnings.
+
 ## Live progress
 
 For **Automatic · Publish to GitHub**, open **Repositories → Progress on GitHub**. Both switches default to on, including after an upgrade. Neither enables posting on its own. Private reviews, manual retries and continuation passes send no progress.

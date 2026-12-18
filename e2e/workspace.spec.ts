@@ -8,7 +8,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page, Route } from '@playwright/test'
-import type { Provider, Repository, RepositoryDefaults, Status } from '../packages/core/src/index'
+import type {
+  Learning,
+  Provider,
+  Repository,
+  RepositoryDefaults,
+  Status,
+} from '../packages/core/src/index'
 import { seedReviews, testPublication } from '../apps/web/src/test/reviews'
 
 // Exercise the built SPA, actual server and SQLite together. Never inherit a developer's
@@ -106,6 +112,84 @@ async function stubInbox(page: Page) {
   })
 }
 
+/** Learnings and thread answers for every repository, with saved edits kept in `items`. */
+async function stubLearnings(page: Page, items: Array<Learning>) {
+  await page.route('**/api/repositories/*/thread-replies', (route) =>
+    route.fulfill({
+      json: {
+        items: [],
+        totals: { replies: 4, requests: 9, inputTokens: 3200, outputTokens: 410 },
+      },
+    }),
+  )
+  await page.route('**/api/repositories/*/learnings**', async (route) => {
+    const request = route.request()
+    const id = new URL(request.url()).pathname.split('/')[5]
+    if (request.method() === 'GET' && !id) {
+      return route.fulfill({ json: { items } })
+    }
+    const index = items.findIndex((l) => l.id === id)
+    if (index < 0) {
+      return route.fulfill({ status: 404, json: { error: 'Learning not found' } })
+    }
+    if (request.method() === 'DELETE') {
+      items.splice(index, 1)
+      return route.fulfill({ json: { ok: true } })
+    }
+    const body: unknown = request.postDataJSON()
+    const next = { ...items[index], ...(typeof body === 'object' ? body : null) } as Learning
+    items[index] = next
+    return route.fulfill({ json: next })
+  })
+}
+
+export const sampleLearnings = (): Array<Learning> => [
+  {
+    id: 'l1',
+    text: 'The cache lives for one request. Check whether it escapes the handler before flagging missing invalidation.',
+    path: 'src/cache/request.ts',
+    state: 'pending',
+    author: 'alex',
+    source: { number: 42, url: 'https://github.com/northwind/api/pull/42#discussion_r1001' },
+    createdAt: '2026-12-18T09:00:00.000Z',
+    updatedAt: '2026-12-18T09:00:00.000Z',
+    reviews: 0,
+  },
+  {
+    id: 'l2',
+    text: 'The queue retries failed jobs. Check that running a job twice won’t send a second receipt.',
+    path: 'src/jobs/**',
+    state: 'active',
+    author: 'sam',
+    source: { number: 39, url: 'https://github.com/northwind/api/pull/39#discussion_r1002' },
+    createdAt: '2026-12-12T09:00:00.000Z',
+    updatedAt: '2026-12-12T09:00:00.000Z',
+    reviews: 3,
+  },
+  {
+    id: 'l3',
+    text: 'Public routes use the same error format. Check that new endpoints return a code and a message.',
+    path: null,
+    state: 'active',
+    author: 'alex',
+    source: { number: 31, url: 'https://github.com/northwind/api/pull/31#discussion_r1003' },
+    createdAt: '2026-12-06T09:00:00.000Z',
+    updatedAt: '2026-12-06T09:00:00.000Z',
+    reviews: 0,
+  },
+  {
+    id: 'l4',
+    text: 'The importer accepts dates without a time zone. Treat those dates as UTC.',
+    path: 'src/import/**',
+    state: 'disabled',
+    author: 'sam',
+    source: { number: 25, url: 'https://github.com/northwind/api/pull/25#discussion_r1004' },
+    createdAt: '2026-11-30T09:00:00.000Z',
+    updatedAt: '2026-11-30T09:00:00.000Z',
+    reviews: 1,
+  },
+]
+
 async function stubReviewSettings(page: Page) {
   await page.route('**/api/settings', (route) =>
     route.fulfill({
@@ -154,6 +238,7 @@ test('repository onboarding fits a phone in both color schemes', async ({ page }
   await page.route('**/api/repository-defaults', (route) =>
     route.fulfill({ json: { mode: 'manual', summary: 'description' } }),
   )
+  await stubLearnings(page, [])
   await stubReviewSettings(page)
   await page.setViewportSize({ width: 320, height: 640 })
   for (const scheme of ['light', 'dark'] as const) {
@@ -1048,6 +1133,7 @@ test('repository history searches older reviews and preserves the query on retur
       unauthorized.push(r.url())
     }
   })
+  await stubLearnings(page, [])
   await page.goto(`${baseUrl}/repositories`)
   await page.getByRole('link', { name: `View reviews for ${repo.fullName}` }).click()
   const list = page.getByRole('list', { name: 'Repository reviews' })
@@ -1366,6 +1452,7 @@ test('GitHub posting requires explicit per-repository confirmation, and turning 
     installationId: 1,
   }))
   const changes: Array<{ id: string; enabled: boolean; publish: boolean }> = []
+  await stubLearnings(page, [])
   await page.route('**/api/repository-defaults', (route) =>
     route.fulfill({ json: { mode: 'manual', summary: 'comment' } }),
   )
@@ -2057,4 +2144,69 @@ test('bootstrap, authenticate and synchronize provider settings across tabs', as
     .toBe('{"mode":"private","summary":"description"}')
   expect((await api.post(`${url}/logout`, { data: {}, headers })).ok()).toBe(true)
   expect((await api.get(`${url}/snapshot`)).status()).toBe(401)
+})
+
+test('learnings fit a phone and a desktop in both color schemes', async ({ page }) => {
+  const items = sampleLearnings()
+  await page.route('**/api/status', (route) =>
+    route.fulfill({
+      json: {
+        auth: 'authenticated',
+        mode: 'local',
+        username: 'operator',
+        host: {
+          provider: 'github',
+          origin: 'https://github.com',
+          account: '4242',
+          slug: 'rook-synthetic-app',
+        },
+      },
+    }),
+  )
+  await page.route('**/api/snapshot', (route) =>
+    route.fulfill({
+      json: {
+        cursor: 0,
+        providers: [],
+        reviews: [],
+        repositories: [
+          { id: '1', fullName: 'northwind/api', installationId: 1, enabled: true, publish: true },
+        ],
+      },
+    }),
+  )
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': hello\n\n' }),
+  )
+  await page.route('**/api/repository-defaults', (route) =>
+    route.fulfill({ json: { mode: 'manual', summary: 'description' } }),
+  )
+  await stubLearnings(page, items)
+  await stubReviewSettings(page)
+  for (const [width, height] of [
+    [320, 700],
+    [1280, 900],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.goto(`${baseUrl}/repositories`)
+      await page.getByRole('list', { name: 'Repositories' }).getByRole('link').click()
+      await page
+        .getByRole('button', { name: /^Learnings for northwind\/api: 1 pending · 2 active/ })
+        .click()
+      await expect(page.getByRole('heading', { name: 'Learnings' })).toBeFocused()
+      await expect(page.getByText('Included in 3 reviews')).toBeVisible()
+      await page.getByRole('button', { name: 'Review learning from PR 42' }).click()
+      await expect(page.getByRole('textbox', { name: 'Guidance' })).toBeFocused()
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true)
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('textbox', { name: 'Guidance' })).toBeHidden()
+      await expect(page.getByRole('button', { name: 'Review learning from PR 42' })).toBeFocused()
+      await page.getByRole('button', { name: 'Repository settings' }).click()
+      await expect(page.getByRole('switch', { name: /Reply in review threads/ })).toBeChecked()
+    }
+  }
 })

@@ -256,7 +256,9 @@ describe('Repositories: instant updates', () => {
     const settings = screen.getByRole('link', { name: 'App settings on GitHub' })
     expect(settings.getAttribute('href')).toBe('https://github.com/settings/apps/rook-app')
     expect(screen.getByText(/tick Active under Webhook/)).toBeTruthy()
-    expect(screen.getByText(/Pull request and Issue comment/)).toBeTruthy()
+    expect(
+      screen.getByText(/Pull request, Issue comment and Pull request review comment/),
+    ).toBeTruthy()
     expect(screen.getByText('https://rook.example.test/api/github/webhook')).toBeTruthy()
   })
 

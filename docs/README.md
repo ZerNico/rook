@@ -11,6 +11,7 @@
 - [Read a review](reviews.md), inspect evidence and coverage, continue unfinished work and compare pushes.
 - [Automatic reviews](automation.md) covers repository modes, target branches, skip rules and instant updates.
 - [Publishing on GitHub](publishing.md) explains the preview, summaries, inline findings, status checks and partial reviews.
+- [Replies and learnings](learnings.md) covers how Rook answers in its review threads and how what people teach it guides later reviews.
 - [Use the CLI](../apps/cli/README.md) to review local commits without a GitHub App or running server.
 
 ## Configuration
