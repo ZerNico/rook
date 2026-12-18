@@ -77,3 +77,22 @@ describe('learnings', () => {
     expect(learningSpecificity('src/**')).toBeLessThan(learningSpecificity('src/cache/**'))
   })
 })
+
+describe('learning paths stay fast', () => {
+  it('matches a pattern full of wildcards against a long name in linear time', () => {
+    const pattern = `src/${'*a'.repeat(5)}*b`
+    expect(learningPathError(pattern)).toBeUndefined()
+    const started = performance.now()
+    expect(learningMatches(`${'*a'.repeat(10)}*b`, 'a'.repeat(43))).toBe(false)
+    expect(learningMatches(pattern, `src/${'a'.repeat(43)}`)).toBe(false)
+    expect(learningMatches(pattern, `src/${'a'.repeat(43)}b`)).toBe(true)
+    expect(learningMatches('**/**/**/**/x.ts', `${'d/'.repeat(40)}x.ts`)).toBe(true)
+    expect(learningMatches('**/**/**/**/x.ts', `${'d/'.repeat(40)}y.ts`)).toBe(false)
+    expect(performance.now() - started).toBeLessThan(50)
+  })
+
+  it('refuses patterns with more wildcards than a path needs', () => {
+    expect(learningPathError(`${'*a'.repeat(10)}*b`)).toMatch(/wildcards/)
+    expect(learningPathError('a/**/**/b')).toBeUndefined()
+  })
+})

@@ -7,6 +7,8 @@ export const MAX_LEARNING_TEXT = 400
 export const MAX_LEARNING_PATH = 256
 /** Learnings Rook keeps per repository, in every state together. */
 export const MAX_LEARNINGS = 200
+/** Wildcards a path pattern may use in total: `*` and `?`, with `**` counting once. */
+const MAX_WILDCARDS = 8
 /** At most this many learnings go into one review request. */
 export const MAX_REVIEW_LEARNINGS = 8
 /** And together at most this many characters, roughly 1,200 tokens. */
@@ -84,25 +86,50 @@ export function learningPathError(path: string): string | undefined {
   if (segments.some((s) => s.includes('**') && s !== '**')) {
     return 'Use ** only as a whole path part, as in src/**/cache.ts.'
   }
+  const wildcards = segments.reduce(
+    (n, s) => n + (s === '**' ? 1 : (s.match(/[*?]/g)?.length ?? 0)),
+    0,
+  )
+  if (wildcards > MAX_WILDCARDS) {
+    return `Use at most ${MAX_WILDCARDS} wildcards in a path pattern.`
+  }
   return undefined
 }
 
-/** Glob segment to a regular expression: `*` and `?` stay inside one path part. */
-const segmentPattern = (segment: string) =>
-  segment
-    .split('')
-    .map((c) =>
-      c === '*'
-        ? '[^/]*'
-        : c === '?'
-          ? '[^/]'
-          : c.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`),
-    )
-    .join('')
+/**
+ * One path part against one glob part, without a regular expression. `*` and `?` stay inside the
+ * part. Classic two pointer matching with one remembered star: time is bounded by the product of
+ * both lengths, never exponential.
+ */
+const partMatches = (glob: string, name: string) => {
+  let g = 0
+  let n = 0
+  let star = -1
+  let mark = 0
+  while (n < name.length) {
+    if (g < glob.length && (glob[g] === '?' || glob[g] === name[n])) {
+      g++
+      n++
+    } else if (g < glob.length && glob[g] === '*') {
+      star = g++
+      mark = n
+    } else if (star >= 0) {
+      g = star + 1
+      n = ++mark
+    } else {
+      return false
+    }
+  }
+  while (glob[g] === '*') {
+    g++
+  }
+  return g === glob.length
+}
 
 /**
  * Whether a learning scoped to `pattern` applies to `path`. Case-insensitive like CodeRabbit path
- * filters, dotfiles included. A null pattern covers the whole repository.
+ * filters, dotfiles included. A null pattern covers the whole repository. Each pair of pattern and
+ * path parts is decided once, so the work stays bounded for any pattern.
  */
 export function learningMatches(pattern: string | null, path: string): boolean {
   if (pattern === null) {
@@ -111,20 +138,36 @@ export function learningMatches(pattern: string | null, path: string): boolean {
   if (learningPathError(pattern)) {
     return false
   }
-  const parts = pattern.split('/')
-  let source = ''
-  for (const [index, part] of parts.entries()) {
-    const last = index === parts.length - 1
-    if (part === '**') {
-      // Zero or more whole path parts.
-      source += last ? '.*' : '(?:[^/]+/)*'
-    } else {
-      source += segmentPattern(part) + (last ? '' : '/')
-    }
-  }
+  const glob = pattern.toLowerCase()
+  const target = path.toLowerCase()
   // A pattern without a glob character also covers everything inside that folder.
-  const folder = !/[*?]/.test(pattern) ? '(?:/.*)?' : ''
-  return new RegExp(`^${source}${folder}$`, 'i').test(path)
+  if (!/[*?]/.test(glob)) {
+    return target === glob || target.startsWith(`${glob}/`)
+  }
+  // Repeated `**` parts mean the same as one.
+  const parts = glob.split('/').filter((p, i, all) => !(p === '**' && all[i - 1] === '**'))
+  const names = target.split('/')
+  // reach[j]: the first i pattern parts can consume the first j path parts.
+  let reach = Array.from({ length: names.length + 1 }, (_, j) => j === 0)
+  for (const part of parts) {
+    const next = Array.from({ length: names.length + 1 }, () => false)
+    for (let j = 0; j <= names.length; j++) {
+      if (!reach[j]) {
+        continue
+      }
+      if (part === '**') {
+        for (let k = j; k <= names.length; k++) {
+          next[k] = true
+        }
+        break
+      }
+      if (j < names.length && partMatches(part, names[j] ?? '')) {
+        next[j + 1] = true
+      }
+    }
+    reach = next
+  }
+  return reach[names.length] === true
 }
 
 /** How specific a pattern is: whole repository first, then by literal path parts. */
