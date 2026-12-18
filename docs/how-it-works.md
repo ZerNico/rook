@@ -12,9 +12,11 @@ Rook pins the target branch and the pull request to specific commits. It reviews
 
 Rook groups related files where possible and splits large patches to fit the model's context window. Each group gets a fresh conversation with read-only tools to list files, search code, read lines and inspect diffs. The model never gets a shell, network access or credentials.
 
+The model reads new code as its first reviewer. For every new or rewritten function it tries unusual inputs, failures and retries, cancellation and cleanup, two callers at once, unbounded growth, permission checks, error states in the UI and differences from the code it replaces. For changed contracts it also checks existing callers. It lists every defect it believes with a concrete trigger. A separate verifier drops the wrong ones, so the model doesn't hold back a plausible defect it couldn't fully prove.
+
 When Rook asks for an assessment of individual files, the model must mark every file or section:
 
-- **Checked** means the model finished reviewing it, with or without findings.
+- **Checked** means the model went through the defect list for its new code and checked the callers of what changed, with or without findings.
 - **Open** means it needs more context, such as a caller of the changed function.
 - **Blocked** means it can't read code it needs.
 

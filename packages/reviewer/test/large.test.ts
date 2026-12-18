@@ -420,14 +420,14 @@ describe('large reviews', () => {
 
   it('stops planning parts at the request budget and keeps room for verification', async () => {
     const { provider, input } = await setup(script(), twelve(0), SMALL)
-    const result = await runEffect(reviewWith(input, { budget: { maxRequests: 8 } }))
+    const result = await runEffect(reviewWith(input, { budget: { maxRequests: 6 } }))
     const coverage = result.coverage!
     expect(coverage.groupsCompleted).toBeGreaterThan(0)
     expect(coverage.groupsCompleted).toBeLessThan(coverage.groupsPlanned)
     expect(result.complete).toBe(false)
     expect(result.summary).toMatch(/Request or token budget exhausted before review started/)
     expect(result.findings.map((f) => f.path)).toEqual(['src/mod0.ts'])
-    expect(provider.requests.length).toBeLessThanOrEqual(8)
+    expect(provider.requests.length).toBeLessThanOrEqual(6)
   })
 
   it('reclaims unused verification headroom for parts that need more context, within the hard limits', async () => {
@@ -484,9 +484,11 @@ describe('large reviews', () => {
     expect(result.findings.map((f) => f.path)).toEqual(['src/mod2.ts'])
     // Every part was reached, but coverage stays honest: only assessed entries count.
     const coverage = result.coverage!
-    expect(provider.requests.filter((r) => kindOf(r) === 'part' && r.response_format)).toHaveLength(
-      coverage.groupsPlanned,
+    // A part may answer again after rounds past its plan, so count conversations, not answers.
+    const answered = new Set(
+      provider.requests.filter((r) => kindOf(r) === 'part' && r.response_format).map(userText),
     )
+    expect(answered.size).toBe(coverage.groupsPlanned)
     expect(coverage.groupsCompleted).toBeLessThan(coverage.groupsPlanned)
     expect(coverage.reviewedLines).toBeLessThan(coverage.changedLines)
     expect(result.complete).toBe(false)
@@ -771,8 +773,8 @@ describe('large windows under a fixed 600k token budget', () => {
       script(),
       {
         base: {
-          'a/AGENTS.md': 'A_SCOPE ' + 'a'.repeat(3900),
-          'b/AGENTS.md': 'B_SCOPE ' + 'b'.repeat(3900),
+          'a/AGENTS.md': 'A_SCOPE ' + 'a'.repeat(5400),
+          'b/AGENTS.md': 'B_SCOPE ' + 'b'.repeat(5400),
         },
         changes: [{ 'a/a.ts': 'export const a=1\n', 'b/b.ts': 'export const b=2\n' }],
       },

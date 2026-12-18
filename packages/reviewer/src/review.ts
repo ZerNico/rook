@@ -496,8 +496,12 @@ export const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: Rou
     }
   })
 
+/** The full prompt may take at most a quarter of the input window, else the compact one is used. */
+const FULL_SYSTEM_TOKENS = estimateText(INVESTIGATOR_SYSTEM)
 const investigatorSystem = (ctx: ContextBudget) =>
-  ctx.inputLimit < 6000 || ctx.retries >= 2 ? COMPACT_INVESTIGATOR : INVESTIGATOR_SYSTEM
+  ctx.inputLimit < 4 * FULL_SYSTEM_TOKENS || ctx.retries >= 2
+    ? COMPACT_INVESTIGATOR
+    : INVESTIGATOR_SYSTEM
 const decodeAssessment = Schema.decodeUnknownOption(PartAssessment)
 const decodeInvestigation = Schema.decodeUnknownOption(Investigation)
 const decodeFullVerdict = Schema.decodeUnknownOption(Verdict)
