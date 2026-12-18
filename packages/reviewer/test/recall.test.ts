@@ -441,6 +441,55 @@ describe('budget growth', () => {
     expect(kept.some((m) => m.includes('still finding code to check'))).toBe(false)
   })
 
+  it('lets a conversation that keeps finding new code grow the pass', async () => {
+    // One changed file and eight others to read, one per tool round.
+    const helpers = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [
+        `src/helper${i}.ts`,
+        `export const helper${i} = ${i}\n`,
+      ]),
+    )
+    const repo = makeRepo({
+      base: { 'src/main.ts': 'export const main = 0\n', ...helpers },
+      changes: [{ 'src/main.ts': 'export const main = 1\n' }],
+    })
+    const turns = Array.from({ length: 8 }, (_, i) => [
+      { name: 'readFile', arguments: { path: `src/helper${i}.ts` } },
+    ])
+    const script = () => costly(planned({ turns }), 80_000)
+    const input = { cwd: repo.dir, base: 'main', head: 'feature' }
+    const messages: Array<string> = []
+    const grown = await startScriptedProvider(script())
+    const kept = await startScriptedProvider(script())
+    cleanup.push(
+      () => grown.close(),
+      () => kept.close(),
+      repo.cleanup,
+    )
+    const result = await runEffect(
+      reviewWith({
+        ...input,
+        model: { baseUrl: grown.baseUrl, model: 'scripted' },
+        onProgress: (p) => messages.push(p.message),
+      }),
+    )
+    // Nine requests of 80,000 tokens do not fit the investigation share of a 600,000 token pass.
+    expect(messages.some((m) => m.includes('still finding code to check'))).toBe(true)
+    expect(result.complete).toBe(true)
+    expect(result.usage.toolCalls).toBe(8)
+    expect(result.diagnostics?.stops ?? []).toEqual([])
+    // An explicit token limit is the operator's. The same conversation stops there instead.
+    const fixed = await runEffect(
+      reviewWith(
+        { ...input, model: { baseUrl: kept.baseUrl, model: 'scripted' } },
+        { budget: { maxTokens: 600_000 } },
+      ),
+    )
+    expect(fixed.complete).toBe(false)
+    expect(fixed.usage.toolCalls).toBeLessThan(8)
+    expect((fixed.diagnostics?.stops ?? []).map((s) => s.code)).toContain('tokens')
+  })
+
   it('counts a conversation as progress only when it moved the review forward', () => {
     expect(stillProgressing(undefined)).toBe(false)
     expect(stillProgressing({ stopped: undefined, final: final(0) })).toBe(true)

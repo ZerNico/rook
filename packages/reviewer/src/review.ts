@@ -381,6 +381,11 @@ interface Talk {
   grant?: Grant
   /** Called once the conversation actually moves onto a granted ceiling. */
   granted?: () => void
+  /**
+   * Raise the pass's automatic limits one step when the limit named by the stop can still grow.
+   * Asked only for a conversation whose last round found new code and that the pool cannot pay.
+   */
+  grow?: (stop: ReviewStopCode) => boolean
 }
 
 export const makeTalk = (
@@ -446,6 +451,29 @@ interface RoundOptions {
 const BUDGET_STOPS: ReadonlySet<ReviewStopCode> = new Set(['requests', 'tools', 'tokens', 'time'])
 
 /**
+ * The widest ceiling a conversation whose last round found new code may continue on, and what
+ * still stops it there. First what the shared pool can spare after every later group and
+ * verification keep their minimum. When that is not enough for one more round and its answer, a
+ * pass with automatic limits grows a step at a time, up to the ceiling its sizing started from.
+ */
+const widerCeiling = (
+  e: Engine,
+  talk: Talk,
+  grant: Grant,
+  costs: RoundCosts,
+  turn: number,
+  candidates: number,
+) => {
+  for (;;) {
+    const ceiling = grant(candidates)
+    const stop = roundStop(ceiling, usageNow(e.run), costs, turn, talk.maxTurns)
+    if (stop === undefined || !BUDGET_STOPS.has(stop) || !talk.grow?.(stop)) {
+      return { ceiling, stop }
+    }
+  }
+}
+
+/**
  * Run tool-assisted turns until the model answers without tools, the planned limit is reached or
  * one more round would leave no room for the answer. A conversation whose last round found new
  * code can continue past its own share while the shared pool still funds a round and the answer.
@@ -484,9 +512,9 @@ export const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: Rou
       if (stop && BUDGET_STOPS.has(stop) && talk.grant && turn > from && lastFresh > 0) {
         // The share is spent but the last round found new code: continue on what the shared
         // pool can spare after every later group and verification keep their minimum.
-        const wider = talk.grant(options.candidates ?? 0)
-        if (roundStop(wider, usageNow(run), costs, turn, talk.maxTurns) === undefined) {
-          widen(talk, wider)
+        const wider = widerCeiling(e, talk, talk.grant, costs, turn, options.candidates ?? 0)
+        if (wider.stop === undefined) {
+          widen(talk, wider.ceiling)
           extended = true
           stop = undefined
         }
@@ -1019,8 +1047,14 @@ const investigation = (
       }
       const history = yield* Ref.get(chat.history)
       const costs = costsOf(e, estimatePrompt(history), talk.finalTokens)
-      const wider = talk.grant(answered.candidates.length)
-      const stop = roundStop(wider, usageNow(e.run), costs, answer.turns, talk.maxTurns)
+      const { ceiling: wider, stop } = widerCeiling(
+        e,
+        talk,
+        talk.grant,
+        costs,
+        answer.turns,
+        answered.candidates.length,
+      )
       if (stop) {
         return open(stop)
       }
@@ -1326,6 +1360,23 @@ const byDeadline = (deadline: number, message: string) =>
     duration: Math.max(1, deadline - Date.now()),
     orElse: () => Effect.fail(new PartTimeout(message)),
   })
+
+/** Like `byDeadline`, for a deadline that can move later while the work runs. */
+const byMovingDeadline =
+  (deadline: () => number, message: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.raceFirst(
+      effect,
+      Effect.gen(function* () {
+        for (;;) {
+          const left = deadline() - Date.now()
+          if (left <= 0) {
+            return yield* Effect.fail(new PartTimeout(message))
+          }
+          yield* Effect.sleep(left)
+        }
+      }),
+    )
 
 type VerifyOutcome =
   | { kind: 'verdict'; verdict: Verdict; tight: boolean; stopped: ReviewStopCode | undefined }
@@ -1866,11 +1917,13 @@ const inference = (
         offerFor.ceiling,
         offerFor.granted,
       )
+      // A conversation that keeps finding new code may grow the pass like a group that cannot start.
+      talk.grow = grow
       // A repair of a malformed answer may not spend what earlier parts' candidates need.
       const repair = reserveUnder(hard, verificationReserve(budget, found, perCandidateTokens))
       const outcome = yield* Effect.result(
         investigation(e, prompt, talk, repair, assessmentFiles, batchLimit).pipe(
-          byDeadline(investigationHardDeadline, 'The review ran past its time limit'),
+          byMovingDeadline(() => investigationHardDeadline, 'The review ran past its time limit'),
         ),
       )
       // The replies for this group ran into the length limit, and the limit cannot grow further.
