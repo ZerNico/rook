@@ -569,6 +569,36 @@ describe('a full answer', () => {
     expect(stops).toEqual([])
   })
 
+  it('keeps what a cut follow-up finished when its larger retry adds more', async () => {
+    const verdicts = planned({})
+    const first = Array.from({ length: CANDIDATES_PER_ANSWER }, (_, i) => issue(i))
+    let asks = 0
+    const { provider, result } = await run((req, i) => {
+      if (isVerifier(req) || !req.response_format) {
+        return verdicts(req, i)
+      }
+      if (!lastUser(req).includes('yours is full')) {
+        return { content: answer(first) }
+      }
+      if (asks++ === 0) {
+        // Candidate 7 is finished, candidate 8 is cut.
+        const text = JSON.stringify({ candidates: [issue(6), issue(7)] })
+        return { content: text.slice(0, text.indexOf('"title":"Issue number 7')), cut: true }
+      }
+      return { content: JSON.stringify({ candidates: [issue(7), issue(6)] }) }
+    })
+    const asked = followUps(provider.requests)
+    expect(asked.map((r) => r.max_tokens)).toEqual([4096, 16_384])
+    // The retry is told what Rook already has from the cut answer.
+    expect(lastUser(asked[1] ?? { model: '', messages: [] })).toContain(
+      '- src/values.ts:7 "Issue number 6 breaks value 6"',
+    )
+    expect(result.findings.map((f) => f.line).sort((a, b) => a - b)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8,
+    ])
+    expect(result.rejected).toEqual([])
+  })
+
   it('asks for nothing more after an answer that is not full', async () => {
     const script = planned({
       final: {

@@ -101,15 +101,29 @@ export const MORE_CANDIDATES = `One answer may hold ${CANDIDATES_PER_ANSWER} can
  * Second and last request for a review answer that was cut off or was not valid JSON. It names
  * the candidates Rook could still read, so the new answer spends its room on the rest.
  */
+/** The candidates Rook could still read in an answer it could not use, for the next request. */
+const keptList = (kept: ReadonlyArray<{ path: string; line: number; title: string }>) =>
+  kept.length
+    ? `Rook kept these ${kept.length === 1 ? 'candidate' : `${kept.length} candidates`} from it. Do not repeat them:\n${kept.map((c) => `- ${c.path}:${c.line} ${JSON.stringify(c.title.slice(0, 160))}`).join('\n')}`
+    : ''
+
+/** Second request for the rest of the candidates, after the first one could not be used. */
+export const moreRetry = (kept: ReadonlyArray<{ path: string; line: number; title: string }>) =>
+  [
+    'Your previous answer could not be used. It was cut off by the reply length limit or was not valid JSON.',
+    keptList(kept),
+    MORE_CANDIDATES,
+  ]
+    .filter(Boolean)
+    .join('\n')
+
 export const compactRetry = (
   prompt: string,
   kept: ReadonlyArray<{ path: string; line: number; title: string }>,
 ) =>
   [
     'Your previous answer could not be used. It was cut off by the reply length limit or was not valid JSON.',
-    kept.length
-      ? `Rook kept these ${kept.length === 1 ? 'candidate' : `${kept.length} candidates`} from it. Do not repeat them:\n${kept.map((c) => `- ${c.path}:${c.line} ${JSON.stringify(c.title.slice(0, 160))}`).join('\n')}`
-      : '',
+    keptList(kept),
     prompt,
     `Answer shortly this time. ${kept.length ? 'List only candidates that are not in the kept list' : 'List your candidates'}, at most ${CANDIDATES_PER_ANSWER}, most severe first. Give each one a one-line title, one sentence each for the trigger, the consequence and the explanation, one evidence entry and suggestion null. Set notes and walkthrough to []. Return only valid JSON. Escape quotes and newlines in strings. No fences or prose.`,
   ]

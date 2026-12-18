@@ -89,6 +89,7 @@ import {
   MoreCandidates,
   PartAssessment,
   compactRetry,
+  moreRetry,
   FINAL_INVESTIGATION,
   FINAL_INVESTIGATION_STOPPED,
   FINAL_VERDICT,
@@ -915,7 +916,8 @@ const restOf = (
       return []
     }
     const spare = lower(talk.grant ? talk.grant(listed.length) : talk.ceiling, repair)
-    const kept: Array<Candidate> = []
+    // What a cut follow-up finished stays, whether or not a second one succeeds.
+    let kept: Array<Candidate> = []
     const outcome = yield* Effect.result(
       structured(
         e,
@@ -927,12 +929,12 @@ const restOf = (
         (t) => chat.generateObject({ prompt: t, schema: MoreCandidates, objectName: 'review' }),
         true,
         (text) => {
-          kept.push(...salvageCandidates(text))
-          return MORE_CANDIDATES
+          kept = joinCandidates(kept, salvageCandidates(text))
+          return moreRetry(kept)
         },
       ),
     )
-    const more = outcome._tag === 'Success' ? outcome.success.candidates : kept
+    const more = joinCandidates(kept, outcome._tag === 'Success' ? outcome.success.candidates : [])
     const rest: Array<Candidate> = []
     for (const c of more) {
       if (
