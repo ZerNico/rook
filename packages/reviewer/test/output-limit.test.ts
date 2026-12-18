@@ -836,10 +836,25 @@ describe('what counts as a defect', () => {
       'Code that is not in the repository, such as an external library or a function that is only declared, is not code you could not read.',
     )
     expect(VERIFIER_SYSTEM).toContain(
-      'When the failure needs a caller or consumer and none in the repository is affected, reject the claim.',
+      'When the changed code has callers or consumers in the repository and the failure depends on what one of them passes or does, the trigger must be reachable through at least one of them. Reject the claim when every one of them is safe.',
     )
     expect(VERIFIER_SYSTEM).toContain(
       'Answer "insufficient" instead when the decision depends on code you could not read or on output marked incomplete.',
+    )
+  })
+
+  it('does not rule out a function that fails on its own for having no caller', () => {
+    // A missing caller rules a claim out only when the failure is about what a caller does.
+    expect(VERIFIER_SYSTEM).not.toContain(
+      'When the failure needs a caller or consumer and none in the repository is affected',
+    )
+    expect(VERIFIER_SYSTEM).toContain(
+      'Code that nothing in the repository calls, such as an entry point, is called from outside. Judge it on the inputs and state it accepts, and do not reject a claim about it for having no caller.',
+    )
+    // Callers that exist still decide: a caller that could pass something else is not a trigger.
+    expect(VERIFIER_SYSTEM).not.toContain('Exported code and entry points are called from outside.')
+    expect(VERIFIER_SYSTEM).toContain(
+      'A caller that does not exist, or an input that no existing caller passes, is not a trigger.',
     )
   })
 })
