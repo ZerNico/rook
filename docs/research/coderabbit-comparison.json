@@ -818,6 +818,92 @@
         }
       },
       "tokens": 4587073
+    },
+    "afterCorrectedTrigger": {
+      "answers": {
+        "claims": 97,
+        "notAnchorable": 0,
+        "confirmed": 58,
+        "corrected": 23,
+        "rejected": 38,
+        "insufficient": 1,
+        "skipped": 0,
+        "errors": 0,
+        "confirmRate": 0.598,
+        "rejectRate": 0.392,
+        "groups": {
+          "build": {
+            "total": 7,
+            "confirmed": 7,
+            "rejected": 0
+          },
+          "logic": {
+            "total": 64,
+            "confirmed": 35,
+            "rejected": 28
+          },
+          "error-handling": {
+            "total": 12,
+            "confirmed": 10,
+            "rejected": 2
+          },
+          "resource": {
+            "total": 6,
+            "confirmed": 3,
+            "rejected": 3
+          },
+          "concurrency": {
+            "total": 5,
+            "confirmed": 2,
+            "rejected": 3
+          },
+          "data-integrity": {
+            "total": 3,
+            "confirmed": 1,
+            "rejected": 2
+          }
+        }
+      },
+      "decoys": {
+        "claims": 31,
+        "notAnchorable": 0,
+        "confirmed": 16,
+        "corrected": 2,
+        "rejected": 15,
+        "insufficient": 0,
+        "skipped": 0,
+        "errors": 0,
+        "confirmRate": 0.516,
+        "rejectRate": 0.484,
+        "groups": {
+          "docs": {
+            "total": 8,
+            "confirmed": 5,
+            "rejected": 3
+          },
+          "wording": {
+            "total": 3,
+            "confirmed": 3,
+            "rejected": 0
+          },
+          "tests": {
+            "total": 16,
+            "confirmed": 7,
+            "rejected": 9
+          },
+          "benchmark": {
+            "total": 1,
+            "confirmed": 1,
+            "rejected": 0
+          },
+          "performance": {
+            "total": 3,
+            "confirmed": 0,
+            "rejected": 3
+          }
+        }
+      },
+      "tokens": 4883973
     }
   },
   "synthetic": {
@@ -856,7 +942,7 @@
   },
   "tokensSpent": {
     "cap": 90000000,
-    "total": 74339589
+    "total": 85837321
   },
   "cases": [
     {
@@ -5455,24 +5541,48 @@
     }
   ],
   "afterReviewFixes": {
-    "note": "Sanity checks after thirteen engine fixes found by an independent review. The six tuning cases ran once more. The full development and held-out sets were not repeated.",
-    "tuningCases": {
-      "found": 7,
-      "answers": 47,
-      "findings": 22,
-      "matchedAnswerKey": 9,
-      "unmatchedValid": 8,
-      "unmatchedUncertain": 5,
-      "unmatchedInvalid": 0,
-      "candidates": 35,
-      "complete": 4,
-      "tokens": 5017863
+    "note": "Sanity checks after the engine fixes found by an independent review. The six tuning cases ran once per verifier variant. The full development and held-out sets were not repeated.",
+    "statedTriggerOnly": {
+      "tuningCases": {
+        "found": 7,
+        "answers": 47,
+        "findings": 22,
+        "matchedAnswerKey": 9,
+        "unmatchedValid": 8,
+        "unmatchedUncertain": 5,
+        "unmatchedInvalid": 0,
+        "candidates": 35,
+        "ruledOut": 10,
+        "complete": 4,
+        "tokens": 5017863
+      },
+      "synthetic": {
+        "pairs": 13,
+        "pairsResolved": 11,
+        "regressionsFound": 12,
+        "cleanSilent": 12
+      }
     },
-    "synthetic": {
-      "pairs": 13,
-      "pairsResolved": 11,
-      "regressionsFound": 12,
-      "cleanSilent": 12
+    "correctedTriggerPublished": {
+      "tuningCases": {
+        "found": 9,
+        "answers": 47,
+        "findings": 21,
+        "matchedAnswerKey": 11,
+        "unmatchedValid": 2,
+        "unmatchedUncertain": 8,
+        "unmatchedInvalid": 0,
+        "candidates": 33,
+        "ruledOut": 12,
+        "complete": 4,
+        "tokens": 5567183
+      },
+      "synthetic": {
+        "pairs": 13,
+        "pairsResolved": 10,
+        "regressionsFound": 11,
+        "cleanSilent": 12
+      }
     }
   }
 }

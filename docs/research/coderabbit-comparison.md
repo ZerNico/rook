@@ -100,11 +100,12 @@ The oracle sends each of the 97 development answer-key items straight to the ver
 | Baseline verifier | 60 / 97 (61.9%) | 36 | 1 | 19 / 31 (61.3%) |
 | After the first wording change | 67 / 97 (69.1%) | 28 | 2 | 23 / 31 (74.2%) |
 | Final verifier | 63 / 97 (64.9%) | 33 | 1 | 17 / 31 (54.8%) |
-| After the review fixes, judging the stated trigger | 53 / 97 (54.6%) | 42 | 2 | 15 / 31 (48.4%) |
+| After the review fixes, stated trigger only | 53 / 97 (54.6%) | 42 | 2 | 15 / 31 (48.4%) |
+| After the review fixes, corrected trigger published | 58 / 97 (59.8%) | 38 | 1 | 16 / 31 (51.6%) |
 
 The baseline verifier did not tell defects from decoys at all. The first change confirmed more of both. The final wording, which rejects a claim whose only consequence is repeated or slower work, confirms slightly more defects than the baseline and fewer decoys. Many decoys describe real problems in tests or documentation, so their rate will never be near zero. The verifier is no longer the main limit: it would pass about two thirds of the answer key, while the investigator proposes far less.
 
-The last row was measured after the fixes described under [After an independent review](#after-an-independent-review). Oracle claims carry no trigger of their own, so this row overstates what the stricter rule costs on real candidates.
+The last two rows were measured after the fixes described under [After an independent review](#after-an-independent-review). Oracle claims carry no trigger of their own, so the row for the stated trigger overstates what that rule costs on real candidates. In the last row, 23 of the 58 confirmed defects and 2 of the 16 confirmed decoys were confirmed on a trigger the verifier gave itself.
 
 ### Synthetic pairs and the three clean halves
 
@@ -169,7 +170,19 @@ Most misses are still proposals that were never made. 66 of the 151 missed items
 
 An independent review of this work found thirteen defects in the engine, and all were fixed after the runs above. Most concern rare paths: candidates lost when a cut reply was asked again, a continuation that set aside a second issue on a line an earlier pass had reported, a description that could crowd out the change on a small window. None of them changes what the runs above measured, with one exception.
 
-The verifier used to confirm a claim whose stated trigger was wrong when it saw another trigger for the same failure. The finding was then published with the wrong trigger. It now rejects such a claim. That is more honest and it costs recall. The oracle confirms 53 of 97 known defects, down from 63, and 15 of 31 decoys, down from 17. One more run of the six tuning cases found 7 of 47 answer-key items with 22 findings, none judged wrong and 5 uncertain, against 9 of 47 with 18 findings before. The verifier ruled out 10 of 35 candidates, where it had ruled out 2 of 21. The synthetic suite found 12 of 13 regressions: one held-out regression was proposed and then ruled out. A single run cannot tell two answer-key items from noise, but all three measurements point the same way. Publishing the trigger the verifier found, instead of rejecting the claim, would keep those findings and is the next thing to try.
+The verifier used to confirm a claim whose stated trigger was wrong when it saw another trigger for the same failure. The finding was then published with the wrong trigger. Two fixes were tried.
+
+The first made the verifier reject such a claim. That is honest and it costs recall. The second lets the verifier confirm again, and makes it say which trigger it confirmed. Rook then publishes the verifier's trigger and explanation in place of the claim's, and drops the suggested fix unless the verifier says it still fits. A confirmation that corrects the trigger without describing it is not counted. The second fix is the one that stayed.
+
+| Six tuning cases | Found | Findings | Matched / real / uncertain / wrong | Candidates | Ruled out by the verifier | Complete |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before the fixes | 9 / 47 | 18 | 10 / 5 / 3 / 0 | 21 | 2 | 4 / 6 |
+| Stated trigger only | 7 / 47 | 22 | 9 / 8 / 5 / 0 | 35 | 10 | 4 / 6 |
+| Corrected trigger published | 9 / 47 | 21 | 11 / 2 / 8 / 0 | 33 | 12 | 4 / 6 |
+
+With the corrected trigger published, recall on the tuning cases is back at 9 of 47 and the oracle recovers half of what the strict rule lost. No finding was judged wrong in any of the three runs. The judge left 8 of 21 findings uncertain in the last run, more than before. The run does not record which findings carry a corrected trigger, so it cannot say whether those are the uncertain ones. Each row is a single run, both later ones overlapped with an oracle run, and two answer-key items are within the noise.
+
+The synthetic suite did worse after the fixes: all 13 pairs resolved before, 11 with the stated trigger only and 10 with the corrected trigger published. In both later runs a held-out regression was missed and the clean half of `workspace-provision` was flagged, which we count as a real issue in that fixture. In the last run the `receipt-retry` regression was missed too. Run twice more on its own, it was found once and ruled out once, with the reason that nothing in the repository calls the changed function. That comes from the rule added for the `leaderboard` clean half, not from the trigger handling. The rule is too broad for a function that fails on its own, and narrowing it is the next thing to do.
 
 ### How this run was made
 
@@ -177,7 +190,7 @@ Same dataset, labels, split, scoring and judge as the baseline, with these diffe
 
 Investigator wording was tuned only on the six tuning cases and the synthetic development pairs. Verifier wording was also checked with the oracle, which uses the development answer key. The other six development cases and all held-out cases ran once, with the final version, and nothing was changed after the held-out results. The first held-out attempt was interrupted when the machine went to sleep. Two reviews had finished and were kept. The other twelve were repeated unchanged. The reviews were measured on the branch before it was rebased onto main. The rebased code differs in one sentence of the investigator prompt about learnings, which none of these repositories have.
 
-All live work for this run, including the tuning iterations, three oracle passes, diagnostics and the judge, used 63.7 million reported tokens. The checks after the independent review used another 10.7 million.
+All live work for this run, including the tuning iterations, three oracle passes, diagnostics and the judge, used 63.7 million reported tokens. The checks after the independent review, with both verifier variants, used another 22.2 million.
 
 ## Baseline run of 2026-12-18
 
