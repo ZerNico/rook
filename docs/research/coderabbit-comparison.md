@@ -100,8 +100,11 @@ The oracle sends each of the 97 development answer-key items straight to the ver
 | Baseline verifier | 60 / 97 (61.9%) | 36 | 1 | 19 / 31 (61.3%) |
 | After the first wording change | 67 / 97 (69.1%) | 28 | 2 | 23 / 31 (74.2%) |
 | Final verifier | 63 / 97 (64.9%) | 33 | 1 | 17 / 31 (54.8%) |
+| After the review fixes, judging the stated trigger | 53 / 97 (54.6%) | 42 | 2 | 15 / 31 (48.4%) |
 
 The baseline verifier did not tell defects from decoys at all. The first change confirmed more of both. The final wording, which rejects a claim whose only consequence is repeated or slower work, confirms slightly more defects than the baseline and fewer decoys. Many decoys describe real problems in tests or documentation, so their rate will never be near zero. The verifier is no longer the main limit: it would pass about two thirds of the answer key, while the investigator proposes far less.
+
+The last row was measured after the fixes described under [After an independent review](#after-an-independent-review). Oracle claims carry no trigger of their own, so this row overstates what the stricter rule costs on real candidates.
 
 ### Synthetic pairs and the three clean halves
 
@@ -162,13 +165,19 @@ Nine reviews ended incomplete, for three kinds of reasons:
 
 Most misses are still proposals that were never made. 66 of the 151 missed items sat in code Rook covered and said nothing about. For 52 more, Rook reported something else at the same place. Only 6 were lost in verification. A second investigation pass over the same group with a different focus looks worthwhile for that reason, most of all for concurrency, lifetime and resource defects, where the single pass finds almost nothing. Verification can take more candidates: it judged none of 101 findings wrong. Such a pass would cost roughly as many tokens again for the groups it runs on, so groups with a lot of new logic are the place to start.
 
+### After an independent review
+
+An independent review of this work found thirteen defects in the engine, and all were fixed after the runs above. Most concern rare paths: candidates lost when a cut reply was asked again, a continuation that set aside a second issue on a line an earlier pass had reported, a description that could crowd out the change on a small window. None of them changes what the runs above measured, with one exception.
+
+The verifier used to confirm a claim whose stated trigger was wrong when it saw another trigger for the same failure. The finding was then published with the wrong trigger. It now rejects such a claim. That is more honest and it costs recall. The oracle confirms 53 of 97 known defects, down from 63, and 15 of 31 decoys, down from 17. One more run of the six tuning cases found 7 of 47 answer-key items with 22 findings, none judged wrong and 5 uncertain, against 9 of 47 with 18 findings before. The verifier ruled out 10 of 35 candidates, where it had ruled out 2 of 21. The synthetic suite found 12 of 13 regressions: one held-out regression was proposed and then ruled out. A single run cannot tell two answer-key items from noise, but all three measurements point the same way. Publishing the trigger the verifier found, instead of rejecting the claim, would keep those findings and is the next thing to try.
+
 ### How this run was made
 
 Same dataset, labels, split, scoring and judge as the baseline, with these differences. Six fresh held-out pull requests were chosen with the original rules from the original search results, by a seeded shuffle, one per language and a sixth from any language. They were labeled before any review of them ran. The investigator received each pull request description as it read when CodeRabbit reviewed. Rook's default limits changed with the work: 20 verifications and 15 findings per pass. Reviews ran two or three at a time.
 
 Investigator wording was tuned only on the six tuning cases and the synthetic development pairs. Verifier wording was also checked with the oracle, which uses the development answer key. The other six development cases and all held-out cases ran once, with the final version, and nothing was changed after the held-out results. The first held-out attempt was interrupted when the machine went to sleep. Two reviews had finished and were kept. The other twelve were repeated unchanged. The reviews were measured on the branch before it was rebased onto main. The rebased code differs in one sentence of the investigator prompt about learnings, which none of these repositories have.
 
-All live work for this run, including the tuning iterations, three oracle passes, diagnostics and the judge, used 63.7 million reported tokens.
+All live work for this run, including the tuning iterations, three oracle passes, diagnostics and the judge, used 63.7 million reported tokens. The checks after the independent review used another 10.7 million.
 
 ## Baseline run of 2026-12-18
 

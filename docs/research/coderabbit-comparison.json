@@ -734,6 +734,90 @@
         }
       },
       "tokens": 4725262
+    },
+    "afterStatedTrigger": {
+      "answers": {
+        "claims": 97,
+        "notAnchorable": 0,
+        "confirmed": 53,
+        "rejected": 42,
+        "insufficient": 2,
+        "skipped": 0,
+        "errors": 0,
+        "confirmRate": 0.546,
+        "rejectRate": 0.433,
+        "groups": {
+          "build": {
+            "total": 7,
+            "confirmed": 7,
+            "rejected": 0
+          },
+          "logic": {
+            "total": 64,
+            "confirmed": 30,
+            "rejected": 32
+          },
+          "error-handling": {
+            "total": 12,
+            "confirmed": 9,
+            "rejected": 3
+          },
+          "resource": {
+            "total": 6,
+            "confirmed": 4,
+            "rejected": 2
+          },
+          "concurrency": {
+            "total": 5,
+            "confirmed": 2,
+            "rejected": 3
+          },
+          "data-integrity": {
+            "total": 3,
+            "confirmed": 1,
+            "rejected": 2
+          }
+        }
+      },
+      "decoys": {
+        "claims": 31,
+        "notAnchorable": 0,
+        "confirmed": 15,
+        "rejected": 16,
+        "insufficient": 0,
+        "skipped": 0,
+        "errors": 0,
+        "confirmRate": 0.484,
+        "rejectRate": 0.516,
+        "groups": {
+          "docs": {
+            "total": 8,
+            "confirmed": 5,
+            "rejected": 3
+          },
+          "wording": {
+            "total": 3,
+            "confirmed": 3,
+            "rejected": 0
+          },
+          "tests": {
+            "total": 16,
+            "confirmed": 6,
+            "rejected": 10
+          },
+          "benchmark": {
+            "total": 1,
+            "confirmed": 1,
+            "rejected": 0
+          },
+          "performance": {
+            "total": 3,
+            "confirmed": 0,
+            "rejected": 3
+          }
+        }
+      },
+      "tokens": 4587073
     }
   },
   "synthetic": {
@@ -772,7 +856,7 @@
   },
   "tokensSpent": {
     "cap": 90000000,
-    "total": 63659780
+    "total": 74339589
   },
   "cases": [
     {
@@ -2045,7 +2129,7 @@
           "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734649",
           "found": true,
           "finding": 13,
-          "judge": "Both comments say `steps.isError` is never handled, so a failed `/journey` request falls through `steps.isPending` and shows an empty step list instead of an error. Comment 2 also mentions the Visits figure staying at '…', but the root cause and the empty-journey consequence are the same."
+          "judge": "Both comments say `steps.isError` is never handled, so a failed `/journey` request falls through `steps.isPending` and shows an empty step list instead of an error. Comment 2 also mentions the Visits figure staying at '\u2026', but the root cause and the empty-journey consequence are the same."
         },
         {
           "id": "4707734658",
@@ -4424,7 +4508,7 @@
           "matches": [],
           "nearUnaddressed": false,
           "verdict": "valid",
-          "judge": "Nothing cancels an in-flight setUpCloudAI, and its catch only checks `cloud.identity.value !== identity`. So after A→null→A, both failing attempts pass the check and each calls setTimeout. The shared `timer` keeps only the second handle, so the first chain survives `stopRetrying` and the returned stop function and keeps retrying while A stays signed in."
+          "judge": "Nothing cancels an in-flight setUpCloudAI, and its catch only checks `cloud.identity.value !== identity`. So after A\u2192null\u2192A, both failing attempts pass the check and each calls setTimeout. The shared `timer` keeps only the second handle, so the first chain survives `stopRetrying` and the returned stop function and keeps retrying while A stays signed in."
         },
         {
           "path": "src/app/ai/providers/openpencil/setup.ts",
@@ -4772,7 +4856,7 @@
           "matches": [],
           "nearUnaddressed": false,
           "verdict": "uncertain",
-          "judge": "The excerpts show only the checkbox markup, not the submit handler (around lines 237–260) where `extension_repeat_best_recipe` is read. So it cannot be confirmed whether the read is nested inside the `extension_initial_trials` guard."
+          "judge": "The excerpts show only the checkbox markup, not the submit handler (around lines 237\u2013260) where `extension_repeat_best_recipe` is read. So it cannot be confirmed whether the read is nested inside the `extension_initial_trials` guard."
         },
         {
           "path": "web-next/components/academy/campaign-quality-policy.tsx",
@@ -5369,5 +5453,26 @@
       ],
       "unaddressed": 0
     }
-  ]
+  ],
+  "afterReviewFixes": {
+    "note": "Sanity checks after thirteen engine fixes found by an independent review. The six tuning cases ran once more. The full development and held-out sets were not repeated.",
+    "tuningCases": {
+      "found": 7,
+      "answers": 47,
+      "findings": 22,
+      "matchedAnswerKey": 9,
+      "unmatchedValid": 8,
+      "unmatchedUncertain": 5,
+      "unmatchedInvalid": 0,
+      "candidates": 35,
+      "complete": 4,
+      "tokens": 5017863
+    },
+    "synthetic": {
+      "pairs": 13,
+      "pairsResolved": 11,
+      "regressionsFound": 12,
+      "cleanSilent": 12
+    }
+  }
 }
