@@ -942,7 +942,7 @@
   },
   "tokensSpent": {
     "cap": 90000000,
-    "total": 85837321
+    "total": 87023409
   },
   "cases": [
     {
@@ -5581,6 +5581,21 @@
         "pairs": 13,
         "pairsResolved": 10,
         "regressionsFound": 11,
+        "cleanSilent": 12
+      }
+    },
+    "callerRule": {
+      "note": "Synthetic suite only, one run per wording of the rule about callers in the repository. Corrected triggers are published in both.",
+      "exportedCodeIsCalledFromOutside": {
+        "pairs": 13,
+        "pairsResolved": 8,
+        "regressionsFound": 13,
+        "cleanSilent": 8
+      },
+      "existingCallersDecide": {
+        "pairs": 13,
+        "pairsResolved": 12,
+        "regressionsFound": 13,
         "cleanSilent": 12
       }
     }

@@ -182,7 +182,11 @@ The first made the verifier reject such a claim. That is honest and it costs rec
 
 With the corrected trigger published, recall on the tuning cases is back at 9 of 47 and the oracle recovers half of what the strict rule lost. No finding was judged wrong in any of the three runs. The judge left 8 of 21 findings uncertain in the last run, more than before. The run does not record which findings carry a corrected trigger, so it cannot say whether those are the uncertain ones. Each row is a single run, both later ones overlapped with an oracle run, and two answer-key items are within the noise.
 
-The synthetic suite did worse after the fixes: all 13 pairs resolved before, 11 with the stated trigger only and 10 with the corrected trigger published. In both later runs a held-out regression was missed and the clean half of `workspace-provision` was flagged, which we count as a real issue in that fixture. In the last run the `receipt-retry` regression was missed too. Run twice more on its own, it was found once and ruled out once, with the reason that nothing in the repository calls the changed function. That comes from the rule added for the `leaderboard` clean half, not from the trigger handling. The rule is too broad for a function that fails on its own, and narrowing it is the next thing to do.
+The synthetic suite did worse after the fixes: all 13 pairs resolved before, 11 with the stated trigger only and 10 with the corrected trigger published. In both later runs a held-out regression was missed and the clean half of `workspace-provision` was flagged, which we count as a real issue in that fixture. In the last run the `receipt-retry` regression was missed too. Run twice more on its own, it was found once and ruled out once, with the reason that nothing in the repository calls the changed function. That comes from the rule added for the `leaderboard` clean half, not from the trigger handling. The rule rejected a claim whenever nothing in the repository called the changed code, also for a function that fails on its own. The missed held-out regression has the same shape: the only code that misuses the changed function is itself called by nothing.
+
+The rule was then narrowed in two steps, each checked with one run of the synthetic suite. Saying only that exported code is called from outside found all 13 regressions and flagged four more clean halves, for callers that do not exist. The final wording keeps both sides apart. When the changed code has callers in the repository, a failure must be reachable through one of them. Code that nothing calls is judged on the inputs it accepts. With it the suite finds all 13 regressions and resolves 12 of 13 pairs, and the one clean half it flags is `workspace-provision`. The real pull requests were not run again with this wording.
+
+Findings now record whether the verifier corrected their trigger, and the report counts the judge's verdicts for those findings on their own. The runs above were made before that.
 
 ### How this run was made
 
@@ -190,7 +194,7 @@ Same dataset, labels, split, scoring and judge as the baseline, with these diffe
 
 Investigator wording was tuned only on the six tuning cases and the synthetic development pairs. Verifier wording was also checked with the oracle, which uses the development answer key. The other six development cases and all held-out cases ran once, with the final version, and nothing was changed after the held-out results. The first held-out attempt was interrupted when the machine went to sleep. Two reviews had finished and were kept. The other twelve were repeated unchanged. The reviews were measured on the branch before it was rebased onto main. The rebased code differs in one sentence of the investigator prompt about learnings, which none of these repositories have.
 
-All live work for this run, including the tuning iterations, three oracle passes, diagnostics and the judge, used 63.7 million reported tokens. The checks after the independent review, with both verifier variants, used another 22.2 million.
+All live work for this run, including the tuning iterations, three oracle passes, diagnostics and the judge, used 63.7 million reported tokens. The checks after the independent review, with both verifier variants, used another 23.4 million.
 
 ## Baseline run of 2026-12-18
 
