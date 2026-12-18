@@ -117,7 +117,8 @@ export const SUBSTANTIAL_LOGIC = 60
 
 const SEVERITY_RANK = { critical: 0, major: 1, minor: 2 } as const
 
-const normalizeTitle = (t: string) =>
+/** A title in lower case with every run of other characters as one space. */
+export const normalizeTitle = (t: string) =>
   t
     .toLowerCase()
     .replaceAll(/[^a-z0-9]+/g, ' ')

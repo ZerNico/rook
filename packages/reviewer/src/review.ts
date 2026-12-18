@@ -53,7 +53,7 @@ import {
   tokensToBytes,
 } from './context'
 import { boundCandidate, looksCut, salvageCandidates } from './candidates'
-import { checkpointOf } from './checkpoint'
+import { checkpointOf, wasReported } from './checkpoint'
 import { patchFor } from './git'
 import type { ReviewCheckpoint } from './checkpoint'
 import type { ContextBudget } from './context'
@@ -2257,9 +2257,12 @@ const inference = (
     }
     // Validation reads the snapshot; selecting among the screened candidates is pure policy.
     const screened: Array<{ candidate: Candidate; invalid: string | undefined }> = []
-    const reported = new Set(
-      snap.pass?.reported?.map(([index, line]) => `${links.paths[index]}:${line}`),
-    )
+    // An issue an earlier pass of this series already returned: same file and line, and a
+    // similar title. A second, different issue on that line is new.
+    const reportedBefore = (c: Candidate) => {
+      const index = links.paths.indexOf(c.path)
+      return index >= 0 && wasReported(snap.pass?.reported ?? [], index, c.line, c.title)
+    }
     for (const [i, raw] of pool.entries()) {
       const candidate = { ...raw, path: reader.normalize(raw.path) }
       const cross = i >= fromParts && contractSnap !== snap
@@ -2275,7 +2278,7 @@ const inference = (
           invalid = 'it spans earlier passes but lacks evidence with a location on both sides'
         }
       }
-      if (!invalid && reported.has(`${candidate.path}:${candidate.line}`)) {
+      if (!invalid && reportedBefore(candidate)) {
         invalid = 'it was already reported in an earlier pass'
       }
       screened.push({ candidate, invalid })
@@ -2290,7 +2293,7 @@ const inference = (
         continue
       }
       let invalid = yield* validate(snap, reader, candidate)
-      if (!invalid && reported.has(`${candidate.path}:${candidate.line}`)) {
+      if (!invalid && reportedBefore(candidate)) {
         invalid = 'it was already reported in an earlier pass'
       }
       screened.push({ candidate, invalid })

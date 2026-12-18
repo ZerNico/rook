@@ -1,11 +1,37 @@
 // The server stores only offsets into an immutable change manifest. Neither
 // prompts, tool history nor the model's coverage claims are replayed as inputs.
+// The one piece of model text kept is the bounded, normalized title of each
+// verified finding. Rook compares it and never sends it to a model.
 import { createHash } from 'node:crypto'
+import { normalizeTitle, similarTitles } from './assemble'
 import type { DonePart } from './assemble'
 import type { DiffLine, FileDiff } from './diff'
 import type { ImportEdge } from './relationships'
 import type { Change } from './git'
 import type { Policy } from './policy'
+
+/**
+ * A verified finding already returned in this series: manifest index, head line and the
+ * normalized title that names the issue. A pass keeps different issues on one line apart by
+ * title, and so does the series. Checkpoints written before titles were stored hold pairs. A
+ * pass then kept one issue per line, so a pair stands for every issue on its line.
+ */
+export type ReportedAnchor = [number, number] | [number, number, string]
+
+/** Characters of a normalized title kept with an anchor. */
+export const REPORTED_TITLE_CHARS = 120
+
+/** Whether one of the reported anchors is this issue: same file and line, and a similar title. */
+export const wasReported = (
+  reported: ReadonlyArray<ReportedAnchor>,
+  index: number,
+  line: number,
+  title: string,
+) =>
+  reported.some(
+    ([i, l, known]) =>
+      i === index && l === line && (known === undefined || similarTitles(known, title)),
+  )
 
 export interface ReviewCheckpoint {
   version: 1
@@ -13,8 +39,8 @@ export interface ReviewCheckpoint {
   /** Largest captured inventory in this pinned series; a sizing hint, not spend. */
   inventoryTokens?: number
   links?: Array<ImportEdge>
-  /** Verified anchors already returned in this series: manifest index, head line. */
-  reported?: Array<[number, number]>
+  /** Verified findings already returned in this series. */
+  reported?: Array<ReportedAnchor>
   key: string
   /** [manifest index, value]: positive = completed prefix in changed lines,
    * zero = binary, negative = run of -value completed files. */
@@ -36,7 +62,7 @@ export interface Pass {
   /** Largest captured inventory in this pinned series; a sizing hint, not spend. */
   inventoryTokens?: number
   links?: Array<ImportEdge>
-  reported?: Array<[number, number]>
+  reported?: Array<ReportedAnchor>
   resuming: boolean
   priorLines: number
 }
@@ -112,7 +138,9 @@ export function startPass(
     reported.some(
       (pair) =>
         !Array.isArray(pair) ||
-        pair.length !== 2 ||
+        (pair.length !== 2 && pair.length !== 3) ||
+        (pair.length === 3 &&
+          (typeof pair[2] !== 'string' || pair[2].length > REPORTED_TITLE_CHARS)) ||
         typeof pair[0] !== 'number' ||
         typeof pair[1] !== 'number' ||
         !Number.isSafeInteger(pair[0]) ||
@@ -153,7 +181,7 @@ export function checkpointOf(
   done: ReadonlyArray<DonePart>,
   unverified: ReadonlySet<string>,
   complete: boolean,
-  findings: ReadonlyArray<{ path: string; line: number }> = [],
+  findings: ReadonlyArray<{ path: string; line: number; title: string }> = [],
 ): ReviewCheckpoint {
   const checked = new Set<DiffLine>()
   const visited = new Set<string>()
@@ -183,9 +211,13 @@ export function checkpointOf(
     if (
       index !== undefined &&
       reported.length < 4096 &&
-      !reported.some(([i, line]) => i === index && line === finding.line)
+      !wasReported(reported, index, finding.line, finding.title)
     ) {
-      reported.push([index, finding.line])
+      reported.push([
+        index,
+        finding.line,
+        normalizeTitle(finding.title).slice(0, REPORTED_TITLE_CHARS),
+      ])
     }
   }
   let reviewedLines = pass.priorLines

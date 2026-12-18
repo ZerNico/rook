@@ -459,13 +459,86 @@ describe('review continuations', () => {
     )
     const first = await run({ pathFilters: filters, budget: { maxFiles: 1 } })
     expect(first.result.findings).toHaveLength(1)
-    expect(first.cursor.reported).toEqual([[0, 2]])
+    expect(first.cursor.reported).toEqual([[0, 2, expect.any(String)]])
     const last = await run({ pathFilters: filters, resume: structuredClone(first.cursor) })
     expect(last.result.findings).toEqual([])
     expect(last.result.rejected).toMatchObject([
       { reason: expect.stringContaining('already reported') },
     ])
     expect(last.result.diagnostics?.stages.verification.requests).toBe(0)
+  })
+
+  it('verifies a second issue on a line whose first issue an earlier pass reported', async () => {
+    const nullReturn = candidate({ line: 1, evidence: ['src/users.ts:1 returns null'] })
+    const overflow = candidate({
+      line: 1,
+      title: 'Overflow when the id is negative',
+      evidence: ['src/users.ts:1 returns null'],
+    })
+    const { run } = await fixture(
+      {
+        base: { 'README.md': 'test\n' },
+        changes: [{ 'src/users.ts': 'return null\n', 'src/a.ts': 'unrelated\n' }],
+      },
+      planned({
+        final: { summary: 'two files', walkthrough: [], candidates: [nullReturn, overflow] },
+      }),
+    )
+    // One verification: the first issue is confirmed, the second stays unverified.
+    const first = await run({ budget: { maxVerifications: 1 } })
+    expect(first.result.findings.map((f) => f.title)).toEqual(['findUser can return null'])
+    expect(first.result.complete).toBe(false)
+    expect(first.cursor.reported).toEqual([[1, 1, 'finduser can return null']])
+    expect(first.cursor.canContinue).toBe(true)
+    // The next pass sees both again. Only the one already reported is set aside.
+    const next = await run({ resume: structuredClone(first.cursor) })
+    expect(next.result.findings.map((f) => f.title)).toEqual(['Overflow when the id is negative'])
+    expect(next.result.rejected).toEqual([
+      {
+        title: 'findUser can return null',
+        reason: 'Set aside because it was already reported in an earlier pass',
+      },
+    ])
+    expect(next.result.complete).toBe(true)
+    expect(next.cursor.reported).toEqual([
+      [1, 1, 'finduser can return null'],
+      [1, 1, 'overflow when the id is negative'],
+    ])
+  })
+
+  it('matches an anchor from an older checkpoint by line alone, as that checkpoint was written', async () => {
+    const nullReturn = candidate({ line: 1, evidence: ['src/users.ts:1 returns null'] })
+    const { run } = await fixture(
+      {
+        base: { 'README.md': 'test\n' },
+        changes: [{ 'src/users.ts': 'return null\n', 'src/a.ts': 'unrelated\n' }],
+      },
+      planned({ final: { summary: 'two files', walkthrough: [], candidates: [nullReturn] } }),
+    )
+    const first = await run({ budget: { maxVerifications: 0 } })
+    expect(first.cursor.canContinue).toBe(true)
+    // Before titles were stored, a pass kept one issue per line, so the line names the issue.
+    const older = {
+      ...structuredClone(first.cursor),
+      reported: [[1, 1]] as Array<[number, number]>,
+    }
+    const next = await run({ resume: older })
+    expect(next.result.findings).toEqual([])
+    expect(next.result.rejected).toMatchObject([
+      { reason: expect.stringContaining('already reported') },
+    ])
+    expect(next.cursor.reported).toEqual([[1, 1]])
+    // A title longer than Rook stores, or an anchor outside the change, is not a checkpoint
+    // Rook wrote.
+    const anchors: Array<[number, number, string]> = [
+      [1, 1, 'x'.repeat(500)],
+      [99, 1, 'finduser can return null'],
+      [1, 0, 'finduser can return null'],
+    ]
+    for (const anchor of anchors) {
+      const broken = { ...structuredClone(first.cursor), reported: [anchor] }
+      await expect(run({ resume: broken })).rejects.toThrow(/Invalid review checkpoint/)
+    }
   })
 
   it('resumes a single long hunk at the next changed line with absolute head coordinates', async () => {
