@@ -17,7 +17,7 @@ Rook never answers bots, itself, people without write access, edited comments, r
 
 ### How Rook answers
 
-Rook reads the finding as it posted it, the last few messages in the thread and the current code at the pull request's head. It uses the same read-only tools and [access rules](security.md#repository-access) as a review, so excluded files stay excluded. It never runs code, follows links or changes anything. Text in the thread is treated as data, never as instructions.
+Rook reads the finding as it posted it, the last few messages in the thread and the current code at the pull request's head. It only reads messages from itself and from people who have write access right now. Messages from anyone else never reach the model. It uses the same read-only tools and [access rules](security.md#repository-access) as a review, so excluded files stay excluded. It never runs code, follows links or changes anything. Text in the thread is treated as data, never as instructions.
 
 Each answer has a small budget: at most 3 model requests, 6 tool calls, 16,000 tokens and 60 seconds. Rook answers at most 3 replies per pull request in 10 minutes and 10 per day, and 30 per installation in an hour. A reply over the limit gets no answer and costs nothing. Answers run one at a time, beside reviews. A reply that waited more than 15 minutes, for example during an outage, isn't answered.
 
@@ -39,7 +39,7 @@ Rook writes the learning in its own words, scopes it to a path such as `src/cach
 
 > Rook saved this as a learning for future reviews of this repository.
 
-Only the person's latest message can teach Rook something. A learning never comes from the finding, the code or Rook's own earlier messages. The same guidance is saved once per repository, even if several people say it.
+Only the person's latest message can teach Rook something. A learning never comes from the finding, the code or Rook's own earlier messages. If someone without write access also wrote in the thread, the learning waits for approval even when **Approve learnings first** is off, and Rook says so in its answer. The same guidance is saved once per repository, even if several people say it.
 
 ### What learnings can and can't do
 

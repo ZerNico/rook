@@ -3,7 +3,7 @@
 import type {
   CommandKind,
   HostWrite,
-  ThreadMessage,
+  ThreadHistory,
   ThreadReply,
   PublishReceipt,
   ThreadGuard,
@@ -136,7 +136,7 @@ export interface FakeState {
   /** People's replies in Rook's threads that the host reports as addressed to Rook. */
   replies: Array<ThreadReply>
   /** Thread history per reply ID. Missing means a default question; null means deleted. */
-  messages: Map<string, Array<ThreadMessage> | null>
+  messages: Map<string, ThreadHistory | null>
   /** Every answer the reviewer was asked for, in call order. */
   answers: Array<AnswerInput>
   answerImpl?: (input: AnswerInput, signal: AbortSignal) => Promise<AnswerResult>
@@ -357,10 +357,13 @@ export const fakeEngines = (state: FakeState): Engines => ({
           return undefined
         }
         return (
-          known ?? [
-            { rook: true, login: 'rook-test-app[bot]', text: 'Null dereference', createdAt: '' },
-            { rook: false, login: 'maintainer', text: 'Is this still a problem?', createdAt: '' },
-          ]
+          known ?? {
+            withheld: 0,
+            messages: [
+              { rook: true, login: 'rook-test-app[bot]', text: 'Null dereference', createdAt: '' },
+              { rook: false, login: 'maintainer', text: 'Is this still a problem?', createdAt: '' },
+            ],
+          }
         )
       },
       reportProgress: async () => ({ status: 'unsupported' }),

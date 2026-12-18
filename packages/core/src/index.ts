@@ -13,6 +13,7 @@ export type {
   StaleReason,
   ThreadGuard,
   ThreadReply,
+  ThreadHistory,
   ThreadMessage,
   WebhookRequest,
   WebhookVerdict,

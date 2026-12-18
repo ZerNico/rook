@@ -1,4 +1,4 @@
-import type { Repository, ThreadMessage, ThreadReply } from '@rook/core'
+import type { Repository, ThreadHistory, ThreadReply } from '@rook/core'
 import { accessChecks, parseCommand, proseLines } from './commands'
 import type { Context } from './context'
 import { GitHubError } from './errors'
@@ -234,8 +234,9 @@ function visible(body: string): string {
 }
 
 /**
- * One thread up to and including `replyId`, oldest first. Undefined when the reply is gone,
- * edited, or the thread no longer starts with Rook's finding comment.
+ * One thread up to and including `replyId`, oldest first. Only Rook's comments and those whose
+ * authors have write access now. Undefined when the reply is gone, edited, its author lost write
+ * access, or the thread no longer starts with Rook's finding comment.
  */
 export async function threadMessages(
   ctx: Context,
@@ -244,7 +245,7 @@ export async function threadMessages(
   number: number,
   rootId: string,
   replyId: string,
-): Promise<Array<ThreadMessage> | undefined> {
+): Promise<ThreadHistory | undefined> {
   const checked = checkRepository(repo)
   if (!Number.isSafeInteger(number) || number < 1 || !/^\d{1,20}$/.test(rootId)) {
     throw new GitHubError('invalid_input', 'Invalid thread')
@@ -262,12 +263,33 @@ export async function threadMessages(
   if (Number.isNaN(created) || updated - created > 1000) {
     return undefined
   }
-  return thread.slice(0, index + 1).map((c) => ({
-    rook: isBot(c.user),
-    login: optStr(optRec(c.user)?.login) ?? 'someone',
-    text: visible(optStr(c.body) ?? ''),
-    createdAt: optStr(c.created_at) ?? '',
-  }))
+  // Text from people without write access never reaches the model, so it can't teach Rook.
+  const { isMaintainer } = accessChecks(ctx, config, checked)
+  const allowed = async (c: Rec) => {
+    if (isBot(c.user)) {
+      return true
+    }
+    const user = optRec(c.user)
+    const login = optStr(user?.login)
+    return user?.type === 'User' && isLogin(login) && (await isMaintainer(login))
+  }
+  if (!(await allowed(reply))) {
+    return undefined
+  }
+  const history: ThreadHistory = { messages: [], withheld: 0 }
+  for (const c of thread.slice(0, index + 1)) {
+    if (!(await allowed(c))) {
+      history.withheld++
+      continue
+    }
+    history.messages.push({
+      rook: isBot(c.user),
+      login: optStr(optRec(c.user)?.login) ?? 'someone',
+      text: visible(optStr(c.body) ?? ''),
+      createdAt: optStr(c.created_at) ?? '',
+    })
+  }
+  return history
 }
 
 /**

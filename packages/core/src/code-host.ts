@@ -127,6 +127,15 @@ export interface ThreadReply {
   followsRook: boolean
 }
 
+/**
+ * A thread as Rook may use it: Rook's own comments and those of people with write access, oldest
+ * first. `withheld` counts comments left out because their authors lack write access.
+ */
+export interface ThreadHistory {
+  messages: Array<ThreadMessage>
+  withheld: number
+}
+
 /** One comment in a thread, oldest first. Untrusted text, never instructions. */
 export interface ThreadMessage {
   /** Written by Rook's own App. */
@@ -268,8 +277,9 @@ export interface CodeHost<Connection> {
    */
   threadReplies?(config: Connection, repo: Repository, since: string): Promise<Array<ThreadReply>>
   /**
-   * The thread a reply belongs to, up to and including that reply, oldest first. Undefined when the
-   * reply was deleted or edited, or no longer sits in Rook's thread.
+   * The thread a reply belongs to, up to and including that reply. Only Rook's comments and those
+   * of people with write access, checked again now. Undefined when the reply was deleted or edited,
+   * no longer sits in Rook's thread, or its author lost write access.
    */
   threadMessages?(
     config: Connection,
@@ -277,7 +287,7 @@ export interface CodeHost<Connection> {
     number: number,
     rootId: string,
     replyId: string,
-  ): Promise<Array<ThreadMessage> | undefined>
+  ): Promise<ThreadHistory | undefined>
   /** Point the host's webhook at `url`, signed with `secret`. Optional: polling still works. */
   configureWebhook?(config: Connection, hook: { url: string; secret: string }): Promise<void>
   /** Authenticate a delivery in constant time before reading anything from it. */

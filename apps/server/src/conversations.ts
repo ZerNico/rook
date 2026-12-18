@@ -14,12 +14,17 @@ import { sameTitle } from './host-actions'
 import type { Engines, ModelConfig } from './ports'
 
 /** Rook's own words after an answer that saved a learning. */
-export function learningNote(saved: LearningState | undefined): string | undefined {
+export function learningNote(
+  saved: LearningState | undefined,
+  withheld = false,
+): string | undefined {
   switch (saved) {
     case 'active':
       return 'Rook saved this as a learning for future reviews of this repository.'
     case 'pending':
-      return 'Rook saved this as a learning. It applies to reviews once someone approves it in Rook.'
+      return withheld
+        ? 'Rook saved this as a learning. Someone without write access also wrote in this thread, so it applies to reviews only once someone approves it in Rook.'
+        : 'Rook saved this as a learning. It applies to reviews once someone approves it in Rook.'
     default:
       return undefined
   }
@@ -149,7 +154,7 @@ export const answerReply = (deps: ReplyWorkerDeps, row: ReplyRow) =>
     if (!model) {
       return yield* skip('no-provider')
     }
-    const messages = thread.value
+    const { messages, withheld } = thread.value
     const pr = row.pr
     const result = yield* Effect.tryPromise({
       try: (signal) =>
@@ -198,6 +203,9 @@ export const answerReply = (deps: ReplyWorkerDeps, row: ReplyRow) =>
       state: 'answered',
       usage: answer.usage,
       ...(learning ? { learning } : null),
-      body: (saved) => answerBody(text, learningNote(saved)),
+      // Others wrote in this thread too. Their words never reached the model, but a person checks
+      // the learning before any review uses it.
+      ...(withheld > 0 ? { learningPending: true } : null),
+      body: (saved) => answerBody(text, learningNote(saved, withheld > 0)),
     })
   })

@@ -69,6 +69,8 @@ export interface ReplyOutcome {
   }
   /** Guidance the answer found, already checked. */
   learning?: { text: string; path: string | null }
+  /** Save the learning as pending even when the repository doesn't ask for approval. */
+  learningPending?: boolean
   /** Rook's reply on the host, given whether a learning was saved and how. Undefined: none. */
   body: (saved: LearningState | undefined) => string | undefined
 }
@@ -255,7 +257,8 @@ export const makeReplyStore = (db: Db) => {
               .where(eq(learningsTable.repositoryId, row.repositoryId))
             // A full list never pushes out guidance someone already relies on.
             if (Number(count?.n ?? 0) < MAX_LEARNINGS) {
-              const state: LearningState = repo.approveLearnings ? 'pending' : 'active'
+              const state: LearningState =
+                repo.approveLearnings || outcome.learningPending ? 'pending' : 'active'
               const [inserted] = yield* tx
                 .insert(learningsTable)
                 .values({
