@@ -1,7 +1,18 @@
 import { progressPump } from './host-progress'
-import { isGithubLogin, modelLimitsError, publishableGap, webhookReachable } from '@rook/core'
+import {
+  isGithubLogin,
+  learningPathError,
+  learningTextError,
+  modelLimitsError,
+  normalizeLearningText,
+  publishableGap,
+  webhookReachable,
+} from '@rook/core'
 import type {
   HostCommand,
+  Learning,
+  ThreadReplies,
+  ThreadReply,
   ModelLimits,
   OpenPullRequest,
   Phase,
@@ -42,6 +53,8 @@ import {
 import type { Continuation, SeriesProgress } from './db/schema'
 import type { NewAction, ProviderRow, ReviewRow, Store } from './db/store'
 import { actionPump, addressedReply, commandReply, sameTitle } from './host-actions'
+import { answerReply } from './conversations'
+import type { LearningRow, ReplyRow } from './db/replies'
 import type { Hub } from './hub'
 import { discoverModelLimits } from './model-metadata'
 import type { Fetcher } from './model-metadata'
@@ -52,6 +65,7 @@ import {
   adaptiveKeys,
   automaticRules,
   branchMatcher,
+  chatAutoReply,
   normalizeBaseUrl,
   pathFiltersError,
   skippedBy,
@@ -100,7 +114,33 @@ export const safeMessage = (
   return text.length > MAX_ERROR ? `${text.slice(0, MAX_ERROR)}…` : text
 }
 
+/** The browser's view of a learning. Links come from the repository and comment ID only. */
+const toLearning = (row: LearningRow, repo: Repository): Learning => ({
+  id: row.id,
+  text: row.text,
+  path: row.path,
+  state: row.state,
+  author: row.authorLogin,
+  source: {
+    number: row.sourceNumber,
+    ...(() => {
+      // Built from the repository and the host's own comment ID, never a stored URL.
+      const comment = row.sourceCommentId?.match(/^\d{1,20}$/)?.[0]
+      return comment && /^[\w.-]+\/[\w.-]+$/.test(repo.fullName)
+        ? {
+            url: `https://github.com/${repo.fullName}/pull/${row.sourceNumber}#discussion_r${comment}`,
+          }
+        : null
+    })(),
+  },
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+  reviews: row.reviews,
+})
+
 const MAX_ATTEMPTS = 3
+/** Rook answers replies from at most this long ago, even after a long outage. */
+const REPLY_LOOKBACK_MS = 60 * 60_000
 /** Where a code host delivers webhook wake-ups. Outside session auth, inside HMAC checks. */
 export const WEBHOOK_PATH = '/api/github/webhook'
 const CHECKS_RECHECK_MS = 60_000
@@ -1397,6 +1437,9 @@ export const makeRook = (deps: RookDeps) => {
           }
         }
         const progress: { checkpoint?: ReviewCheckpoint } = {}
+        // Only active learnings, read when the run starts. Later changes apply to the next run.
+        const learnings = yield* q(store.activeLearnings(repo.id))
+        let applied: Array<(typeof learnings)[number]> | undefined
         let memory: ReviewRow['memory'] = null
         let proofs: ReviewRow['proofs'] = null
         const baseline = yield* q(store.automaticBaseline(row))
@@ -1430,6 +1473,9 @@ export const makeRook = (deps: RookDeps) => {
                     onProofs: (next) => {
                       proofs = next
                     },
+                    onLearnings: ({ ids }) => {
+                      applied = learnings.filter((l) => ids.includes(l.id))
+                    },
                     onProgress: (p) => {
                       // Attach the filtered patch once to the next real activity, so
                       // the UI can show it without inventing a phase transition.
@@ -1445,6 +1491,7 @@ export const makeRook = (deps: RookDeps) => {
                     budget,
                     adaptive,
                     pathFilters,
+                    ...(learnings.length ? { learnings } : null),
                     ...(resume ? { resume: resume.checkpoint } : null),
                     onCheckpoint: (next) => {
                       progress.checkpoint = next
@@ -1458,6 +1505,10 @@ export const makeRook = (deps: RookDeps) => {
           catch: (error) => error,
         }).pipe(Effect.result)
         yield* Effect.promise(() => writer.flush())
+        if (applied) {
+          // Once per review, even when a restart runs it again.
+          yield* q(store.noteLearnings(id, applied))
+        }
 
         const latest = yield* q(store.reviewRow(id))
         const update = result._tag === 'Success' ? { result: result.success, ...context } : {}
@@ -1647,7 +1698,153 @@ export const makeRook = (deps: RookDeps) => {
     return true
   })
 
-  const recover = (development: boolean) => notify(q(store.recover(MAX_ATTEMPTS, development)))
+  const recover = (development: boolean) =>
+    Effect.gen(function* () {
+      // An answer cut off by a restart is never sent again: its request may already be billed.
+      yield* q(store.recoverReplies())
+      return yield* notify(q(store.recover(MAX_ATTEMPTS, development)))
+    })
+
+  // ---- answers in review threads ----
+  const replyDeps = {
+    store,
+    engines,
+    connection: hostConfig,
+    modelFor: (providerId: string) =>
+      Effect.gen(function* () {
+        const row = yield* q(store.provider(providerId))
+        return row ? yield* configOf(row) : undefined
+      }),
+  }
+
+  /** Answer the oldest waiting reply. False when nothing is waiting. */
+  const runNextReply = Effect.gen(function* () {
+    const row: ReplyRow | undefined = yield* q(store.claimReply(Date.now()))
+    if (!row) {
+      return false
+    }
+    hub.notify()
+    yield* answerReply(replyDeps, row).pipe(
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          log('warn', `Could not answer a reply on GitHub: ${safeMessage(Cause.squash(cause))}`)
+          yield* store
+            .finishReply(row.id, { state: 'failed', reason: 'error', body: () => undefined })
+            .pipe(Effect.ignore)
+        }),
+      ),
+    )
+    hub.notify()
+    return true
+  })
+
+  /** A repository on the GitHub.com connection, for links. Other hosts get no link. */
+  const linkRepository = (repo: Repository) =>
+    hostConfig.pipe(
+      Effect.map((config) =>
+        config && sameInstance(config, githubInstance) ? repo : { ...repo, fullName: '' },
+      ),
+    )
+
+  const learnings = (id: string) =>
+    Effect.gen(function* () {
+      const repo = yield* requireRepository(id)
+      const linked = yield* linkRepository(repo)
+      const rows = yield* q(store.learnings(repo.id))
+      return { items: rows.map((row) => toLearning(row, linked)) }
+    })
+
+  const updateLearning = (
+    id: string,
+    learningId: string,
+    input: { text: string; path: string | null; state: 'active' | 'disabled' | 'pending' },
+  ) =>
+    Effect.gen(function* () {
+      const repo = yield* requireRepository(id)
+      const text = normalizeLearningText(input.text)
+      const problem =
+        learningTextError(text) ?? (input.path === null ? undefined : learningPathError(input.path))
+      if (problem) {
+        return yield* fail(400, problem)
+      }
+      const updated = yield* notify(
+        q(
+          store.updateLearning(repo.id, learningId, { text, path: input.path, state: input.state }),
+        ),
+      )
+      if (!updated) {
+        return yield* fail(404, 'Learning not found')
+      }
+      if (updated === 'conflict') {
+        return yield* fail(409, 'The same learning already exists for this repository.')
+      }
+      if (updated === 'invalid') {
+        return yield* fail(400, 'Only a learning that waits for approval can stay pending.')
+      }
+      return toLearning(updated, yield* linkRepository(repo))
+    })
+
+  const deleteLearning = (id: string, learningId: string) =>
+    Effect.gen(function* () {
+      const repo = yield* requireRepository(id)
+      if (!(yield* notify(q(store.deleteLearning(repo.id, learningId))))) {
+        return yield* fail(404, 'Learning not found')
+      }
+      return { ok: true as const }
+    })
+
+  const threadReplies = (id: string) =>
+    Effect.gen(function* () {
+      const repo = yield* requireRepository(id)
+      const linked = yield* linkRepository(repo)
+      const { items, totals } = yield* q(store.replyActivity(repo.id, Date.now()))
+      const missing = Number(totals?.missing ?? 0) > 0
+      return {
+        items: items.map((row) => ({
+          id: row.id,
+          number: row.number,
+          ...(linked.fullName && /^\d{1,20}$/.test(row.id)
+            ? {
+                url: `https://github.com/${linked.fullName}/pull/${row.number}#discussion_r${row.id}`,
+              }
+            : null),
+          at: row.queuedAt,
+          state: row.state,
+          ...(row.reason ? { reason: row.reason } : null),
+          requests: row.requests,
+          toolCalls: row.toolCalls,
+          inputTokens: row.requests > 0 ? row.inputTokens : 0,
+          outputTokens: row.requests > 0 ? row.outputTokens : 0,
+          learning: row.learningId !== null,
+        })),
+        totals: {
+          replies: Number(totals?.replies ?? 0),
+          requests: Number(totals?.requests ?? 0),
+          inputTokens: missing ? null : Number(totals?.input ?? 0),
+          outputTokens: missing ? null : Number(totals?.output ?? 0),
+        },
+      } satisfies ThreadReplies
+    })
+
+  const setReplyInThreads = (id: string, replyInThreads: boolean) =>
+    Effect.gen(function* () {
+      yield* requireRepository(id)
+      const repo = yield* notify(q(store.setReplyInThreads(id, replyInThreads)))
+      if (!repo) {
+        return yield* fail(409, 'Answering in review threads needs Automatic · Publish to GitHub.')
+      }
+      return repo
+    })
+
+  const setApproveLearnings = (id: string, approveLearnings: boolean) =>
+    Effect.gen(function* () {
+      yield* requireRepository(id)
+      const repo = yield* notify(q(store.setApproveLearnings(id, approveLearnings)))
+      if (!repo) {
+        return yield* fail(404, 'Repository not found')
+      }
+      return repo
+    })
 
   // ---- polling ----
   const failures = new Map<string, { count: number; until: number }>()
@@ -1826,6 +2023,85 @@ export const makeRook = (deps: RookDeps) => {
       return true
     })
 
+  // `chat.auto_reply` from the trusted target, per base commit. A read failure means mentions only.
+  const autoReply = new Map<string, boolean>()
+  const answersUnmentioned = async (
+    config: HostConfig & { driver: HostDriver },
+    repo: Repository,
+    baseSha: string,
+  ) => {
+    const key = JSON.stringify([connectionKey(config), repo.id, repo.installationId, baseSha])
+    const known = autoReply.get(key)
+    if (known !== undefined) {
+      return known
+    }
+    let allowed: boolean
+    try {
+      allowed = chatAutoReply(await config.driver.reviewConfig?.(config, repo, baseSha))
+    } catch {
+      return false
+    }
+    if (autoReply.size >= 128) {
+      const first = autoReply.keys().next()
+      if (!first.done) {
+        autoReply.delete(first.value)
+      }
+    }
+    autoReply.set(key, allowed)
+    return allowed
+  }
+
+  /**
+   * Accept each reply addressed to Rook once. A mention always counts. A reply right after Rook's
+   * own comment counts unless the target branch sets `chat.auto_reply: false`.
+   */
+  const admitReplies = (
+    config: HostConfig & { driver: HostDriver },
+    repo: Repository,
+    provider: { id: string; model: string } | undefined,
+    replies: Array<ThreadReply>,
+    open: Array<OpenPullRequest>,
+  ) =>
+    Effect.gen(function* () {
+      let queued = false
+      for (const reply of replies) {
+        if (
+          repo.automaticSince &&
+          !(Date.parse(reply.createdAt) >= Date.parse(repo.automaticSince))
+        ) {
+          continue
+        }
+        const listed = open.find((p) => p.number === reply.number)
+        if (!listed || listed.fork || listed.draft) {
+          continue
+        }
+        if (
+          !reply.mentioned &&
+          !(yield* Effect.promise(() => answersUnmentioned(config, repo, listed.baseSha)))
+        ) {
+          continue
+        }
+        const admitted = yield* q(
+          store.admitReply({
+            reply,
+            host: config,
+            polled: repo,
+            pr: withoutDescription(listed),
+            ...(provider ? { provider } : null),
+            time: Date.now(),
+          }),
+        )
+        if (admitted === 'stale') {
+          return false
+        }
+        queued ||= admitted === 'queued'
+      }
+      if (queued) {
+        hub.notify()
+      }
+      return true
+    })
+
   const pollRepository = (
     config: HostConfig & { driver: HostDriver },
     repo: Repository,
@@ -1845,7 +2121,27 @@ export const makeRook = (deps: RookDeps) => {
         const startedAt = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString()
         const requests = await config.driver.commands(config, repo, since)
         const eligible = await eligiblePulls(config, repo, open)
-        return { open, eligible, requests, startedAt }
+        // Answers in threads are optional work. A failure here never holds up reviews, it only
+        // keeps the cursor where it is so the next poll looks again.
+        let replies: Array<ThreadReply> | undefined = []
+        if (repo.publish && repo.replyInThreads !== false && config.driver.threadReplies) {
+          const floor = Date.now() - REPLY_LOOKBACK_MS
+          const from = Math.max(
+            Date.parse(since) || floor,
+            row?.repliesSince ? Date.parse(row.repliesSince) || floor : floor,
+            floor,
+          )
+          try {
+            replies = await config.driver.threadReplies(config, repo, new Date(from).toISOString())
+          } catch (error) {
+            replies = undefined
+            log(
+              'warn',
+              `Could not check replies in review threads on ${repo.fullName}: ${safeMessage(error, [config.credential])}`,
+            )
+          }
+        }
+        return { open, eligible, requests, replies, startedAt }
       }).pipe(Effect.result)
       if (result._tag === 'Failure') {
         const count = (backoff?.count ?? 0) + 1
@@ -1860,13 +2156,16 @@ export const makeRook = (deps: RookDeps) => {
         return
       }
       failures.delete(repo.id)
-      const { open, eligible, requests, startedAt } = result.success
+      const { open, eligible, requests, replies, startedAt } = result.success
       const activeHost = yield* q(store.hostConnection)
       if (!activeHost || connectionKey(activeHost) !== connectionKey(config)) {
         return
       }
       // Commands first, so a pause in this poll already holds back automatic work.
       if (!(yield* applyCommands(config, repo, provider, requests, open, eligible))) {
+        return
+      }
+      if (replies && !(yield* admitReplies(config, repo, provider, replies, open))) {
         return
       }
       for (const pr of eligible) {
@@ -1885,7 +2184,7 @@ export const makeRook = (deps: RookDeps) => {
         })
       }
       yield* stopClosed(config, repo, open)
-      yield* q(store.markPolled(repo, startedAt))
+      yield* q(store.markPolled(repo, startedAt, replies !== undefined))
     })
 
   const pollOnce = Effect.gen(function* () {
@@ -2051,6 +2350,13 @@ export const makeRook = (deps: RookDeps) => {
     retry,
     continueReview,
     runNext,
+    runNextReply,
+    learnings,
+    updateLearning,
+    deleteLearning,
+    threadReplies,
+    setReplyInThreads,
+    setApproveLearnings,
     flushProgress,
     flushActions,
     recover,

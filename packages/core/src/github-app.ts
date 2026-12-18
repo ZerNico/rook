@@ -5,7 +5,7 @@
 
 export type AppPermission = 'metadata' | 'contents' | 'pull_requests' | 'issues' | 'checks'
 export type AppAccess = 'read' | 'write'
-export type AppEvent = 'pull_request' | 'issue_comment'
+export type AppEvent = 'pull_request' | 'issue_comment' | 'pull_request_review_comment'
 
 export interface AppShape {
   /** Comments, a summary and a status check on pull requests. */
@@ -31,7 +31,7 @@ export function appPermissions({
 
 /** GitHub App `default_events`. Without a reachable webhook, Rook polls instead. */
 export function appEvents({ webhook }: Pick<AppShape, 'webhook'>): Array<AppEvent> {
-  return webhook ? ['pull_request', 'issue_comment'] : []
+  return webhook ? ['pull_request', 'issue_comment', 'pull_request_review_comment'] : []
 }
 
 const PERMISSION_LABEL: Record<AppPermission, string> = {

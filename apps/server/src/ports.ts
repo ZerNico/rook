@@ -3,7 +3,10 @@ import type { ModelLimits, Progress, ProviderCheck, ReviewLimits, ReviewResult }
 import type {
   AdaptiveKey,
   AddressedProofs,
+  AnswerInput,
+  AnswerResult,
   ReviewCheckpoint,
+  ReviewLearning,
   ReviewMemory,
   Baseline,
 } from '@rook/reviewer'
@@ -39,6 +42,8 @@ export interface ReviewInput {
   onProofs?: (proofs: AddressedProofs) => void
   onProgress?: (p: Progress) => void
   onContext?: (c: { diff: string; policy: Array<string> }) => void
+  /** The learnings this run sent to the model, and how many didn't fit. Server only. */
+  onLearnings?: (used: { ids: Array<string>; omitted: number }) => void
 }
 
 export interface ReviewOptions {
@@ -47,14 +52,20 @@ export interface ReviewOptions {
   adaptive?: ReadonlyArray<AdaptiveKey>
   /** The repository's operator path filters for this run. */
   pathFilters?: ReadonlyArray<string>
+  /** Active learnings for this repository. Review guidance only, never access or coverage. */
+  learnings?: ReadonlyArray<ReviewLearning>
   /** Cumulative progress of an earlier pass over the same pinned change; never client-supplied. */
   resume?: ReviewCheckpoint
   /** Called with cumulative progress before `review` returns its result. */
   onCheckpoint?: (checkpoint: ReviewCheckpoint) => void
 }
 
+export type { AnswerInput, AnswerResult }
+
 export interface Reviewer {
   review(input: ReviewInput, options: ReviewOptions): Effect.Effect<ReviewResult, Error>
+  /** Answer a reply in one of Rook's threads, read-only, within the small answer budget. */
+  answer(input: AnswerInput): Effect.Effect<AnswerResult>
   testProvider(config: ModelConfig): Effect.Effect<Array<ProviderCheck>, Error>
 }
 

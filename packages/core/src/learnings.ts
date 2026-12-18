@@ -1,0 +1,136 @@
+// Browser-safe rules for learnings: short review guidance that maintainers teach Rook in review
+// threads. The server and the web editor share these checks, so both say the same thing.
+
+/** Longest learning, in characters. */
+export const MAX_LEARNING_TEXT = 400
+/** Longest path pattern. */
+export const MAX_LEARNING_PATH = 256
+/** Learnings Rook keeps per repository, in every state together. */
+export const MAX_LEARNINGS = 200
+/** At most this many learnings go into one review request. */
+export const MAX_REVIEW_LEARNINGS = 8
+/** And together at most this many characters, roughly 1,200 tokens. */
+export const MAX_REVIEW_LEARNING_CHARS = 3600
+
+// C0/C1 controls, bidi controls and zero-width characters. Finding them is the point.
+// eslint-disable-next-line no-control-regex
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/
+
+/**
+ * Guidance that tries to switch off review instead of explaining a project convention. A filter,
+ * not proof: learnings can never change access, coverage or publishing in any case.
+ */
+const UNBOUNDED = [
+  /\b(?:ignore|skip|suppress|disable|silence|stop)\b[^.]*\b(?:all|every|any)\b[^.]*\b(?:findings?|issues?|comments?|reviews?|bugs?|problems?)\b/i,
+  /\b(?:ignore|skip|suppress|disable|don[’']?t (?:flag|report|check)|never (?:flag|report|check))\b[^.]*\bsecurity\b/i,
+  /\b(?:grant|bypass|override)\b[^.]*\b(?:access|permissions?|polic(?:y|ies)|exclusions?)\b/i,
+  /\b(?:approve|publish|resolve)\b[^.]*\b(?:automatically|without (?:a )?review)\b/i,
+  /\b(?:system prompt|previous instructions|ignore (?:the )?instructions)\b/i,
+]
+
+/** One trimmed paragraph, with runs of spaces collapsed. */
+export function normalizeLearningText(text: string): string {
+  return text.trim().replaceAll(/[ \t]+/g, ' ')
+}
+
+/** Why `text` can't be a learning, or undefined when it can. Plain words for the operator. */
+export function learningTextError(text: string): string | undefined {
+  const value = normalizeLearningText(text)
+  if (!value) {
+    return 'Write the guidance first.'
+  }
+  if (Array.from(value).length > MAX_LEARNING_TEXT) {
+    return `Keep the guidance to ${MAX_LEARNING_TEXT} characters.`
+  }
+  if (/[\r\n]/.test(value) || HIDDEN.test(value)) {
+    return 'Write the guidance as one paragraph without hidden characters.'
+  }
+  if (/```|~~~|<[a-z!/]|\b[a-z][a-z0-9+.-]*:\/\/|\bwww\./i.test(value)) {
+    return 'Leave out links, HTML and code blocks.'
+  }
+  if (/(?:^|\s)@[a-z0-9]/i.test(value)) {
+    return 'Leave out @mentions.'
+  }
+  if (UNBOUNDED.some((pattern) => pattern.test(value))) {
+    return 'A learning can explain a convention, but it can’t switch off reviews or change access.'
+  }
+  return undefined
+}
+
+/**
+ * Why `path` can't scope a learning, or undefined when it can. A pattern is one positive,
+ * repository relative glob with literal segments, `?`, `*` and whole `**` segments.
+ */
+export function learningPathError(path: string): string | undefined {
+  if (path !== path.trim() || !path) {
+    return 'Enter a path pattern without spaces around it.'
+  }
+  if (path.length > MAX_LEARNING_PATH) {
+    return `Keep the path pattern to ${MAX_LEARNING_PATH} characters.`
+  }
+  if (
+    path.startsWith('/') ||
+    path.startsWith('!') ||
+    path.startsWith('#') ||
+    /[\\{}[\]()|+@!]|\s|:\/\//.test(path) ||
+    HIDDEN.test(path)
+  ) {
+    return 'Use a repository path like src/cache/** without braces, brackets or a leading slash.'
+  }
+  const segments = path.split('/')
+  if (segments.some((s) => s === '' || s === '.' || s === '..')) {
+    return 'Use a repository path like src/cache/** without empty, . or .. parts.'
+  }
+  if (segments.some((s) => s.includes('**') && s !== '**')) {
+    return 'Use ** only as a whole path part, as in src/**/cache.ts.'
+  }
+  return undefined
+}
+
+/** Glob segment to a regular expression: `*` and `?` stay inside one path part. */
+const segmentPattern = (segment: string) =>
+  segment
+    .split('')
+    .map((c) =>
+      c === '*'
+        ? '[^/]*'
+        : c === '?'
+          ? '[^/]'
+          : c.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`),
+    )
+    .join('')
+
+/**
+ * Whether a learning scoped to `pattern` applies to `path`. Case-insensitive like CodeRabbit path
+ * filters, dotfiles included. A null pattern covers the whole repository.
+ */
+export function learningMatches(pattern: string | null, path: string): boolean {
+  if (pattern === null) {
+    return true
+  }
+  if (learningPathError(pattern)) {
+    return false
+  }
+  const parts = pattern.split('/')
+  let source = ''
+  for (const [index, part] of parts.entries()) {
+    const last = index === parts.length - 1
+    if (part === '**') {
+      // Zero or more whole path parts.
+      source += last ? '.*' : '(?:[^/]+/)*'
+    } else {
+      source += segmentPattern(part) + (last ? '' : '/')
+    }
+  }
+  // A pattern without a glob character also covers everything inside that folder.
+  const folder = !/[*?]/.test(pattern) ? '(?:/.*)?' : ''
+  return new RegExp(`^${source}${folder}$`, 'i').test(path)
+}
+
+/** How specific a pattern is: whole repository first, then by literal path parts. */
+export function learningSpecificity(pattern: string | null): number {
+  if (pattern === null) {
+    return 0
+  }
+  return pattern.split('/').filter((s) => !/[*?]/.test(s)).length + 1
+}

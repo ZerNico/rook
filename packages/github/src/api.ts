@@ -1,5 +1,6 @@
 import type { CodeHost } from '@rook/core'
 import { commands } from './commands'
+import { threadMessages, threadReplies } from './conversations'
 import { Context, defaultDeps } from './context'
 import type { Deps } from './context'
 import { reportProgress } from './progress'
@@ -25,6 +26,8 @@ export type GitHubApi = CodeHost<AppConfig> &
       | 'findingThreads'
       | 'replyInThread'
       | 'resolveThread'
+      | 'threadReplies'
+      | 'threadMessages'
     >
   >
 
@@ -55,6 +58,9 @@ export function createGitHub(overrides: Partial<Deps> = {}): GitHubApi {
       replyInThread(ctx, config, repo, guard, body, delivery),
     resolveThread: (config, repo, guard, delivery) =>
       resolveThread(ctx, config, repo, guard, delivery),
+    threadReplies: (config, repo, since) => threadReplies(ctx, config, repo, since),
+    threadMessages: (config, repo, number, rootId, replyId) =>
+      threadMessages(ctx, config, repo, number, rootId, replyId),
     reportProgress: (config, repo, channel, progress, delivery) =>
       reportProgress(ctx, config, repo, channel, progress, delivery),
     configureWebhook: (config, hook) => configureWebhook(ctx, config, hook),

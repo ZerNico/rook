@@ -4,7 +4,7 @@ import { GitHubError, HttpError } from './errors'
 import { clean } from './markdown'
 import { appInfo } from './repos'
 import { checkRepository, int, isLogin, optRec, optStr, rec, recs } from './validate'
-import type { AppConfig } from './validate'
+import type { AppConfig, CheckedRepo } from './validate'
 
 const MAX_COMMENT_PAGES = 20
 const MAINTAINER_ROLES = new Set(['admin', 'maintain', 'write'])
@@ -12,7 +12,7 @@ const MAINTAINER_ROLES = new Set(['admin', 'maintain', 'write'])
 const PLAUSIBLE_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
 
 /** Drop everything that is quoted, code, hidden or indented, so only live prose remains. */
-function proseLines(body: string): Array<string> {
+export function proseLines(body: string): Array<string> {
   // Strip hidden HTML comments from the raw text first (clean() defuses `<!--`).
   const text = clean(body.replaceAll(/<!--[\s\S]*?(?:-->|$)/g, ''))
   const out: Array<string> = []
@@ -124,38 +124,13 @@ function issueNumber(url: unknown, owner: string, name: string): number | undefi
   return Number(match[3])
 }
 
-type VerifiedCommand = HostCommand
-
-export async function commands(
-  ctx: Context,
-  config: AppConfig,
-  repo: Repository,
-  since: string,
-): Promise<Array<VerifiedCommand>> {
-  const checked = checkRepository(repo)
-  const sinceMs = typeof since === 'string' ? Date.parse(since) : Number.NaN
-  if (Number.isNaN(sinceMs)) {
-    throw new GitHubError('invalid_input', 'since must be an ISO timestamp')
-  }
+/**
+ * Cached lookups for one poll: whether a login has write, maintain or admin permission, and whether
+ * a pull request is open in this repository (not a fork's base elsewhere).
+ */
+export function accessChecks(ctx: Context, config: AppConfig, checked: CheckedRepo) {
   const { client } = ctx.session(config)
   const scope = { kind: 'installation', installationId: checked.installationId } as const
-  const app = await appInfo(ctx, config)
-
-  // One repository-wide request, not one per pull request.
-  const comments = recs(
-    await client.paginate(
-      scope,
-      'GET /repos/{owner}/{repo}/issues/comments',
-      {
-        owner: checked.owner,
-        repo: checked.name,
-        since: new Date(sinceMs).toISOString().replace(/\.\d{3}Z$/, 'Z'),
-      },
-      { maxPages: MAX_COMMENT_PAGES, cache: true },
-    ),
-    'comments',
-  )
-
   const maintainers = new Map<string, boolean>()
   const openPulls = new Map<number, boolean>()
 
@@ -214,6 +189,43 @@ export async function commands(
     openPulls.set(number, open)
     return open
   }
+
+  return { isMaintainer, isOpenPull }
+}
+
+type VerifiedCommand = HostCommand
+
+export async function commands(
+  ctx: Context,
+  config: AppConfig,
+  repo: Repository,
+  since: string,
+): Promise<Array<VerifiedCommand>> {
+  const checked = checkRepository(repo)
+  const sinceMs = typeof since === 'string' ? Date.parse(since) : Number.NaN
+  if (Number.isNaN(sinceMs)) {
+    throw new GitHubError('invalid_input', 'since must be an ISO timestamp')
+  }
+  const { client } = ctx.session(config)
+  const scope = { kind: 'installation', installationId: checked.installationId } as const
+  const app = await appInfo(ctx, config)
+
+  // One repository-wide request, not one per pull request.
+  const comments = recs(
+    await client.paginate(
+      scope,
+      'GET /repos/{owner}/{repo}/issues/comments',
+      {
+        owner: checked.owner,
+        repo: checked.name,
+        since: new Date(sinceMs).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      },
+      { maxPages: MAX_COMMENT_PAGES, cache: true },
+    ),
+    'comments',
+  )
+
+  const { isMaintainer, isOpenPull } = accessChecks(ctx, config, checked)
 
   const seen = new Set<string>()
   const found: Array<VerifiedCommand & { at: number; order: number }> = []

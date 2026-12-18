@@ -7,6 +7,7 @@ import type {
   ReviewResult,
 } from '@rook/core'
 import type { AddressedProofs, ReviewMemory, ReviewCheckpoint } from '@rook/reviewer'
+import type { AppliedLearning } from '@rook/core'
 import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
@@ -107,6 +108,12 @@ export const repositories = sqliteTable('repositories', {
   skipTitleKeywords: text('skip_title_keywords', { mode: 'json' }).$type<Array<string>>(),
   /** Reply and resolve a thread once a later push verifiably fixes it. Publishing only. */
   resolveAddressed: integer('resolve_addressed', { mode: 'boolean' }).notNull().default(true),
+  /** Answer people in Rook's own review threads. Publishing only. */
+  replyInThreads: integer('reply_in_threads', { mode: 'boolean' }).notNull().default(true),
+  /** Replies from before this time never get an answer. Set whenever answering starts. */
+  repliesSince: text('replies_since'),
+  /** New learnings wait for approval in Rook before reviews use them. */
+  approveLearnings: integer('approve_learnings', { mode: 'boolean' }).notNull().default(false),
 })
 
 export const reviews = sqliteTable(
@@ -154,6 +161,8 @@ export const reviews = sqliteTable(
     proofs: text('proofs', { mode: 'json' }).$type<AddressedProofs>(),
     /** Server only: what the publication posted inline, to find each thread again later. */
     inline: text('inline', { mode: 'json' }).$type<Array<PostedFinding>>(),
+    /** Learnings this run sent to the model, as they read then. Null before learnings existed. */
+    learnings: text('learnings', { mode: 'json' }).$type<Array<AppliedLearning>>(),
     /** Server-only; present only when this run's result is incomplete and can be continued. */
     continuation: text('continuation', { mode: 'json' }).$type<Continuation>(),
     createdAt: text('created_at').notNull(),
@@ -225,7 +234,7 @@ export const pullStates = sqliteTable(
   (t) => [primaryKey({ columns: [t.repositoryId, t.number] })],
 )
 
-export type ActionKind = 'ack' | 'resolve' | 'address'
+export type ActionKind = 'ack' | 'resolve' | 'address' | 'answer'
 /** `ready` is due. `sending` means a write may have gone out: only look for it, never repeat it. */
 export type ActionState = 'ready' | 'sending' | 'done' | 'skipped' | 'failed' | 'uncertain'
 export type ActionStep = 'discover' | 'reply' | 'resolve' | 'done'
@@ -317,5 +326,86 @@ export const hostProgress = sqliteTable(
   (t) => [
     uniqueIndex('host_progress_key').on(t.reviewId, t.channel),
     index('host_progress_due').on(t.dueAt),
+  ],
+)
+
+export type ReplyState = 'queued' | 'running' | 'answered' | 'failed' | 'skipped' | 'limited'
+
+/**
+ * People's replies in Rook's finding threads that Rook answers or answered. One row per host
+ * comment, so a replayed poll or webhook never answers twice. Never the comment text, the thread
+ * or the model's answer: that goes to the durable outbox only.
+ */
+export const threadReplies = sqliteTable(
+  'thread_replies',
+  {
+    /** The scoped host ID of the reply comment. */
+    id: text('id').primaryKey(),
+    repositoryId: text('repository_id').notNull(),
+    installationId: integer('installation_id'),
+    connection: text('connection').notNull(),
+    number: integer('number').notNull(),
+    rootId: text('root_id').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    threadId: text('thread_id'),
+    actorId: text('actor_id').notNull(),
+    login: text('login').notNull(),
+    /** The pull request as polled when the reply arrived, pinned for the answer. */
+    pr: text('pr', { mode: 'json' }).$type<PullRequest>().notNull(),
+    providerId: text('provider_id'),
+    model: text('model'),
+    state: text('state').$type<ReplyState>().notNull(),
+    /** A short code, never a host or provider message. */
+    reason: text('reason'),
+    requests: integer('requests').notNull().default(0),
+    toolCalls: integer('tool_calls').notNull().default(0),
+    inputTokens: integer('input_tokens'),
+    outputTokens: integer('output_tokens'),
+    learningId: text('learning_id'),
+    actionId: text('action_id'),
+    /** When the person wrote the reply. */
+    createdAt: text('created_at').notNull(),
+    /** When Rook accepted it. Rate limits count from here. */
+    queuedAt: text('queued_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    index('thread_replies_pr').on(t.repositoryId, t.number, t.queuedAt),
+    index('thread_replies_state').on(t.state, t.queuedAt),
+    index('thread_replies_installation').on(t.installationId, t.queuedAt),
+  ],
+)
+
+export type LearningState = 'active' | 'pending' | 'disabled'
+
+/**
+ * Review guidance maintainers taught Rook in its threads. Only `active` learnings reach reviews.
+ * The digest of the normalized text and scope keeps one copy per repository.
+ */
+export const learnings = sqliteTable(
+  'learnings',
+  {
+    id: text('id').primaryKey(),
+    repositoryId: text('repository_id').notNull(),
+    text: text('text').notNull(),
+    path: text('path'),
+    state: text('state').$type<LearningState>().notNull(),
+    digest: text('digest').notNull(),
+    authorLogin: text('author_login').notNull(),
+    authorId: text('author_id'),
+    sourceNumber: integer('source_number').notNull(),
+    /** The host's ID of the comment that taught it, for a link to the thread. */
+    sourceCommentId: text('source_comment_id'),
+    /** The reply row that produced it, so a replay never saves it twice. */
+    sourceReplyId: text('source_reply_id'),
+    /** Reviews that included it. */
+    reviews: integer('reviews').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('learnings_digest').on(t.repositoryId, t.digest),
+    uniqueIndex('learnings_source').on(t.sourceReplyId),
+    index('learnings_repository').on(t.repositoryId, t.state, t.updatedAt),
   ],
 )

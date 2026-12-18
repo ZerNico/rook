@@ -247,6 +247,8 @@ export class FakeGitHub implements Transport {
         return this.page(this.reviews, params)
       case 'GET /repos/{owner}/{repo}/pulls/{pull_number}/comments':
         return this.page(this.reviewComments, params)
+      case 'GET /repos/{owner}/{repo}/pulls/comments':
+        return this.etagged(call, this.page(this.reviewComments, params))
       case 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments':
         return this.page(this.issueComments, params)
       case 'GET /repos/{owner}/{repo}/issues/comments':

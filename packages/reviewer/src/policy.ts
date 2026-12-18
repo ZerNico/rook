@@ -57,6 +57,16 @@ export interface Guidance {
   text: string
 }
 
+/**
+ * Review guidance a maintainer taught Rook, supplied by the server. `path` is a repository glob or
+ * null for the whole repository. Never read from the reviewed repository.
+ */
+export interface ReviewLearning {
+  id: string
+  text: string
+  path: string | null
+}
+
 export interface PolicySetting {
   key: string
   value: string
@@ -70,6 +80,8 @@ export interface Policy {
   /** Independent operator allowlist; never OR with repository includes. */
   operatorIncludes?: Array<string>
   guidance: Array<Guidance>
+  /** Every enabled learning for this repository, sorted by ID. Absent when there are none. */
+  learnings?: Array<ReviewLearning>
   settings: Array<PolicySetting>
   budget: Budget
   sources: Array<string>
@@ -579,6 +591,7 @@ const applyCodeRabbit = (b: Builder, file: string, text: string, docs: Map<strin
   setting('autoReview', 'reviews.auto_review.enabled')
   setting('descriptionKeyword', 'reviews.auto_review.description_keyword')
   setting('drafts', 'reviews.auto_review.drafts')
+  setting('chatAutoReply', 'chat.auto_reply')
   for (const key of v3 ? [labelKey] : [labelKey, userKey, titleKey]) {
     handled.add(key)
     if (get(config, key) !== undefined) {
@@ -1027,4 +1040,27 @@ export const explainPolicyLines = (policy: Policy, path?: string): Array<string>
     }
   }
   return lines
+}
+
+/**
+ * Whether Rook may answer replies in its threads without being mentioned, from CodeRabbit's
+ * `chat.auto_reply` at the trusted target. Defaults to true like CodeRabbit. A file Rook can't
+ * read keeps the default off, so only a mention gets an answer.
+ */
+export function chatAutoReply(text?: string): boolean {
+  if (text === undefined) {
+    return true
+  }
+  const parsed = parseYamlStrict(text)
+  const config = parsed.value ?? {}
+  if (parsed.error || !isRecord(config)) {
+    return false
+  }
+  for (const key of ['chat.auto_reply', 'reviews.chat.auto_reply']) {
+    const value = get(config, key)
+    if (value === false || value === 'false') {
+      return false
+    }
+  }
+  return true
 }

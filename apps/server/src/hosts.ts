@@ -177,6 +177,42 @@ export function defineHost<C>(
         return native.resolveThread(config(c), local(c, r), guard, delivery)
       },
     }),
+    ...(native.threadReplies && {
+      threadReplies: async (c: HostConfig, r: Repository, since: string) => {
+        if (!native.threadReplies) {
+          throw new Error('Threads are not supported')
+        }
+        return (await native.threadReplies(config(c), local(c, r), since)).map((reply) => ({
+          ...reply,
+          id: prefix(c) + reply.id,
+        }))
+      },
+    }),
+    ...(native.threadMessages && {
+      threadMessages: async (
+        c: HostConfig,
+        r: Repository,
+        number: number,
+        rootId: string,
+        replyId: string,
+      ) => {
+        if (!native.threadMessages) {
+          throw new Error('Threads are not supported')
+        }
+        // Reply IDs are scoped like command IDs. Only this instance's own IDs go back to it.
+        const scoped = prefix(c)
+        if (!replyId.startsWith(scoped)) {
+          return undefined
+        }
+        return native.threadMessages(
+          config(c),
+          local(c, r),
+          number,
+          rootId,
+          replyId.slice(scoped.length),
+        )
+      },
+    }),
     ...(native.configureWebhook && {
       configureWebhook: async (c: HostConfig, hook: { url: string; secret: string }) => {
         if (!native.configureWebhook) {

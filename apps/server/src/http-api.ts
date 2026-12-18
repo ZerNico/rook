@@ -282,6 +282,15 @@ const handlers = (deps: ApiDeps) => {
         typed(rook.setRepositoryProgress(params.id, payload)),
       setThreadResolution: ({ params, payload }) =>
         typed(rook.setThreadResolution(params.id, payload.resolveAddressed)),
+      setReplyInThreads: ({ params, payload }) =>
+        typed(rook.setReplyInThreads(params.id, payload.replyInThreads)),
+      setApproveLearnings: ({ params, payload }) =>
+        typed(rook.setApproveLearnings(params.id, payload.approveLearnings)),
+      threadReplies: ({ params }) => typed(rook.threadReplies(params.id)),
+      learnings: ({ params }) => typed(rook.learnings(params.id)),
+      updateLearning: ({ params, payload }) =>
+        typed(rook.updateLearning(params.id, params.learningId, payload)),
+      deleteLearning: ({ params }) => typed(rook.deleteLearning(params.id, params.learningId)),
       setRepositoryFlags: ({ params, payload }) =>
         typed(rook.setRepositoryFlags(params.id, payload.enabled, payload.publish)),
       setBaseBranches: ({ params, payload }) =>

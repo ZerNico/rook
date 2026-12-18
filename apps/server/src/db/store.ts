@@ -49,8 +49,10 @@ import {
   pullStates as pullStatesTable,
   repositories as repositoriesTable,
   reviews as reviewsTable,
+  threadReplies as threadRepliesTable,
 } from './schema'
 import type { CommandOutcome, Continuation, EventKind, SeriesProgress } from './schema'
+import { makeReplyStore } from './replies'
 
 export const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url))
 
@@ -234,6 +236,8 @@ const toRepository = (row: typeof repositoriesTable.$inferSelect): Repository =>
   ...(row.skipAuthors?.length ? { skipAuthors: [...row.skipAuthors] } : null),
   ...(row.skipTitleKeywords?.length ? { skipTitleKeywords: [...row.skipTitleKeywords] } : null),
   ...(row.resolveAddressed ? null : { resolveAddressed: false }),
+  ...(row.replyInThreads ? null : { replyInThreads: false }),
+  ...(row.approveLearnings ? { approveLearnings: true } : null),
 })
 
 /** Bound on the stored checkpoint; a larger one just makes the review non-continuable. */
@@ -312,6 +316,7 @@ const toReview = (
   next?: Next,
   extra: Pick<Review, 'paused' | 'threads'> = {},
 ): Review => ({
+  ...(detail && row.learnings?.length ? { learnings: row.learnings } : null),
   ...(extra.paused ? { paused: true } : null),
   ...(extra.threads?.length ? { threads: extra.threads } : null),
   id: row.id,
@@ -954,6 +959,7 @@ export const makeStore = Effect.gen(function* () {
 
   return {
     db,
+    ...makeReplyStore(db),
 
     // --- meta ---
     getMeta: (key: string) =>
@@ -1438,6 +1444,76 @@ export const makeStore = Effect.gen(function* () {
           return toRepository(row)
         }),
       ),
+    /**
+     * Answer people in Rook's threads, only for a publishing repository. Turning it on starts a
+     * new window, so earlier replies never get an answer. Turning it off lets queued ones go.
+     */
+    setReplyInThreads: (id: string, replyInThreads: boolean) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          const [row] = yield* tx
+            .update(repositoriesTable)
+            .set({
+              replyInThreads,
+              repliesSince: replyInThreads
+                ? sql`CASE WHEN ${repositoriesTable.replyInThreads} THEN ${repositoriesTable.repliesSince} ELSE ${at} END`
+                : sql`${repositoriesTable.repliesSince}`,
+            })
+            .where(
+              and(
+                eq(repositoriesTable.id, id),
+                eq(repositoriesTable.active, true),
+                eq(repositoriesTable.enabled, true),
+                eq(repositoriesTable.publish, true),
+              ),
+            )
+            .returning()
+          if (!row) {
+            return undefined
+          }
+          if (!replyInThreads) {
+            yield* tx
+              .update(threadRepliesTable)
+              .set({ state: 'skipped', reason: 'off', updatedAt: at })
+              .where(
+                and(
+                  eq(threadRepliesTable.repositoryId, id),
+                  eq(threadRepliesTable.state, 'queued'),
+                ),
+              )
+            // An answer that hasn't gone out stays unsent. One already sending is looked up.
+            yield* tx
+              .update(actionsTable)
+              .set({ state: 'skipped', reason: 'off', updatedAt: at })
+              .where(
+                and(
+                  eq(actionsTable.repositoryId, id),
+                  eq(actionsTable.kind, 'answer'),
+                  eq(actionsTable.state, 'ready'),
+                ),
+              )
+          }
+          yield* tx.insert(eventsTable).values({ kind: 'snapshot', at })
+          return toRepository(row)
+        }),
+      ),
+    /** Whether new learnings wait for approval. Existing learnings keep their state. */
+    setApproveLearnings: (id: string, approveLearnings: boolean) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const [row] = yield* tx
+            .update(repositoriesTable)
+            .set({ approveLearnings })
+            .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
+            .returning()
+          if (!row) {
+            return undefined
+          }
+          yield* tx.insert(eventsTable).values({ kind: 'snapshot', at: now() })
+          return toRepository(row)
+        }),
+      ),
     /** What earlier publications of this PR posted inline, to find a finding's thread again. */
     publishedInline: (repositoryId: string, number: number, before: string) =>
       db
@@ -1484,6 +1560,11 @@ export const makeStore = Effect.gen(function* () {
               commandsSince: enabled
                 ? sql`CASE WHEN ${repositoriesTable.enabled} THEN ${repositoriesTable.commandsSince} ELSE ${at} END`
                 : null,
+              // Starting to publish starts a new window for answers in threads, never a backlog.
+              repliesSince:
+                enabled && publish
+                  ? sql`CASE WHEN ${repositoriesTable.enabled} AND ${repositoriesTable.publish} THEN ${repositoriesTable.repliesSince} ELSE ${at} END`
+                  : sql`${repositoriesTable.repliesSince}`,
             })
             .where(and(eq(repositoriesTable.id, id), eq(repositoriesTable.active, true)))
             .returning()
@@ -1518,10 +1599,11 @@ export const makeStore = Effect.gen(function* () {
           return rows[0] ? toRepository(rows[0]) : undefined
         }),
       ),
-    markPolled: (repo: Repository, at: string) =>
+    /** `advance: false` keeps the comment cursor, so the next poll reads those comments again. */
+    markPolled: (repo: Repository, at: string, advance = true) =>
       db
         .update(repositoriesTable)
-        .set({ lastPolledAt: at, commandsSince: at })
+        .set({ lastPolledAt: at, ...(advance ? { commandsSince: at } : null) })
         .where(
           and(
             eq(repositoriesTable.id, repo.id),

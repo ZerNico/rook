@@ -9,6 +9,13 @@ import { explainPolicyLines } from './policy'
 import { loadPolicy, prepare } from './snapshot'
 
 export { review, reviewWith, type ReviewInput, type ReviewOptions } from './review'
+export {
+  answerFinding,
+  ANSWER_BUDGET,
+  type AnswerInput,
+  type AnswerResult,
+  type AnswerUsage,
+} from './answer'
 export { testProvider } from './provider'
 export { normalizeBaseUrl, type ModelConfig } from './model'
 export {
@@ -20,8 +27,10 @@ export {
   skipRulesError,
   type SkipRules,
   automaticRules,
+  chatAutoReply,
   type Budget,
   type Policy,
+  type ReviewLearning,
 } from './policy'
 
 /** Run a reviewer effect as a Promise; aborting the signal interrupts it (closing requests and git). */

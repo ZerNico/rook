@@ -224,7 +224,7 @@ describe('appManifest', () => {
     ).toMatchObject({
       default_permissions: { pull_requests: 'write', checks: 'write', issues: 'read' },
       hook_attributes: { url: 'https://rook.example.test/api/github/webhook', active: true },
-      default_events: ['pull_request', 'issue_comment'],
+      default_events: ['pull_request', 'issue_comment', 'pull_request_review_comment'],
     })
   })
 })

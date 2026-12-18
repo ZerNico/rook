@@ -3,7 +3,7 @@
 // @rook/reviewer against a scripted local OpenAI-compatible endpoint and a
 // synthetic Git repository. GitHub is a local double; no network or inference.
 import { publication as renderPublication } from '@rook/github'
-import { reviewWith, testProvider } from '@rook/reviewer'
+import { answerFinding, reviewWith, testProvider } from '@rook/reviewer'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -62,7 +62,7 @@ describe('end-to-end preview', () => {
       let publishCalls = 0
 
       const engines: Engines = {
-        reviewer: { review: reviewWith, testProvider },
+        reviewer: { review: reviewWith, answer: answerFinding, testProvider },
         hosts: [
           githubHost({
             connect: async () => ({ slug: 'rook-e2e' }),

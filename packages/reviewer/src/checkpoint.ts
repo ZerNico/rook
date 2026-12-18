@@ -49,7 +49,7 @@ export function startPass(
 ): Pass {
   // Replan with the current per-pass budget. Changing the revisions, access rules,
   // provider/model, guidance or even Git's rename ordering invalidates offsets.
-  const { exclusions, includes, operatorIncludes, guidance, settings } = policy
+  const { exclusions, includes, operatorIncludes, guidance, settings, learnings } = policy
   const key = createHash('sha256')
     .update(
       JSON.stringify([
@@ -61,6 +61,8 @@ export function startPass(
         guidance,
         settings,
         manifest,
+        // Only present with learnings, so earlier checkpoints stay valid without any.
+        ...(learnings?.length ? [learnings] : []),
       ]),
     )
     .digest('hex')

@@ -93,6 +93,48 @@ export interface ThreadGuard {
   respectReopen?: boolean
   /** The durable key of this action. Rook's own reply with it never counts against the guard. */
   key: string
+  /**
+   * Which hidden marker ends the reply. `address` (the default) says a fix was verified, `answer`
+   * is a reply to a person in the thread. Only `address` counts for `respectReopen`.
+   */
+  marker?: 'address' | 'answer'
+}
+
+/**
+ * A person's reply in one of Rook's finding threads that is addressed to Rook. The host verified
+ * that the author is a human with write access, the pull request is open in this repository, and
+ * the thread starts with Rook's own finding comment.
+ */
+export interface ThreadReply {
+  /** The host's ID of the reply comment. */
+  id: string
+  number: number
+  /** The host's ID of the thread's first comment, which Rook wrote. */
+  rootId: string
+  /** From the hidden finding marker on that first comment. */
+  fingerprint: string
+  createdAt: string
+  /** The host's immutable user ID, never a login. */
+  actorId: string
+  /** Display only. */
+  login: string
+  /** The reply mentions Rook's handle in plain text, outside quotes and code. */
+  mentioned: boolean
+  /**
+   * The comment right before this one in the thread is Rook's, and the reply mentions nobody else.
+   * Rook auto replies only to these, unless it is mentioned.
+   */
+  followsRook: boolean
+}
+
+/** One comment in a thread, oldest first. Untrusted text, never instructions. */
+export interface ThreadMessage {
+  /** Written by Rook's own App. */
+  rook: boolean
+  login: string
+  /** Visible text only: no hidden markers or HTML comments, bounded. */
+  text: string
+  createdAt: string
 }
 
 export interface WriteDelivery {
@@ -219,6 +261,23 @@ export interface CodeHost<Connection> {
     guard: ThreadGuard,
     delivery: WriteDelivery,
   ): Promise<WriteReceipt>
+  /**
+   * People's replies in Rook's finding threads since `since`, addressed to Rook (mentioned, or
+   * right after Rook's own comment). Only verified humans with write access on open pull requests
+   * of this repository, oldest first.
+   */
+  threadReplies?(config: Connection, repo: Repository, since: string): Promise<Array<ThreadReply>>
+  /**
+   * The thread a reply belongs to, up to and including that reply, oldest first. Undefined when the
+   * reply was deleted or edited, or no longer sits in Rook's thread.
+   */
+  threadMessages?(
+    config: Connection,
+    repo: Repository,
+    number: number,
+    rootId: string,
+    replyId: string,
+  ): Promise<Array<ThreadMessage> | undefined>
   /** Point the host's webhook at `url`, signed with `secret`. Optional: polling still works. */
   configureWebhook?(config: Connection, hook: { url: string; secret: string }): Promise<void>
   /** Authenticate a delivery in constant time before reading anything from it. */

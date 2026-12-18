@@ -3,6 +3,8 @@
 import type {
   CommandKind,
   HostWrite,
+  ThreadMessage,
+  ThreadReply,
   PublishReceipt,
   ThreadGuard,
   WriteDelivery,
@@ -25,7 +27,14 @@ import type { Fetcher } from './model-metadata'
 import { githubHost } from './hosts'
 import { verifyWebhook } from '@rook/github'
 import type { AppConfig } from '@rook/github'
-import type { Engines, ModelConfig, ReviewInput, ReviewOptions } from './ports'
+import type {
+  AnswerInput,
+  AnswerResult,
+  Engines,
+  ModelConfig,
+  ReviewInput,
+  ReviewOptions,
+} from './ports'
 import { start } from './server'
 import type { Running, StartOptions } from './server'
 
@@ -124,6 +133,13 @@ export interface FakeState {
     guard: ThreadGuard,
     delivery: WriteDelivery,
   ) => Promise<WriteReceipt | undefined>
+  /** People's replies in Rook's threads that the host reports as addressed to Rook. */
+  replies: Array<ThreadReply>
+  /** Thread history per reply ID. Missing means a default question; null means deleted. */
+  messages: Map<string, Array<ThreadMessage> | null>
+  /** Every answer the reviewer was asked for, in call order. */
+  answers: Array<AnswerInput>
+  answerImpl?: (input: AnswerInput, signal: AbortSignal) => Promise<AnswerResult>
   reviews: Array<ReviewInput>
   /** Operator limits passed with each review, in call order. */
   budgets: Array<ReviewLimits>
@@ -185,6 +201,18 @@ export const fakeEngines = (state: FakeState): Engines => ({
           return result(true)
         },
         catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+      }),
+    answer: (input) =>
+      Effect.promise(async (signal) => {
+        state.answers.push(input)
+        if (state.answerImpl) {
+          return state.answerImpl(input, signal)
+        }
+        return {
+          ok: true,
+          reply: 'The cache in `src/a.ts` is created per request, so it never goes stale.',
+          usage: { requests: 2, toolCalls: 1, inputTokens: 900, outputTokens: 120 },
+        } satisfies AnswerResult
       }),
     testProvider: (config) => {
       state.providerTests.push(config)
@@ -322,6 +350,19 @@ export const fakeEngines = (state: FakeState): Engines => ({
         thread.resolved = true
         return { status: 'sent', remoteId: thread.id }
       },
+      threadReplies: async () => state.replies,
+      threadMessages: async (_config, _repo, _number, _rootId, replyId) => {
+        const known = state.messages.get(replyId)
+        if (known === null) {
+          return undefined
+        }
+        return (
+          known ?? [
+            { rook: true, login: 'rook-test-app[bot]', text: 'Null dereference', createdAt: '' },
+            { rook: false, login: 'maintainer', text: 'Is this still a problem?', createdAt: '' },
+          ]
+        )
+      },
       reportProgress: async () => ({ status: 'unsupported' }),
       commands: async () =>
         state.commands.map((c) => ({ kind: 'review' as const, actorId: '1', ...c })),
@@ -367,6 +408,9 @@ export const newState = (): FakeState => ({
   comments: [],
   threads: [],
   threadWrites: [],
+  replies: [],
+  messages: new Map(),
+  answers: [],
   published: [],
   reviews: [],
   budgets: [],

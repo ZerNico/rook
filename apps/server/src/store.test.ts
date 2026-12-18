@@ -258,3 +258,58 @@ describe('command migration', () => {
     }
   })
 })
+
+describe('conversation migration', () => {
+  it('keeps earlier reviews and repositories, answers in threads by default and saves nothing', async () => {
+    const dir = tempDir()
+    dirs.push(dir)
+    const file = join(dir, 'rook.sqlite')
+    // A database from before answers in threads: every migration up to resolving threads.
+    const legacy = join(dir, 'legacy-migrations')
+    const { readdirSync } = await import('node:fs')
+    for (const name of readdirSync(migrationsFolder).filter(
+      (n) => n <= '20261217235433_resolve_addressed',
+    )) {
+      cpSync(join(migrationsFolder, name), join(legacy, name), { recursive: true })
+    }
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(SqliteClient.layer({ filename: file }))
+          const store = yield* makeStore.pipe(Effect.provide(context))
+          yield* migrate(store.db, { migrationsFolder: legacy })
+        }),
+      ),
+    )
+    const raw = new DatabaseSync(file)
+    raw
+      .prepare(
+        "insert into repositories (id, full_name, installation_id, enabled, publish) values ('101', 'example/widgets', 7, 1, 1)",
+      )
+      .run()
+    raw
+      .prepare(
+        `insert into reviews (id, repository_id, repo, number, pr, head_sha, base_sha, phase, preview, trigger, provider_id, model, created_at, updated_at) values ('r1', '101', 'example/widgets', 5, '{"number":5,"title":"t","author":"a","draft":false,"base":"main","head":"f","headSha":"${'2'.repeat(40)}","baseSha":"${'1'.repeat(40)}","fork":false,"url":"u"}', '${'2'.repeat(40)}', '${'1'.repeat(40)}', 'completed', 0, 'automatic', 'p', 'm', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
+      )
+      .run()
+    raw.close()
+    for (let boot = 0; boot < 2; boot++) {
+      const [repos, review, learned, replies] = await withStore(file, (store) =>
+        Effect.all([
+          store.repositories,
+          store.reviewDetail('r1'),
+          store.learnings('101'),
+          store.replyActivity('101', Date.now()),
+        ]),
+      )
+      // Absent means on, and approval stays off, like CodeRabbit.
+      expect(repos).toEqual([
+        { id: '101', fullName: 'example/widgets', installationId: 7, enabled: true, publish: true },
+      ])
+      expect(review?.learnings).toBeUndefined()
+      expect(review?.phase).toBe('completed')
+      expect(learned).toEqual([])
+      expect(replies.items).toEqual([])
+    }
+  })
+})

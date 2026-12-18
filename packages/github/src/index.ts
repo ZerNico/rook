@@ -14,6 +14,7 @@ export {
   WriteError,
 } from './errors'
 export { isReviewCommand, parseCommand } from './commands'
+export { addressees, answerBody } from './conversations'
 export { CHECK_NAME } from './progress'
 export { appManifest, verifyWebhook } from './webhook'
 export type { ManifestOptions } from './webhook'

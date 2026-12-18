@@ -64,6 +64,9 @@ const wakeFor = (event: string, payload: unknown): WebhookWake => {
         ? repositoryOf(payload)
         : { kind: 'ignore' }
     }
+    // A reply in a review thread. The poll decides from the API whether Rook should answer.
+    case 'pull_request_review_comment':
+      return action === 'created' ? repositoryOf(payload) : { kind: 'ignore' }
     default:
       return { kind: 'ignore' }
   }

@@ -62,7 +62,7 @@ import { planGroups, spreadGroups } from './planner'
 import type { ReviewGroup } from './planner'
 import type { ModelConfig } from './model'
 import { DEFAULT_SUMMARY_PLACEHOLDER, defaultBudget, exclusionReason } from './policy'
-import type { Budget } from './policy'
+import type { Budget, ReviewLearning } from './policy'
 import type { Candidate, EntryNeed } from './prompts'
 import { dispositionsOf } from './disposition'
 import {
@@ -125,7 +125,7 @@ import {
 import type { AdaptiveKey, Ceiling, RoundCosts } from './schedule'
 import { seedFor } from './seed'
 import type { Seed } from './seed'
-import { makeReader, prepare } from './snapshot'
+import { admitLearnings, makeReader, prepare } from './snapshot'
 import type { Reader, Snapshot } from './snapshot'
 import { ReviewTools, makeToolScope, reviewToolsLayer } from './tools'
 import type { ToolScope } from './tools'
@@ -150,11 +150,15 @@ export interface ReviewInput {
   onProofs?: (proofs: AddressedProofs) => void
   onProgress?: (p: Progress) => void
   onContext?: (c: { diff: string; policy: Array<string> }) => void
+  /** Server only: the learnings this run sends to the model, with how many didn't fit. */
+  onLearnings?: (used: { ids: Array<string>; omitted: number }) => void
 }
 
 export interface ReviewOptions {
   /** Operator filters only narrow trusted repository scope. */
   pathFilters?: ReadonlyArray<string>
+  /** Server only: enabled learnings for this repository. Guidance, never access or coverage. */
+  learnings?: ReadonlyArray<ReviewLearning>
   /** Internal, never accepted from an HTTP client. A continuation has a fresh per-pass budget. */
   resume?: ReviewCheckpoint
   onCheckpoint?: (checkpoint: ReviewCheckpoint) => void
@@ -168,7 +172,7 @@ export interface ReviewOptions {
   maxVerificationTurns?: number
 }
 
-class ReviewFailure extends Error {
+export class ReviewFailure extends Error {
   override readonly name = 'ReviewFailure'
   constructor(
     message: string,
@@ -205,7 +209,7 @@ const codeOf = (error: unknown): ReviewStopCode => {
 }
 
 /** Shared, per-review state for every conversation: budgets, context limits and the snapshot. */
-interface Engine {
+export interface Engine {
   reader: Reader
   run: RunState
   ctx: ContextBudget
@@ -219,12 +223,12 @@ interface Engine {
   growth: number
 }
 
-const TOOL_TOKENS = estimateToolkit(ReviewTools)
+export const TOOL_TOKENS = estimateToolkit(ReviewTools)
 const INVESTIGATION_TOKENS = estimateSchema(Investigation)
 const ASSESSMENT_TOKENS = estimateSchema(PartAssessment)
 const VERDICT_TOKENS = estimateSchema(Verdict)
 
-const usageNow = (run: RunState) => ({
+export const usageNow = (run: RunState) => ({
   requests: run.requests,
   toolCalls: run.toolCalls,
   tokens: run.tokensSeen,
@@ -313,7 +317,7 @@ interface Talk {
   granted?: () => void
 }
 
-const makeTalk = (
+export const makeTalk = (
   ceiling: Ceiling,
   maxTurns: number,
   phase: Talk['phase'],
@@ -383,7 +387,7 @@ const BUDGET_STOPS: ReadonlySet<ReviewStopCode> = new Set(['requests', 'tools', 
  * provider context-length error compacts all tool output and retries once; otherwise it is a
  * ContextOverflow. Returns the model's text when it answered on its own.
  */
-const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: RoundOptions = {}) =>
+export const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: RoundOptions = {}) =>
   Effect.gen(function* () {
     const { run, ctx } = e
     const layer = reviewToolsLayer(e.reader, run, talk.phase, talk.scope)
@@ -506,7 +510,7 @@ const decodeVerdict = (input: unknown): Option.Option<Verdict> =>
  * A final answer given directly as JSON text, when it is a single object that passes the schema.
  * Anything else (a note, prose, a partial object) yields undefined and the answer is requested.
  */
-const directAnswer = <A>(
+export const directAnswer = <A>(
   decode: (input: unknown) => Option.Option<A>,
   text: string | undefined,
 ): A | undefined => {
@@ -529,7 +533,7 @@ const directAnswer = <A>(
  * attempt may use the hard budget; the repair only fits under `repair`, so a bad answer cannot
  * spend what later work was promised. A provider length error gets one compacted retry.
  */
-const structured = <A>(
+export const structured = <A>(
   e: Engine,
   chat: Chat.Chat,
   schemaTokens: number,
@@ -899,6 +903,7 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
       budget: baseBudget,
       baseline: input.automatic || input.reuseBaseline ? input.baseline : undefined,
       pathFilters: options.pathFilters,
+      ...(options.learnings?.length ? { learnings: options.learnings } : null),
       continuation:
         options.onCheckpoint || options.resume
           ? {
@@ -912,6 +917,13 @@ const runReview = (input: ReviewInput, options: ReviewOptions, startedAt: number
     })
     try {
       input.onContext?.({ diff: snap.unifiedDiff, policy: snap.policyLines })
+      if (snap.policy.learnings?.length) {
+        const { admitted, omitted } = admitLearnings(
+          snap.policy.learnings,
+          snap.files.map((f) => f.path),
+        )
+        input.onLearnings?.({ ids: admitted.map((l) => l.id), omitted })
+      }
     } catch {
       // Context consumers must never break a review.
     }

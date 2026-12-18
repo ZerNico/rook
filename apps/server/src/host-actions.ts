@@ -355,6 +355,44 @@ export function actionPump<E>(
       return yield* settle(row.id, receipt, time, { state: 'done', step: 'done' })
     })
 
+  /** Rook's answer to a person in one of its finding threads. Written once, never repeated. */
+  const answer = (row: ActionRow, config: Connection, repo: Repository, time: number) =>
+    Effect.gen(function* () {
+      const { replyInThread } = config.driver
+      const target = row.target ?? {}
+      if (!replyInThread || !row.body || !target.threadId || !target.rootId) {
+        return yield* store.advanceAction(
+          row.id,
+          row,
+          row.state === 'sending'
+            ? { state: 'uncertain', reason: 'unconfirmed' }
+            : { state: 'skipped', reason: 'unsupported' },
+        )
+      }
+      if (row.state === 'ready' && repo.replyInThreads === false) {
+        return yield* store.advanceAction(row.id, row, { state: 'skipped', reason: 'off' })
+      }
+      const guard = {
+        number: row.number,
+        threadId: target.threadId,
+        rootId: target.rootId,
+        key: row.id,
+        marker: 'answer' as const,
+      }
+      const body = row.body
+      const receipt = yield* write(row, (delivery) =>
+        replyInThread(config, repo, guard, body, delivery),
+      )
+      if (receipt.status === 'stale') {
+        // Closed, resolved or gone meanwhile. The answer stays unsent.
+        return yield* store.advanceAction(row.id, row, {
+          state: 'skipped',
+          reason: receipt.reason ?? 'stale',
+        })
+      }
+      return yield* settle(row.id, receipt, time, { state: 'done', step: 'done' })
+    })
+
   /** `resolve` from a maintainer: every open Rook thread found when the request came in. */
   const resolveAll = (row: ActionRow, config: Connection, repo: Repository, time: number) =>
     Effect.gen(function* () {
@@ -497,6 +535,8 @@ export function actionPump<E>(
       }
       if (row.kind === 'address') {
         yield* address(row, config, repo, time)
+      } else if (row.kind === 'answer') {
+        yield* answer(row, config, repo, time)
       } else if (row.step === 'reply') {
         yield* reply(row, config, repo, time)
       } else if (row.kind === 'resolve') {

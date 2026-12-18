@@ -20,8 +20,16 @@ import type { Change, TreeEntry } from './git'
 import { readPatchPage } from './patch-page'
 import { recordBinary, startPass } from './checkpoint'
 import type { Pass, ReviewCheckpoint } from './checkpoint'
+import {
+  MAX_REVIEW_LEARNINGS,
+  MAX_REVIEW_LEARNING_CHARS,
+  learningMatches,
+  learningPathError,
+  learningSpecificity,
+  learningTextError,
+} from '@rook/core'
 import { buildPolicy, defaultBudget, exclusionReason, matches, policyFiles } from './policy'
-import type { Budget, Policy } from './policy'
+import type { Budget, Policy, ReviewLearning } from './policy'
 
 export type Revision = 'base' | 'head'
 
@@ -42,6 +50,36 @@ export interface Snapshot {
   inventory: string
   /** Lines describing the effective policy, for the run context. */
   policyLines: Array<string>
+  /** Learnings that apply to this run's files and fit, most specific first. */
+  learnings?: Array<ReviewLearning>
+}
+
+/**
+ * The learnings a run sends: only those whose scope matches an accepted file, path specific before
+ * repository wide, more literal path parts first, then by ID, while they fit the cap.
+ */
+export const admitLearnings = (
+  learnings: ReadonlyArray<ReviewLearning>,
+  paths: ReadonlyArray<string>,
+): { admitted: Array<ReviewLearning>; omitted: number } => {
+  const matching = learnings
+    .filter((l) => paths.some((p) => learningMatches(l.path, p)))
+    .sort(
+      (a, b) =>
+        learningSpecificity(b.path) - learningSpecificity(a.path) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+  const admitted: Array<ReviewLearning> = []
+  let size = 0
+  for (const l of matching) {
+    const cost = l.text.length + (l.path?.length ?? 0) + 24
+    if (admitted.length >= MAX_REVIEW_LEARNINGS || size + cost > MAX_REVIEW_LEARNING_CHARS) {
+      continue
+    }
+    admitted.push(l)
+    size += cost
+  }
+  return { admitted, omitted: matching.length - admitted.length }
 }
 
 const MAX_POLICY_FILE = 64_000
@@ -112,6 +150,8 @@ export interface PrepareInput {
   head: string
   budget?: Budget
   pathFilters?: ReadonlyArray<string>
+  /** Enabled learnings from the server. They guide the model, never access or coverage. */
+  learnings?: ReadonlyArray<ReviewLearning>
   continuation?: { profile: string; resume?: ReviewCheckpoint }
 }
 
@@ -123,6 +163,20 @@ export const prepare = (input: PrepareInput) =>
     const head = yield* resolveCommit(cwd, input.head)
     const mergeBase = yield* findMergeBase(cwd, baseTip, head)
     const policy = yield* loadPolicy(cwd, baseTip, input.budget, input.pathFilters)
+    // Learnings join the policy fingerprint, so changed guidance never reuses earlier results.
+    // Without any, the fingerprint keeps its earlier bytes.
+    const learnings = (input.learnings ?? [])
+      .filter(
+        (l) =>
+          typeof l.id === 'string' &&
+          !learningTextError(l.text) &&
+          (l.path === null || !learningPathError(l.path)),
+      )
+      .map((l) => ({ id: l.id, text: l.text.trim(), path: l.path }))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    if (learnings.length > 0) {
+      policy.learnings = learnings
+    }
     const changes = yield* changedFiles(cwd, mergeBase, head)
     const files: Array<FileDiff> = []
     const patches: Array<string> = []
@@ -307,6 +361,10 @@ export const prepare = (input: PrepareInput) =>
       inventory,
       unifiedDiff: policy.errors.length > 0 ? '' : patches.join(''),
       policyLines,
+      learnings: admitLearnings(
+        learnings,
+        files.map((f) => f.path),
+      ).admitted,
     } satisfies Snapshot
   })
 

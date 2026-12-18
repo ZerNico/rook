@@ -22,7 +22,11 @@ describe('GitHub App shape', () => {
       checks: 'write',
     })
     expect(appEvents({ webhook: false })).toEqual([])
-    expect(appEvents({ webhook: true })).toEqual(['pull_request', 'issue_comment'])
+    expect(appEvents({ webhook: true })).toEqual([
+      'pull_request',
+      'issue_comment',
+      'pull_request_review_comment',
+    ])
   })
 
   it('lists exactly what the manifest requests', () => {

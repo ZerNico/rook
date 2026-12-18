@@ -20,6 +20,9 @@ import {
   RepositoryDefaults,
   PullRequest,
   PullStatus,
+  Learning,
+  LearningList,
+  ThreadReplies,
 } from '@rook/core/schemas'
 import { GITHUB_LOGIN } from '@rook/core'
 
@@ -93,6 +96,15 @@ const skipTerms = S.mutable(S.Array(str(256))).check(S.isMaxLength(100))
 export const SkipRules = S.Struct({ authors: skipTerms, titleKeywords: skipTerms })
 export type SkipRules = typeof SkipRules.Type
 export const RepositoryFlags = S.Struct({ enabled: flag, publish: flag })
+/** An operator's edit of one learning. Only a pending learning can stay pending. */
+export const LearningEdit = S.Struct({
+  text: str(1600),
+  path: S.NullOr(str(256)),
+  state: S.Literals(['active', 'disabled', 'pending']).annotate({
+    message: 'must be active, disabled or pending',
+  }),
+})
+export type LearningEdit = typeof LearningEdit.Type
 export type RepositoryFlags = typeof RepositoryFlags.Type
 const setting = S.optionalKey(S.NullOr(S.Int))
 export const SettingsPatch = S.Struct({
@@ -306,6 +318,40 @@ const api = Group.make('rook').add(
     params,
     payload: S.Struct({ resolveAddressed: flag }),
     success: Repository,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.patch('setReplyInThreads', '/api/repositories/:id/thread-replies', {
+    params,
+    payload: S.Struct({ replyInThreads: flag }),
+    success: Repository,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.patch('setApproveLearnings', '/api/repositories/:id/learning-approval', {
+    params,
+    payload: S.Struct({ approveLearnings: flag }),
+    success: Repository,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.get('threadReplies', '/api/repositories/:id/thread-replies', {
+    params,
+    success: ThreadReplies,
+    error,
+  }),
+  Endpoint.get('learnings', '/api/repositories/:id/learnings', {
+    params,
+    success: LearningList,
+    error,
+  }),
+  Endpoint.patch('updateLearning', '/api/repositories/:id/learnings/:learningId', {
+    params: { id, learningId: id },
+    payload: LearningEdit,
+    success: Learning,
+    error,
+  }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
+  Endpoint.delete('deleteLearning', '/api/repositories/:id/learnings/:learningId', {
+    params: { id, learningId: id },
+    payload: empty,
+    success: S.Struct({ ok: S.Literal(true) }),
     error,
   }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: 'error' }),
   Endpoint.patch('setRepositoryFlags', '/api/repositories/:id', {

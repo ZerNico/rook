@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildPolicy,
+  chatAutoReply,
   automaticRules,
   branchMatcher,
   defaultBudget,
@@ -283,7 +284,7 @@ describe('CodeRabbit adapter', () => {
       new Map([
         [
           '.coderabbit.yaml',
-          'reviews:\n  poem: true\n  profile: loud\nchat:\n  auto_reply: true\n',
+          'reviews:\n  poem: true\n  profile: loud\nchat:\n  auto_reply: false\n  art: true\n',
         ],
         ['.coderabbit.yml', 'reviews:\n  path_filters: ["!**"]\n'],
       ]),
@@ -293,8 +294,24 @@ describe('CodeRabbit adapter', () => {
       '.coderabbit.yml ignored because .coderabbit.yaml takes precedence',
       '.coderabbit.yaml (CodeRabbit V2): ignored reviews.profile="loud" (expected chill | assertive)',
       '.coderabbit.yaml (CodeRabbit V2): ignored unsupported setting reviews.poem',
-      '.coderabbit.yaml (CodeRabbit V2): ignored unsupported setting chat.auto_reply',
+      '.coderabbit.yaml (CodeRabbit V2): ignored unsupported setting chat.art',
     ])
+    expect(p.settings).toContainEqual({
+      key: 'chatAutoReply',
+      value: 'false',
+      source: '.coderabbit.yaml (CodeRabbit V2) chat.auto_reply',
+    })
+  })
+
+  it('answers replies without a mention unless chat.auto_reply is false', () => {
+    expect(chatAutoReply(undefined)).toBe(true)
+    expect(chatAutoReply('reviews:\n  profile: chill\n')).toBe(true)
+    expect(chatAutoReply('chat:\n  auto_reply: true\n')).toBe(true)
+    expect(chatAutoReply('chat:\n  auto_reply: false\n')).toBe(false)
+    expect(chatAutoReply('version: 3\nchat:\n  auto_reply: false\n')).toBe(false)
+    expect(chatAutoReply('reviews:\n  chat:\n    auto_reply: false\n')).toBe(false)
+    // A file Rook can't read means mentions only.
+    expect(chatAutoReply('chat: [\n')).toBe(false)
   })
 
   it('blocks on anything that would change file access ambiguously', () => {

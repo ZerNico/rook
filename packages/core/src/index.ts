@@ -12,6 +12,8 @@ export type {
   ProgressChannel,
   StaleReason,
   ThreadGuard,
+  ThreadReply,
+  ThreadMessage,
   WebhookRequest,
   WebhookVerdict,
   WebhookWake,
@@ -24,6 +26,7 @@ export * from './suggestion'
 export * from './github-app'
 export { groupWalkthrough, type ChangeGroup } from './walkthrough'
 export * from './release-notes'
+export * from './learnings'
 
 // Derive the domain DTOs without making the CLI load runtime codecs.
 // A few consumers build records incrementally, so their top-level keys stay mutable.
@@ -50,6 +53,11 @@ export type PullStatus = RecordOf<'PullStatus'>
 export type ReviewSeries = RecordOf<'ReviewSeries'>
 export type ThreadOutcome = RecordOf<'ThreadOutcome'>
 export type Review = RecordOf<'Review'>
+export type AppliedLearning = RecordOf<'AppliedLearning'>
+export type Learning = RecordOf<'Learning'>
+export type LearningList = RecordOf<'LearningList'>
+export type ThreadReplyActivity = RecordOf<'ThreadReplyActivity'>
+export type ThreadReplies = RecordOf<'ThreadReplies'>
 export type Provider = RecordOf<'Provider'>
 export type Status = RecordOf<'Status'>
 export type RepositoryDefaults = RecordOf<'RepositoryDefaults'>

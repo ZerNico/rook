@@ -137,6 +137,22 @@ const workerLoop = (rook: Rook, hub: Hub, log: Logger) =>
     }
   })
 
+/** Answers in review threads run beside reviews, one at a time, so a long review never holds them up. */
+const replyLoop = (rook: Rook, hub: Hub, log: Logger) =>
+  Effect.gen(function* () {
+    while (!hub.closed.aborted) {
+      const ran = yield* rook.runNextReply.pipe(
+        Effect.catchCause(() => {
+          log('warn', 'Could not answer a reply in a review thread. Will try the next one.')
+          return Effect.succeed(false)
+        }),
+      )
+      if (!ran) {
+        yield* Effect.promise(() => hub.wait(5000, hub.closed))
+      }
+    }
+  })
+
 const progressLoop = (rook: Rook, hub: Hub, log: Logger) =>
   Effect.gen(function* () {
     while (!hub.closed.aborted) {
@@ -237,6 +253,7 @@ export const start = async (options: StartOptions): Promise<Running> => {
     if (options.worker !== false) {
       fibers.push(
         Effect.runFork(progressLoop(rook, hub, log)),
+        Effect.runFork(replyLoop(rook, hub, log)),
         Effect.runFork(workerLoop(rook, hub, log).pipe(Scope.provide(scope))),
       )
     }

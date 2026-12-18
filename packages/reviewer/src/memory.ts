@@ -183,7 +183,7 @@ export const planMemory = (
     if (!automatic || !full || snap.files.length > MAX_FILES) {
       return plan
     }
-    const { exclusions, includes, operatorIncludes, guidance, settings } = snap.policy
+    const { exclusions, includes, operatorIncludes, guidance, settings, learnings } = snap.policy
     const scope = digest([
       snap.baseTip,
       snap.mergeBase,
@@ -193,6 +193,8 @@ export const planMemory = (
       operatorIncludes,
       guidance,
       settings,
+      // Only present with learnings, so earlier memory stays valid without any.
+      ...(learnings?.length ? [learnings] : []),
     ])
     const memory: ReviewMemory = {
       version: 1,

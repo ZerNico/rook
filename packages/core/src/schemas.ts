@@ -161,6 +161,10 @@ export const Repository = S.Struct({
   skipTitleKeywords: S.optionalKey(list(S.String)),
   /** Absent means on. Only applies to automatic publishing. */
   resolveAddressed: S.optionalKey(S.Boolean),
+  /** Absent means on. Rook answers people in its own review threads. Publishing only. */
+  replyInThreads: S.optionalKey(S.Boolean),
+  /** New learnings wait for approval in Rook before reviews use them. Absent means off. */
+  approveLearnings: S.optionalKey(S.Boolean),
 })
 // Mutable GitHub metadata is not the pinned revision in a review record.
 const authorId = S.optionalKey(S.Int.check(S.isGreaterThan(0)))
@@ -209,7 +213,15 @@ export const ThreadOutcome = S.Struct({
   /** A short code for why, such as `disputed`, `reopened`, `denied` or `paused`. */
   reason: optionalString,
 })
+/** A learning a review included, as it read when the review ran. */
+export const AppliedLearning = S.Struct({
+  id: S.String,
+  text: S.String,
+  path: S.NullOr(S.String),
+})
 export const Review = S.Struct({
+  /** Detail only. Learnings this review sent to the model, as they read then. */
+  learnings: S.optionalKey(list(AppliedLearning)),
   /** A maintainer paused automatic reviews of this pull request. */
   paused: S.optionalKey(S.Boolean),
   /** Detail only. */
@@ -285,6 +297,49 @@ export const ArchivePage = S.Struct({
     }),
   ),
   next: optionalString,
+})
+/**
+ * Review guidance a maintainer taught Rook in a review thread. `pending` waits for approval in Rook
+ * and isn't used yet. `path` is a repository glob, null for the whole repository.
+ */
+export const Learning = S.Struct({
+  id: S.String,
+  text: S.String,
+  path: S.NullOr(S.String),
+  state: S.Literals(['active', 'pending', 'disabled']),
+  author: S.String,
+  source: S.Struct({ number: count, url: optionalString }),
+  createdAt: S.String,
+  updatedAt: S.String,
+  /** Reviews that included it so far. */
+  reviews: count,
+})
+export const LearningList = S.Struct({ items: list(Learning) })
+/** One answer Rook gave, or tried to give, in a review thread. No text from GitHub or the model. */
+export const ThreadReplyActivity = S.Struct({
+  id: S.String,
+  number: count,
+  url: optionalString,
+  at: S.String,
+  state: S.Literals(['queued', 'running', 'answered', 'failed', 'skipped', 'limited']),
+  /** A short code for why, such as `provider`, `budget`, `resolved` or `rate-limit`. */
+  reason: optionalString,
+  requests: count,
+  toolCalls: count,
+  inputTokens: tokens,
+  outputTokens: tokens,
+  learning: S.Boolean,
+})
+/** Recent answers on one repository and what they used, kept apart from review usage. */
+export const ThreadReplies = S.Struct({
+  items: list(ThreadReplyActivity),
+  /** The last 30 days. Token totals are null when a provider didn't report every request. */
+  totals: S.Struct({
+    replies: count,
+    requests: count,
+    inputTokens: tokens,
+    outputTokens: tokens,
+  }),
 })
 export const Snapshot = S.Struct({
   cursor: count,

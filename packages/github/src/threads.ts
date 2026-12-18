@@ -9,6 +9,7 @@ import type {
 import type { Context } from './context'
 import { GitHubError } from './errors'
 import { publicationLock } from './publish'
+import { ANSWER_MARKER_RE } from './conversations'
 import { FINDING_MARKER_RE } from './render'
 import { botMatcher, openHere, refusal } from './replies'
 import { appInfo } from './repos'
@@ -164,6 +165,7 @@ function checkGuard(guard: ThreadGuard): void {
     !/^[0-9a-f]{32}$/.test(guard.key) ||
     !/^\d{1,20}$/.test(guard.rootId) ||
     !/^[A-Za-z0-9_=-]{1,200}$/.test(guard.threadId) ||
+    (guard.marker !== undefined && guard.marker !== 'address' && guard.marker !== 'answer') ||
     (guard.headSha !== undefined && !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(guard.headSha))
   ) {
     throw new GitHubError('invalid_input', 'Invalid thread target')
@@ -231,6 +233,9 @@ export async function replyInThread(
   const { client } = ctx.session(config)
   const scope = { kind: 'installation', installationId: checked.installationId } as const
   const target = { owner: checked.owner, repo: checked.name, pull_number: guard.number }
+  const answer = guard.marker === 'answer'
+  const markerRe = answer ? ANSWER_MARKER_RE : ADDRESS_MARKER_RE
+  const marker = `<!-- rook:${answer ? 'answer' : 'address'}:v1 key=${guard.key} -->`
   return ctx.exclusive(publicationLock(checked, guard.number), async () => {
     const isBot = botMatcher((await appInfo(ctx, config)).slug)
     const find = async () => {
@@ -249,7 +254,7 @@ export async function replyInThread(
         (c) =>
           isBot(c.user) &&
           String(c.in_reply_to_id) === guard.rootId &&
-          ADDRESS_MARKER_RE.exec(optStr(c.body) ?? '')?.[1] === guard.key,
+          markerRe.exec(optStr(c.body) ?? '')?.[1] === guard.key,
       )
       return mine ? String(int(mine.id, 'comment id')) : undefined
     }
@@ -274,7 +279,7 @@ export async function replyInThread(
         {
           ...target,
           comment_id: Number(guard.rootId),
-          body: `${body.trim()}\n\n<!-- rook:address:v1 key=${guard.key} -->`,
+          body: `${body.trim()}\n\n${marker}`,
         },
       )
       return { status: 'sent', remoteId: String(int(rec(response.data, 'reply').id, 'reply id')) }
