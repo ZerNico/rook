@@ -30,7 +30,7 @@ import type {
   WebhookRequest,
 } from '@rook/core'
 import { Cause, Data, Effect } from 'effect'
-import { createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
   MAX_PUBLICATION_BYTES,
   MAX_PUBLICATION_PASSES,
@@ -228,11 +228,28 @@ const originOf = (baseUrl: string) => {
  * Why a stored checkpoint may not be resumed under today's provider and filters, if so. Checked
  * when continuing and again when the pass starts, before any code is sent to the provider.
  */
+/** A stable digest of the active learnings, empty when there are none. */
+const learningsDigest = (
+  learnings: ReadonlyArray<{ id: string; text: string; path: string | null }>,
+) =>
+  learnings.length === 0
+    ? ''
+    : createHash('sha256')
+        .update(
+          JSON.stringify(
+            [...learnings]
+              .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+              .map((l) => [l.id, l.text, l.path]),
+          ),
+        )
+        .digest('hex')
+
 const scopeProblem = (
   parent: ReviewRow,
   continuation: Continuation,
   provider: ProviderRow | undefined,
   repo: Repository,
+  learnings: string,
 ) => {
   if (!provider) {
     return 'The provider for this review was removed'
@@ -250,6 +267,9 @@ const scopeProblem = (
     filters.some((filter, index) => filter !== continuation.pathFilters[index])
   ) {
     return 'The path filters changed after the earlier pass. Start a new review instead.'
+  }
+  if ((continuation.learnings ?? '') !== learnings) {
+    return 'The repository’s learnings changed after the earlier pass. Start a new review instead.'
   }
   return undefined
 }
@@ -1142,6 +1162,7 @@ export const makeRook = (deps: RookDeps) => {
         continuation,
         yield* q(store.provider(parent.providerId)),
         repo,
+        learningsDigest(yield* q(store.activeLearnings(repo.id))),
       )
       if (problem) {
         return yield* fail(409, problem)
@@ -1417,13 +1438,17 @@ export const makeRook = (deps: RookDeps) => {
         secrets = [config.credential, model.apiKey]
         // The scope this pass runs under; stored with its checkpoint so a later pass can verify it.
         const pathFilters = [...(repo.pathFilters ?? [])]
+        // Only active learnings, read when the run starts. Later changes apply to the next run.
+        const learnings = yield* q(store.activeLearnings(repo.id))
         let resume: Continuation | undefined
         if (row.parentId) {
           // Validate against the earlier pass before any code reaches the provider.
           const parent = yield* q(store.reviewRow(row.parentId))
           resume = parent?.phase === 'incomplete' ? continuationOf(parent) : undefined
           const problem =
-            parent && resume ? scopeProblem(parent, resume, provider, repo) : undefined
+            parent && resume
+              ? scopeProblem(parent, resume, provider, repo, learningsDigest(learnings))
+              : undefined
           if (!parent || !resume) {
             return yield* finish(
               id,
@@ -1437,8 +1462,6 @@ export const makeRook = (deps: RookDeps) => {
           }
         }
         const progress: { checkpoint?: ReviewCheckpoint } = {}
-        // Only active learnings, read when the run starts. Later changes apply to the next run.
-        const learnings = yield* q(store.activeLearnings(repo.id))
         let applied: Array<(typeof learnings)[number]> | undefined
         let memory: ReviewRow['memory'] = null
         let proofs: ReviewRow['proofs'] = null
@@ -1526,6 +1549,7 @@ export const makeRook = (deps: RookDeps) => {
                   model: provider.model,
                   origin: originOf(provider.baseUrl),
                   pathFilters,
+                  ...(learnings.length ? { learnings: learningsDigest(learnings) } : null),
                 }),
               }
             : update
@@ -1757,7 +1781,12 @@ export const makeRook = (deps: RookDeps) => {
   const updateLearning = (
     id: string,
     learningId: string,
-    input: { text: string; path: string | null; state: 'active' | 'disabled' | 'pending' },
+    input: {
+      text: string
+      path: string | null
+      state: 'active' | 'disabled' | 'pending'
+      updatedAt: string
+    },
   ) =>
     Effect.gen(function* () {
       const repo = yield* requireRepository(id)
@@ -1769,7 +1798,12 @@ export const makeRook = (deps: RookDeps) => {
       }
       const updated = yield* notify(
         q(
-          store.updateLearning(repo.id, learningId, { text, path: input.path, state: input.state }),
+          store.updateLearning(repo.id, learningId, {
+            text,
+            path: input.path,
+            state: input.state,
+            updatedAt: input.updatedAt,
+          }),
         ),
       )
       if (!updated) {
@@ -1777,6 +1811,9 @@ export const makeRook = (deps: RookDeps) => {
       }
       if (updated === 'conflict') {
         return yield* fail(409, 'The same learning already exists for this repository.')
+      }
+      if (updated === 'stale') {
+        return yield* fail(409, 'This learning changed. Reload it before saving.')
       }
       if (updated === 'invalid') {
         return yield* fail(400, 'Only a learning that waits for approval can stay pending.')

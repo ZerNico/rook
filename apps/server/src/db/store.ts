@@ -252,7 +252,7 @@ export const continuationOf = (row: Pick<ReviewRow, 'continuation'>): Continuati
   if (typeof stored !== 'object' || stored === null) {
     return undefined
   }
-  const { checkpoint: c, model, origin, pathFilters } = stored as Partial<Continuation>
+  const { checkpoint: c, model, origin, pathFilters, learnings } = stored as Partial<Continuation>
   if (
     typeof model !== 'string' ||
     typeof origin !== 'string' ||
@@ -273,7 +273,13 @@ export const continuationOf = (row: Pick<ReviewRow, 'continuation'>): Continuati
   ) {
     return undefined
   }
-  return { checkpoint: c, model, origin, pathFilters }
+  return {
+    checkpoint: c,
+    model,
+    origin,
+    pathFilters,
+    ...(typeof learnings === 'string' && learnings ? { learnings } : null),
+  }
 }
 
 /** A run can be continued only from an incomplete result with a usable stored checkpoint. */

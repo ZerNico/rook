@@ -463,7 +463,8 @@ export function LearningsManager({
     setFailure(undefined)
     setNotice('')
     update.mutate(
-      { learningId: learning.id, ...next },
+      // The copy this edit started from. A newer saved copy wins, and the list reloads.
+      { learningId: learning.id, ...next, updatedAt: learning.updatedAt },
       {
         onSuccess: (saved) => {
           setEditing(undefined)

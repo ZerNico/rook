@@ -103,6 +103,8 @@ export const LearningEdit = S.Struct({
   state: S.Literals(['active', 'disabled', 'pending']).annotate({
     message: 'must be active, disabled or pending',
   }),
+  /** The `updatedAt` of the copy being edited. A newer stored copy wins with a 409. */
+  updatedAt: str(40),
 })
 export type LearningEdit = typeof LearningEdit.Type
 export type RepositoryFlags = typeof RepositoryFlags.Type

@@ -121,6 +121,15 @@ export const makeReplyStore = (db: Db) => {
           ) {
             return 'stale' as const
           }
+          // A repository that was publishing before answers existed starts its window now, so
+          // nothing written before the upgrade ever gets an answer.
+          if (repo.repliesSince === null) {
+            yield* tx
+              .update(repositoriesTable)
+              .set({ repliesSince: now() })
+              .where(and(eq(repositoriesTable.id, repo.id), isNull(repositoriesTable.repliesSince)))
+            return 'early' as const
+          }
           // Replies from before answering was switched on never get one.
           if (
             repo.repliesSince !== null &&
@@ -389,7 +398,7 @@ export const makeReplyStore = (db: Db) => {
     updateLearning: (
       repositoryId: string,
       id: string,
-      next: { text: string; path: string | null; state: LearningState },
+      next: { text: string; path: string | null; state: LearningState; updatedAt: string },
     ) =>
       db.transaction((tx) =>
         Effect.gen(function* () {
@@ -399,6 +408,9 @@ export const makeReplyStore = (db: Db) => {
             .where(and(eq(learningsTable.id, id), eq(learningsTable.repositoryId, repositoryId)))
           if (!row) {
             return undefined
+          }
+          if (row.updatedAt !== next.updatedAt) {
+            return 'stale' as const
           }
           if (next.state === 'pending' && row.state !== 'pending') {
             return 'invalid' as const

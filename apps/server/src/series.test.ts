@@ -10,6 +10,7 @@ import type { ReviewCheckpoint } from '@rook/reviewer'
 import { reviewWith, runEffect } from '@rook/reviewer'
 import { git, makeRepo } from '../../../evals/repo'
 import { startScriptedProvider } from '../../../evals/scripted-provider'
+import { learnings as learningsTable } from './db/schema'
 import { DB_FILE } from './server'
 import type { Running } from './server'
 import {
@@ -744,6 +745,33 @@ describe('multi-pass reviews', () => {
       expect(failed.error).toContain('path filters changed')
       // The slot is free again, but the changed scope still cannot resume the old pass.
       expect((await client.post(`/api/reviews/${first}/continue`)).status).toBe(409)
+    })
+
+    it('rejects changed learnings before any code is sent', async () => {
+      const { client, running, state, first } = await incomplete()
+      const at = new Date().toISOString()
+      const learning = {
+        id: 'l1',
+        repositoryId: '101',
+        text: 'Lookups may return null on purpose.',
+        state: 'active' as const,
+        digest: 'd1',
+        authorLogin: 'maintainer',
+        sourceNumber: 5,
+        createdAt: at,
+        updatedAt: at,
+      }
+      await Effect.runPromise(running.store.db.insert(learningsTable).values(learning))
+      const refused = await client.post(`/api/reviews/${first}/continue`)
+      expect(refused.status).toBe(409)
+      expect(refused.json.error).toContain('learnings changed')
+      expect(state.options).toHaveLength(1)
+      // Back to the set the first pass used, it continues.
+      await client.del('/api/repositories/101/learnings/l1')
+      script(state, [{ cp: checkpoint(3, 30, false), complete: true }])
+      expect((await client.post(`/api/reviews/${first}/continue`)).status).toBe(200)
+      await drain(running)
+      expect(state.options).toHaveLength(2)
     })
 
     it('rejects a changed provider model, origin or removal', async () => {

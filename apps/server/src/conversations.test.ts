@@ -4,7 +4,12 @@ import { Effect, Schema } from 'effect'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { hostActions, learnings as learningsTable, threadReplies } from './db/schema'
+import {
+  hostActions,
+  learnings as learningsTable,
+  repositories as repositoriesTable,
+  threadReplies,
+} from './db/schema'
 import type { Running } from './server'
 import { learningNote, REPLY_FAILED } from './conversations'
 import {
@@ -346,6 +351,25 @@ describe('answers in review threads', () => {
     ).toBe(409)
   })
 
+  it('never answers replies from before an upgrade turned answering on', async () => {
+    const { running, state } = await ready()
+    await published(running, state)
+    // Like a repository that was publishing before this release: no window stamped yet.
+    await Effect.runPromise(
+      running.store.db.update(repositoriesTable).set({
+        repliesSince: null,
+        repliesCursor: null,
+        automaticSince: '2000-01-01T00:00:00.000Z',
+      }),
+    )
+    state.replies = [reply({ createdAt: new Date(Date.now() - 30 * 60_000).toISOString() })]
+    await poll(running)
+    expect(await rows(running)).toEqual([])
+    state.replies = [reply()]
+    await poll(running)
+    expect(await rows(running)).toHaveLength(1)
+  })
+
   it('answers only mentions when the target branch turns auto replies off', async () => {
     const { running, state } = await ready()
     await published(running, state)
@@ -498,6 +522,7 @@ describe('learnings', () => {
           text: pending.text,
           path: pending.path,
           state: 'active',
+          updatedAt: pending.updatedAt,
         })
       ).json,
     )
@@ -531,6 +556,7 @@ describe('learnings', () => {
       text: pending.text,
       path: pending.path,
       state: 'disabled',
+      updatedAt: approved.updatedAt,
     })
     state.pulls = [pr(5, 5)]
     await poll(running)
@@ -555,7 +581,8 @@ describe('learnings', () => {
     const edit = (
       id: string,
       body: { text: string; path: string | null; state: string; extra?: number },
-    ) => client.patch(`/api/repositories/101/learnings/${id}`, body)
+      updatedAt = a.updatedAt,
+    ) => client.patch(`/api/repositories/101/learnings/${id}`, { ...body, updatedAt })
     expect((await edit(a.id, { text: '', path: null, state: 'active' })).status).toBe(400)
     expect((await edit(a.id, { text: 'Fine.', path: '../x/**', state: 'active' })).status).toBe(400)
     expect(
@@ -567,6 +594,14 @@ describe('learnings', () => {
       (await edit(a.id, { text: 'Fine.', path: null, state: 'active', extra: 1 })).status,
     ).toBe(400)
     expect((await edit(a.id, { text: b.text, path: null, state: 'active' })).status).toBe(409)
+    // An edit based on an older copy never wins.
+    const stale = await edit(
+      a.id,
+      { text: 'Old copy.', path: null, state: 'active' },
+      '2000-01-01T00:00:00.000Z',
+    )
+    expect(stale.status).toBe(409)
+    expect(stale.json.error).toBe('This learning changed. Reload it before saving.')
     const saved = await edit(a.id, {
       text: 'Edited  convention.',
       path: 'src/**',
@@ -580,6 +615,7 @@ describe('learnings', () => {
           text: 'Fine.',
           path: null,
           state: 'active',
+          updatedAt: a.updatedAt,
         })
       ).status,
     ).toBe(404)

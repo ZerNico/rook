@@ -581,7 +581,12 @@ export function useUpdateLearning(repoId: string) {
       rook((c) =>
         c.rook.updateLearning({
           params: { id: repoId, learningId: input.learningId },
-          payload: { text: input.text, path: input.path, state: input.state },
+          payload: {
+            text: input.text,
+            path: input.path,
+            state: input.state,
+            updatedAt: input.updatedAt,
+          },
         }),
       ),
     onSettled: () => qc.invalidateQueries({ queryKey: keys.learnings(repoId) }),

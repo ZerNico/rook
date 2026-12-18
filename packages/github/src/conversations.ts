@@ -15,6 +15,8 @@ const MAX_PULL_PAGES = 10
 const PLAUSIBLE_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
 /** The hidden marker that ends Rook's answer in a thread. The key is the durable action ID. */
 export const ANSWER_MARKER_RE = /<!-- rook:answer:v1 key=([0-9a-f]{32}) -->\s*$/
+/** Longest answer Rook posts, escaped and with its note, well within GitHub's reply limit. */
+const MAX_ANSWER = 1900
 /** Longest message Rook keeps from a thread for an answer. */
 const MAX_MESSAGE = 1000
 
@@ -317,6 +319,19 @@ export async function threadMessages(
  * add HTML or forge a marker. Rook's own closing note is plain text it wrote itself.
  */
 export function answerBody(text: string, note?: string): string {
-  const answer = inlineText(text, 1500)
+  const room = MAX_ANSWER - (note ? note.length + 2 : 0)
+  // Escaping can make text several times longer. Cut the model's words before escaping, by
+  // the most that still fits once escaped, so the reply never breaks an escape or a code span.
+  let low = 0
+  let high = Math.min(Array.from(text).length, room)
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (inlineText(text, mid).length <= room) {
+      low = mid
+    } else {
+      high = mid - 1
+    }
+  }
+  const answer = inlineText(text, low)
   return note ? `${answer}\n\n${note}` : answer
 }

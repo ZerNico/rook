@@ -25,6 +25,8 @@ export interface Continuation {
   model: string
   origin: string
   pathFilters: Array<string>
+  /** Digest of the active learnings the pass ran with. Absent means none. */
+  learnings?: string
 }
 
 /** Per-pass progress shown for multi-pass reviews; counters are cumulative including this pass. */

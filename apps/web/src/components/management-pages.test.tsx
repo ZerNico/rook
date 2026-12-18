@@ -61,6 +61,7 @@ const LearningEditBody = Schema.Struct({
   text: Schema.String,
   path: Schema.NullOr(Schema.String),
   state: Schema.Literals(['active', 'disabled', 'pending']),
+  updatedAt: Schema.String,
 })
 const ReplyBody = Schema.Struct({ replyInThreads: Schema.Boolean })
 const ApprovalBody = Schema.Struct({ approveLearnings: Schema.Boolean })
@@ -257,7 +258,14 @@ function mount(path: string, world: Partial<World> = {}) {
         if (state.failLearning) {
           return jsonResponse({ error: state.failLearning.error }, state.failLearning.status)
         }
-        const next: Learning = { ...current, ...body, updatedAt: '2026-12-18T12:00:00.000Z' }
+        if (body?.updatedAt !== current.updatedAt) {
+          return jsonResponse({ error: 'This learning changed. Reload it before saving.' }, 409)
+        }
+        const next: Learning = {
+          ...current,
+          ...body,
+          updatedAt: `2026-12-18T12:00:0${state.learningPatches.length % 10}.000Z`,
+        }
         state.learnings[id] = items.map((l) => (l.id === learningId ? next : l))
         return jsonResponse(next)
       }
@@ -1307,7 +1315,12 @@ describe('Learnings', () => {
       expect(state.learningPatches[0]).toEqual({
         id: 'r3',
         learningId: 'l2',
-        body: { text: learning().text, path: null, state: 'active' },
+        body: {
+          text: learning().text,
+          path: null,
+          state: 'active',
+          updatedAt: learning().updatedAt,
+        },
       }),
     )
     expect(
@@ -1329,7 +1342,7 @@ describe('Learnings', () => {
     fireEvent.change(guidance, { target: { value: 'Errors use one format across routes.' } })
     fireEvent.click(within(panel).getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
-      expect(state.learningPatches[2]?.body).toEqual({
+      expect(state.learningPatches[2]?.body).toMatchObject({
         text: 'Errors use one format across routes.',
         path: null,
         state: 'active',
@@ -1349,6 +1362,32 @@ describe('Learnings', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Save changes' }))
     expect((await within(panel).findByRole('alert')).textContent).toContain('already exists')
     expect(guidance).toHaveProperty('value', 'A different convention.')
+  })
+
+  it('refuses an edit made on an older copy and loads the newer one', async () => {
+    const { state, panel, field } = await openPoster({ learnings: { r3: [learning()] } })
+    fireEvent.click(field)
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Edit learning from PR 42' }))
+    const guidance = await within(panel).findByRole('textbox', { name: 'Guidance' })
+    // Someone else saved a change meanwhile.
+    state.learnings.r3 = [
+      learning({ text: 'Someone else wrote this.', updatedAt: '2026-12-18T11:00:00.000Z' }),
+    ]
+    fireEvent.change(guidance, { target: { value: 'My edit.' } })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save changes' }))
+    expect((await within(panel).findByRole('alert')).textContent).toBe(
+      'This learning changed. Reload it before saving.',
+    )
+    expect(state.learningPatches[0]?.body).toMatchObject({ updatedAt: learning().updatedAt })
+    // The draft stays, and saving again is based on the copy that was loaded meanwhile.
+    expect(guidance).toHaveProperty('value', 'My edit.')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(state.learningPatches[1]?.body).toMatchObject({
+        text: 'My edit.',
+        updatedAt: '2026-12-18T11:00:00.000Z',
+      }),
+    )
   })
 
   it('asks before deleting and before throwing away an edit', async () => {
