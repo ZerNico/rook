@@ -30,7 +30,7 @@ After working through the groups, Rook can give open files a second look within 
 
 Once the groups are covered, Rook can use spare budget to check interactions across groups. For example, one group might change the return value and another might add a caller that assumes it always gets a user.
 
-Rook checks reported locations, removes duplicates (the same line with a similar title, so two different issues on one line both stay) and sends each remaining claim to a separate conversation for verification. The verifier gets source excerpts and can read more code if the budget allows. Only verified claims become findings. Rook doesn't run the code.
+Rook checks reported locations, removes duplicates (the same line with a similar title, so two different issues on one line both stay) and sends each remaining claim to a separate conversation for verification. The verifier gets source excerpts and can read more code if the budget allows. For code that is new in the change it checks that the trigger reaches the failure at head. It rules a claim out as unreachable only when every way to reach the code is guarded. Only verified claims become findings. Rook doesn't run the code.
 
 ## What coverage means
 
