@@ -309,14 +309,21 @@ export interface PullText {
 /** Characters of the description the model sees at most. */
 export const DESCRIPTION_CHARS = 2000
 
-const SECRETS =
-  /-----BEGIN [^-]+-----[\s\S]*?(?:-----END [^-]+-----|$)|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,})\b|\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g
+// Common credential shapes, replaced before the model sees a description. A best effort: a
+// secret written in another shape still gets through, so this is no reason to paste one.
+/** Private key blocks and tokens with a well-known prefix. */
+const SECRET_TOKENS =
+  /-----BEGIN [^-]+-----[\s\S]*?(?:-----END [^-]+-----|$)|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,})\b/g
+/** An authorization header with any scheme, or a bearer token on its own, in any letter case. */
+const AUTHORIZATION =
+  /\b(authorization["']?\s*[:=]\s*["']?(?:[A-Za-z][\w-]*\s+)?)[^\s"',;]{6,}|\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi
+/** A key that names a secret, bare or quoted, with a quoted value of any length or a bare one. */
 const ASSIGNED_SECRET =
-  /\b((?:api[_-]?key|access[_-]?token|secret|password|passwd)\s*[:=]\s*)["']?[^\s"']{6,}["']?/gi
+  /(["']?\b(?:api[_-]?key|access[_-]?token|secret|password|passwd)\b["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;}]{6,})/gi
 
 /**
  * A pull request description as the model may see it: without Rook's own summary section, other
- * tools' generated sections and HTML comments, with anything that looks like a credential replaced, and at most
+ * tools' generated sections and HTML comments, with common credential shapes replaced, and at most
  * DESCRIPTION_CHARS characters long. Undefined when nothing is left.
  */
 export const prDescription = (text: string | undefined) => {
@@ -331,7 +338,12 @@ export const prDescription = (text: string | undefined) => {
       '',
     )
     .replaceAll(/<!--[\s\S]*?(?:-->|$)/g, '')
-    .replaceAll(SECRETS, '[redacted]')
+    .replaceAll(SECRET_TOKENS, '[redacted]')
+    .replaceAll(
+      AUTHORIZATION,
+      (_, header: string | undefined, bearer: string | undefined) =>
+        `${header ?? bearer ?? ''}[redacted]`,
+    )
     .replaceAll(ASSIGNED_SECRET, '$1[redacted]')
     .replaceAll(/[ \t]+$/gm, '')
     .replaceAll(/\n{3,}/g, '\n\n')

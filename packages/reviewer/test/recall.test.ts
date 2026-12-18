@@ -544,6 +544,36 @@ describe('pull request description', () => {
     expect(long).toMatch(/description cut\]$/)
   })
 
+  it('redacts quoted keys, quoted values with spaces and authorization headers in any case', () => {
+    const cases: Array<[string, string, string]> = [
+      // text, what must be gone, what must stay
+      ['Config is {"password":"hunter2"} now.', 'hunter2', 'Config is {"password":'],
+      ['Set { "api_key" : "k-123" } first.', 'k-123', '"api_key" :'],
+      ["Use {'access_token': 'tok en with spaces'} here.", 'tok en with spaces', 'here.'],
+      ['Run with secret="a b c" and retry.', 'a b c', 'and retry.'],
+      ["password = 'two words here' works", 'two words here', 'works'],
+      ['curl -H "authorization: bearer abc.def.ghi-123"', 'abc.def.ghi-123', 'curl -H'],
+      ['Authorization: Basic dXNlcjpwYXNzd29yZA==', 'dXNlcjpwYXNzd29yZA==', 'Authorization:'],
+      ['AUTHORIZATION: Token 0123456789abcdef', '0123456789abcdef', 'AUTHORIZATION:'],
+      ['sends BEARER abcdefgh12345678 upstream', 'abcdefgh12345678', 'upstream'],
+      ['PASSWORD: Sup3rS3cret!', 'Sup3rS3cret!', 'PASSWORD:'],
+    ]
+    for (const [text, secret, kept] of cases) {
+      const out = prDescription(text) ?? ''
+      expect(out, text).not.toContain(secret)
+      expect(out, text).toContain('[redacted]')
+      expect(out, text).toContain(kept)
+    }
+    // Ordinary prose about the same words stays readable.
+    for (const text of [
+      'The password field is now required.',
+      'Adds a secret store and a token bucket.',
+      'Fixes the Authorization header casing.',
+    ]) {
+      expect(prDescription(text)).toBe(text)
+    }
+  })
+
   it('shows the description to investigation as claims and never to the verifier', async () => {
     const requests: Array<ChatRequest> = []
     const script = planned({
