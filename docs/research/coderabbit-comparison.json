@@ -1,0 +1,3242 @@
+{
+  "schema": 1,
+  "generated": "2026-12-18",
+  "dataset": {
+    "cases": 20,
+    "answers": 152,
+    "splitSeed": 20261217
+  },
+  "limits": {
+    "wallSeconds": 3600,
+    "maxRequests": 240,
+    "maxToolCalls": 400,
+    "maxFindings": 10,
+    "maxFiles": 400,
+    "maxTokens": 4000000
+  },
+  "tokenStop": 40000000,
+  "judge": {
+    "requests": 51,
+    "inputTokens": 114686,
+    "outputTokens": 7633,
+    "unparsed": 0
+  },
+  "summary": {
+    "cases": 20,
+    "complete": 15,
+    "incomplete": 5,
+    "failed": 0,
+    "notRun": 0,
+    "recall": {
+      "overall": {
+        "found": 11,
+        "total": 152,
+        "rate": 0.072
+      },
+      "dev": {
+        "found": 10,
+        "total": 97,
+        "rate": 0.103
+      },
+      "heldOut": {
+        "found": 1,
+        "total": 55,
+        "rate": 0.018
+      }
+    },
+    "recallComplete": {
+      "found": 5,
+      "total": 115,
+      "rate": 0.043
+    },
+    "byCategory": {
+      "logic": {
+        "dev": {
+          "found": 4,
+          "total": 64,
+          "rate": 0.063
+        },
+        "heldOut": {
+          "found": 0,
+          "total": 33,
+          "rate": 0
+        }
+      },
+      "error-handling": {
+        "dev": {
+          "found": 0,
+          "total": 12,
+          "rate": 0
+        },
+        "heldOut": {
+          "found": 1,
+          "total": 6,
+          "rate": 0.167
+        }
+      },
+      "concurrency": {
+        "dev": {
+          "found": 0,
+          "total": 5,
+          "rate": 0
+        },
+        "heldOut": {
+          "found": 0,
+          "total": 5,
+          "rate": 0
+        }
+      },
+      "resource": {
+        "dev": {
+          "found": 0,
+          "total": 6,
+          "rate": 0
+        },
+        "heldOut": {
+          "found": 0,
+          "total": 3,
+          "rate": 0
+        }
+      },
+      "security": {
+        "dev": {
+          "found": 0,
+          "total": 0,
+          "rate": null
+        },
+        "heldOut": {
+          "found": 0,
+          "total": 1,
+          "rate": 0
+        }
+      },
+      "data-integrity": {
+        "dev": {
+          "found": 1,
+          "total": 3,
+          "rate": 0.333
+        },
+        "heldOut": {
+          "found": 0,
+          "total": 2,
+          "rate": 0
+        }
+      },
+      "crash": {
+        "dev": {
+          "found": 0,
+          "total": 0,
+          "rate": null
+        },
+        "heldOut": {
+          "found": 0,
+          "total": 5,
+          "rate": 0
+        }
+      },
+      "build": {
+        "dev": {
+          "found": 5,
+          "total": 7,
+          "rate": 0.714
+        },
+        "heldOut": {
+          "found": 0,
+          "total": 0,
+          "rate": null
+        }
+      }
+    },
+    "precision": {
+      "findings": 20,
+      "matchedAnswerKey": 11,
+      "unmatchedValid": 6,
+      "unmatchedInvalid": 0,
+      "unmatchedUncertain": 3,
+      "unjudged": 0,
+      "invalidRate": 0,
+      "precisionLow": 0.85,
+      "precisionHigh": 1
+    },
+    "misses": {
+      "not-recognised": 117,
+      "rejected-or-unverified": 2,
+      "flagged-nearby-differently": 11,
+      "out-of-coverage": 10,
+      "not-anchorable": 1
+    },
+    "medians": {
+      "ms": 205093.5,
+      "tokens": 571851.5,
+      "requests": 28,
+      "toolCalls": 41.5
+    },
+    "totals": {
+      "inputTokens": 15076598,
+      "outputTokens": 523891,
+      "ms": 5280802,
+      "casesWithoutUsage": 0
+    },
+    "unaddressed": {
+      "comments": 34,
+      "findingsNearby": 2
+    }
+  },
+  "cases": [
+    {
+      "id": "proxmox-csi-701",
+      "repo": "sergelogvinov/proxmox-csi-plugin",
+      "pr": 701,
+      "language": "Go",
+      "heldOut": false,
+      "changedFiles": 10,
+      "state": "complete",
+      "ms": 215168,
+      "requests": 24,
+      "toolCalls": 40,
+      "inputTokens": 552646,
+      "outputTokens": 22109,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 3,
+        "groupsCompleted": 3,
+        "filesPlanned": 10,
+        "filesCompleted": 10,
+        "changedLines": 2127,
+        "reviewedLines": 2127
+      },
+      "stops": ["synthesis:turns"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4719359940",
+          "path": "cmd/pvecsictl/migrate.go",
+          "start": 189,
+          "end": 189,
+          "category": "error-handling",
+          "issue": "When abort fails to reserve the volume, recovery output omits the volume steps, so a recreated claim can never bind",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359940",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4719359946",
+          "path": "cmd/pvecsictl/migrate.go",
+          "start": 194,
+          "end": 195,
+          "category": "error-handling",
+          "issue": "The command still exits with an error after the deferred commit retry succeeds",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359946",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4719359952",
+          "path": "cmd/pvecsictl/migrate.go",
+          "start": 204,
+          "end": 204,
+          "category": "error-handling",
+          "issue": "If both post-move commit attempts fail, no destination manifests are printed even though the disk already moved",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359952",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4719359963",
+          "path": "cmd/pvecsictl/migrate.go",
+          "start": 449,
+          "end": 449,
+          "category": "logic",
+          "issue": "Recovery only checks the new finalizer name and misreports a claim still held by the legacy finalizer",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359963",
+          "found": true,
+          "finding": 0,
+          "judge": "Both comments say reportRecovery at line 449 checks only rebind.Finalizer and ignores the legacy finalizer. A claim still held by the legacy finalizer is therefore wrongly reported as released. Comment 2 just spells out the consequences in more detail."
+        },
+        {
+          "id": "4719360029",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 434,
+          "end": 434,
+          "category": "data-integrity",
+          "issue": "A pending claim that already names the volume is taken as proof of a retried commit, so an unrelated claim can be accepted",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360029",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4719360036",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 529,
+          "end": 529,
+          "category": "concurrency",
+          "issue": "The volume is deleted without a version precondition, so a concurrent policy change to Delete can destroy the disk",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360036",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4719360047",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 572,
+          "end": 572,
+          "category": "concurrency",
+          "issue": "Reservation and policy restore patch the volume by name without checking it is still the retained object",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360047",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4719360054",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 623,
+          "end": 623,
+          "category": "logic",
+          "issue": "A replacement volume with the old name is accepted without checking it is reserved for the intended claim",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360054",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4719360059",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 696,
+          "end": 696,
+          "category": "data-integrity",
+          "issue": "Abort recreates a claim from its status size and silently cancels a pending storage expansion",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360059",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "cmd/pvecsictl/migrate.go",
+          "line": 449,
+          "title": "Recovery report ignores claims held by the legacy finalizer and wrongly says the claim was released",
+          "severity": "major",
+          "verified": true,
+          "matches": ["4719359963"],
+          "nearUnaddressed": false
+        },
+        {
+          "path": "pkg/tools/kubernetes/rebind/fake_test.go",
+          "line": 191,
+          "title": "Test fixture builds objects with promoted ObjectMeta fields, so the test package does not compile",
+          "severity": "major",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": false,
+          "verdict": "valid",
+          "judge": "Lines 190-211 set Name, Namespace, UID and Annotations directly in PersistentVolumeClaim and PersistentVolume composite literals. These are promoted fields of the embedded metav1.ObjectMeta, which Go does not allow in composite literals, so the rebind_test package fails to compile."
+        }
+      ],
+      "unaddressed": 4
+    },
+    {
+      "id": "ragflow-22493",
+      "repo": "infiniflow/ragflow",
+      "pr": 22493,
+      "language": "Go",
+      "heldOut": true,
+      "changedFiles": 8,
+      "state": "complete",
+      "ms": 81965,
+      "requests": 16,
+      "toolCalls": 32,
+      "inputTokens": 330767,
+      "outputTokens": 8246,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 2,
+        "groupsCompleted": 2,
+        "filesPlanned": 8,
+        "filesCompleted": 8,
+        "changedLines": 821,
+        "reviewedLines": 821
+      },
+      "stops": ["synthesis:turns"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4613880160",
+          "path": "internal/handler/dataset.go",
+          "start": 1023,
+          "end": 1023,
+          "category": "error-handling",
+          "issue": "Batch loading changes which error is returned when several datasets fail, no longer the first in request order",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880160",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4613880169",
+          "path": "internal/handler/dataset.go",
+          "start": 1036,
+          "end": 1036,
+          "category": "security",
+          "issue": "Only the first dataset omitted by the permission filter is rechecked, so others can be read without access",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880169",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4613880230",
+          "path": "internal/service/document/document_metadata.go",
+          "start": 155,
+          "end": 157,
+          "category": "error-handling",
+          "issue": "One transient metadata lookup failure blanks the metadata of every document in the batch because the error is discarded",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880230",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 2
+    },
+    {
+      "id": "meshery-24666",
+      "repo": "meshery/meshery",
+      "pr": 24666,
+      "language": "Go",
+      "heldOut": false,
+      "changedFiles": 16,
+      "state": "complete",
+      "ms": 189464,
+      "requests": 29,
+      "toolCalls": 45,
+      "inputTokens": 668810,
+      "outputTokens": 16239,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 7,
+        "groupsCompleted": 7,
+        "filesPlanned": 15,
+        "filesCompleted": 15,
+        "changedLines": 3206,
+        "reviewedLines": 3206
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4732528485",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "start": 326,
+          "end": 326,
+          "category": "error-handling",
+          "issue": "An accepted create response with an undecodable body skips the advice to check the verification email",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528485",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4732528489",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "start": 369,
+          "end": 370,
+          "category": "logic",
+          "issue": "A long Retry-After value is clamped, so the client polls before the server allows it",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528489",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4732528491",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "start": 688,
+          "end": 689,
+          "category": "logic",
+          "issue": "When the user keeps waiting after an accepted code, the accepted request is dropped and a different code can be sent later",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528491",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4732528494",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "start": 779,
+          "end": 780,
+          "category": "logic",
+          "issue": "A resend refused as already in progress does not apply the required retry delay",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528494",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4732528504",
+          "path": "mesheryctl/internal/cli/root/system/signup.go",
+          "start": 74,
+          "end": 74,
+          "category": "logic",
+          "issue": "Flag values are validated before trimming, so an email with surrounding spaces is rejected",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528504",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 2
+    },
+    {
+      "id": "filebrowser-3445",
+      "repo": "gtsteffaniak/filebrowser",
+      "pr": 3445,
+      "language": "Go",
+      "heldOut": false,
+      "changedFiles": 49,
+      "state": "complete",
+      "ms": 185894,
+      "requests": 16,
+      "toolCalls": 23,
+      "inputTokens": 322549,
+      "outputTokens": 17435,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 2,
+        "groupsCompleted": 2,
+        "filesPlanned": 17,
+        "filesCompleted": 17,
+        "changedLines": 1385,
+        "reviewedLines": 1385
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4683718901",
+          "path": "backend/pkg/indexing/search.go",
+          "start": 153,
+          "end": 153,
+          "category": "logic",
+          "issue": "A search with only a date bound and no name terms returns no results",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718901",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4683718912",
+          "path": "backend/pkg/indexing/search.go",
+          "start": 191,
+          "end": 191,
+          "category": "logic",
+          "issue": "A search with only type:file and no terms returns no results",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718912",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4683718928",
+          "path": "frontend/src/utils/slideshow.ts",
+          "start": 162,
+          "end": 162,
+          "category": "logic",
+          "issue": "The truncation check misses a search that returns exactly the result limit, so a slide is silently dropped",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718928",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4683718938",
+          "path": "frontend/src/views/files/Preview.vue",
+          "start": 15,
+          "end": 16,
+          "category": "logic",
+          "issue": "Inserting the slideshow button into the v-if chain makes the no-preview fallback render next to an image",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718938",
+          "found": true,
+          "finding": 0,
+          "judge": "Both comments say the slideshow FloatingActionButton was placed inside the v-if/v-else-if chain. That makes the audio/video/no-preview branches depend on the button's condition instead of showImage, so the 'no preview' fallback renders alongside an image."
+        },
+        {
+          "id": "4683718973",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 201,
+          "end": 202,
+          "category": "error-handling",
+          "issue": "When token acquisition fails no media renders and no error fires, so the slideshow hangs",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718973",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4683718982",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 248,
+          "end": 250,
+          "category": "resource",
+          "issue": "Video element refs are never removed on unmount, so stale elements are kept and acted on",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718982",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4683718993",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 382,
+          "end": 385,
+          "category": "logic",
+          "issue": "Resuming a paused slideshow restarts the timer but not the paused video",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718993",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4683719002",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 411,
+          "end": 413,
+          "category": "concurrency",
+          "issue": "A pending error-advance timer is not cancelled when the slide changes and skips the next healthy slide",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683719002",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4683719013",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 518,
+          "end": 518,
+          "category": "resource",
+          "issue": "A wake lock request that resolves after pause or unmount is stored and never released",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683719013",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "frontend/src/views/files/Preview.vue",
+          "line": 16,
+          "title": "Slideshow button breaks the v-if/v-else-if chain, so image previews also show the \"no preview\" box",
+          "severity": "major",
+          "verified": true,
+          "matches": ["4683718938"],
+          "nearUnaddressed": false
+        }
+      ],
+      "unaddressed": 3
+    },
+    {
+      "id": "pd-11571",
+      "repo": "tikv/pd",
+      "pr": 11571,
+      "language": "Go",
+      "heldOut": false,
+      "changedFiles": 49,
+      "state": "incomplete",
+      "ms": 95694,
+      "requests": 14,
+      "toolCalls": 10,
+      "inputTokens": 135225,
+      "outputTokens": 10056,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 2,
+        "groupsCompleted": 2,
+        "filesPlanned": 45,
+        "filesCompleted": 45,
+        "changedLines": 398,
+        "reviewedLines": 398
+      },
+      "stops": ["verification:verifications"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 2,
+      "answers": [
+        {
+          "id": "4535799944",
+          "path": ".github/workflows/check.yaml",
+          "start": 15,
+          "end": 15,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers make the CI workflow file invalid",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535799944",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4535799958",
+          "path": "client/go.mod",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers make the client module file unparseable",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535799958",
+          "found": true,
+          "finding": 1,
+          "judge": "Both comments flag the same unresolved merge conflict markers around the go directive at client/go.mod line 3. In both cases the consequence is that the module file can't be parsed, so the client module fails to build."
+        },
+        {
+          "id": "4535799970",
+          "path": "Dockerfile",
+          "start": 1,
+          "end": 1,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers break the Dockerfile",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535799970",
+          "found": true,
+          "finding": 5,
+          "judge": "Both comments flag the same unresolved merge conflict markers around the FROM line at the top of the Dockerfile. Those markers make the Docker build fail."
+        },
+        {
+          "id": "4535799984",
+          "path": "go.mod",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers make the root module file unparseable",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535799984",
+          "found": true,
+          "finding": 0,
+          "judge": "Both comments flag the same unresolved merge conflict markers around the go directive in go.mod, which leave the module file unparseable and break Go commands. Comment 1 adds detail about other affected files, but the root cause and consequence in this code are identical."
+        },
+        {
+          "id": "4535800026",
+          "path": "scripts/dashboard-version",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers leave two dashboard versions, breaking the scripts that read the file",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535800026",
+          "found": false,
+          "miss": {
+            "kind": "rejected-or-unverified",
+            "detail": "Not verified because the verification limit was reached (Title 1 describes the conflict markers in the dashboard version file that break the scripts reading it, while title 2 concerns conflict markers in different files (tool READMEs).)",
+            "opened": false
+          }
+        },
+        {
+          "id": "4535800048",
+          "path": "tests/integrations/go.mod",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers break the integration test module file",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535800048",
+          "found": true,
+          "finding": 2,
+          "judge": "Both comments report the unresolved merge conflict markers around the go directive in tests/integrations/go.mod, which make the module file unparseable and break the integration tests. Comment 1 also mentions the tidb-dashboard line, but the core defect is the same."
+        },
+        {
+          "id": "4535800067",
+          "path": "tools/go.mod",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers break the tools module file",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535800067",
+          "found": true,
+          "finding": 3,
+          "judge": "Both comments flag the unresolved merge conflict markers in tools/go.mod, which leave the file unparseable and break builds of the tools module. Comment 2 adds detail about the language version, but the root cause and consequence are the same."
+        }
+      ],
+      "findings": [
+        {
+          "path": "go.mod",
+          "line": 3,
+          "title": "Unresolved merge conflict markers in go.mod break every Go command",
+          "severity": "critical",
+          "verified": true,
+          "matches": ["4535799984"],
+          "nearUnaddressed": false
+        },
+        {
+          "path": "client/go.mod",
+          "line": 3,
+          "title": "Conflict markers in the client module go.mod",
+          "severity": "critical",
+          "verified": true,
+          "matches": ["4535799958"],
+          "nearUnaddressed": false
+        },
+        {
+          "path": "tests/integrations/go.mod",
+          "line": 3,
+          "title": "Conflict markers in the integration tests go.mod",
+          "severity": "critical",
+          "verified": true,
+          "matches": ["4535800048"],
+          "nearUnaddressed": false
+        },
+        {
+          "path": "tools/go.mod",
+          "line": 3,
+          "title": "Unresolved merge conflict markers break tools/go.mod",
+          "severity": "critical",
+          "verified": true,
+          "matches": ["4535800067"],
+          "nearUnaddressed": false
+        },
+        {
+          "path": ".github/workflows/pd-tests.yaml",
+          "line": 58,
+          "title": "Conflict markers make the CI workflow YAML invalid",
+          "severity": "major",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": false,
+          "verdict": "valid",
+          "judge": "The diff adds unresolved conflict markers ('<<<<<<< HEAD', '=======', '>>>>>>> 6f57b959b1 ...') inside the setup-go 'with' mapping in pd-tests.yaml. That makes the YAML invalid, so GitHub Actions cannot parse the workflow and the PD tests job fails or never runs."
+        },
+        {
+          "path": "Dockerfile",
+          "line": 1,
+          "title": "Conflict markers in Dockerfile break the image build",
+          "severity": "major",
+          "verified": true,
+          "matches": ["4535799970"],
+          "nearUnaddressed": false
+        }
+      ],
+      "unaddressed": 1
+    },
+    {
+      "id": "skim-1226",
+      "repo": "skim-rs/skim",
+      "pr": 1226,
+      "language": "Rust",
+      "heldOut": false,
+      "changedFiles": 60,
+      "state": "incomplete",
+      "ms": 542957,
+      "requests": 83,
+      "toolCalls": 144,
+      "inputTokens": 1955581,
+      "outputTokens": 55648,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 15,
+        "groupsCompleted": 14,
+        "filesPlanned": 59,
+        "filesCompleted": 53,
+        "changedLines": 6808,
+        "reviewedLines": 6116
+      },
+      "stops": ["investigation:tokens"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4728891634",
+          "path": "src/engine/fuzzy.rs",
+          "start": 232,
+          "end": 232,
+          "category": "logic",
+          "issue": "An empty successful match is converted to an end index of one instead of zero",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891634",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728891635",
+          "path": "src/fuzzy_matcher/frizbee.rs",
+          "start": 92,
+          "end": 93,
+          "category": "logic",
+          "issue": "Byte offsets from the matcher are used as character indices, giving wrong ranges for multibyte text",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891635",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728891647",
+          "path": "src/tui/item_list.rs",
+          "start": 226,
+          "end": 226,
+          "category": "logic",
+          "issue": "Sub-line scroll offset is not reset when a new result generation arrives",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891647",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728891649",
+          "path": "src/tui/item_list.rs",
+          "start": 742,
+          "end": 742,
+          "category": "logic",
+          "issue": "Skipped sub-lines are counted as visible rows, so the next item gets no highlight",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891649",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 3
+    },
+    {
+      "id": "tuliprox-1006",
+      "repo": "euzu/tuliprox",
+      "pr": 1006,
+      "language": "Rust",
+      "heldOut": false,
+      "changedFiles": 29,
+      "state": "complete",
+      "ms": 441050,
+      "requests": 52,
+      "toolCalls": 80,
+      "inputTokens": 1099356,
+      "outputTokens": 43888,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 10,
+        "groupsCompleted": 10,
+        "filesPlanned": 29,
+        "filesCompleted": 29,
+        "changedLines": 4583,
+        "reviewedLines": 4583
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4703082554",
+          "path": "backend/app/src/api/model/streams/live_edge_trim_stream.rs",
+          "start": 68,
+          "end": 68,
+          "category": "logic",
+          "issue": "Sync search only tries start offsets within the first packet, so leading junk longer than a packet defeats detection",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082554",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4703082558",
+          "path": "backend/app/src/api/model/streams/live_edge_trim_stream.rs",
+          "start": 197,
+          "end": 200,
+          "category": "logic",
+          "issue": "A probe without a confirmed sync pair is still handed to the TS trimmer and can stall until the deadline",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082558",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4703082564",
+          "path": "backend/mpegts/src/splice/aligner.rs",
+          "start": 161,
+          "end": 161,
+          "category": "logic",
+          "issue": "The buffer-floor release is only evaluated on push, so a hold waiting for upstream data is never released",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082564",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4703082570",
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "start": 137,
+          "end": 142,
+          "category": "logic",
+          "issue": "Excess lead is read after a PCR discontinuity has already reset the clock, so a burst goes unrecorded",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082570",
+          "found": true,
+          "finding": 1,
+          "judge": "Both comments say the burst lead check in the Discontinuity arm reads clock.media_time() after PcrClock::observe has already reset it to zero. Because of that, the lead built up before the discontinuity is never recorded and a bursting stream goes unflagged."
+        },
+        {
+          "id": "4703082577",
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "start": 160,
+          "end": 160,
+          "category": "logic",
+          "issue": "A pending keyframe falls back to the completion time once its opening PAT is evicted from history",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082577",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4703082581",
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "start": 161,
+          "end": 161,
+          "category": "logic",
+          "issue": "A keyframe whose PAT was already dropped is mapped to offset zero by saturating subtraction",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082581",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4703082592",
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "start": 411,
+          "end": 412,
+          "category": "logic",
+          "issue": "Each observation overwrites the last sample time, so the settle ring never grows and the hold runs to its maximum",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082592",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4703082596",
+          "path": "backend/mpegts/src/splice/pcr_clock.rs",
+          "start": 51,
+          "end": 52,
+          "category": "logic",
+          "issue": "PCR extensions above the valid range are accepted and can push the clock past its modulus and underflow later deltas",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082596",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4703082604",
+          "path": "backend/mpegts/src/splice/pcr_clock.rs",
+          "start": 56,
+          "end": 56,
+          "category": "logic",
+          "issue": "A signalled PCR time-base change is treated as a normal advance when the jump is small",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082604",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4703082609",
+          "path": "backend/mpegts/src/splice/rap_detector.rs",
+          "start": 68,
+          "end": 69,
+          "category": "logic",
+          "issue": "Any PMT after the PAT qualifies a keyframe, even one for a different program",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082609",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "backend/mpegts/src/splice/aligner.rs",
+          "line": 199,
+          "title": "finish_at drops all held bytes in first keyframe mode when no PAT was seen",
+          "severity": "minor",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": false,
+          "verdict": "valid",
+          "judge": "In finish_at, `self.aligning.take()?` clears the aligning state before `state.first_pat?` can return None in FirstRap mode, so held bytes with no PAT are silently dropped. This contradicts the doc comment, which says None means nothing is held."
+        },
+        {
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "line": 139,
+          "title": "Burst lead check on PCR discontinuity always reads a media time of zero",
+          "severity": "minor",
+          "verified": true,
+          "matches": ["4703082570"],
+          "nearUnaddressed": false
+        }
+      ],
+      "unaddressed": 3
+    },
+    {
+      "id": "rustrak-611",
+      "repo": "rustrak/rustrak",
+      "pr": 611,
+      "language": "Rust",
+      "heldOut": false,
+      "changedFiles": 45,
+      "state": "incomplete",
+      "ms": 308079,
+      "requests": 51,
+      "toolCalls": 73,
+      "inputTokens": 947514,
+      "outputTokens": 29974,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 10,
+        "groupsCompleted": 8,
+        "filesPlanned": 43,
+        "filesCompleted": 34,
+        "changedLines": 4390,
+        "reviewedLines": 3390
+      },
+      "stops": ["investigation:tokens"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4707734561",
+          "path": "plugins/web-traffic/src/public/script.js",
+          "start": 58,
+          "end": 58,
+          "category": "logic",
+          "issue": "Arrays pass the object check for event data and the collector then rejects the whole beacon",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734561",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4707734569",
+          "path": "plugins/web-traffic/src/server/models/page.rs",
+          "start": 78,
+          "end": 78,
+          "category": "logic",
+          "issue": "The region is read from the whole Accept-Language header instead of the first preference, so the country is lost",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734569",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4707734576",
+          "path": "plugins/web-traffic/src/server/models/page.rs",
+          "start": 95,
+          "end": 95,
+          "category": "logic",
+          "issue": "The www prefix is stripped before lowercasing, so mixed-case allowed domains reject valid traffic",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734576",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4707734584",
+          "path": "plugins/web-traffic/src/server/models/stats.rs",
+          "start": 238,
+          "end": 238,
+          "category": "error-handling",
+          "issue": "A JSON null property value is not handled before deserializing, breaking the stats query",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734584",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: stopped early because the token budget ran out",
+            "opened": true
+          }
+        },
+        {
+          "id": "4707734598",
+          "path": "plugins/web-traffic/src/server/models/stats.rs",
+          "start": 318,
+          "end": 318,
+          "category": "data-integrity",
+          "issue": "An event named t overwrites the timestamp key of its bucket",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734598",
+          "found": true,
+          "finding": 0,
+          "judge": "Both comments say that an event named \"t\" is inserted into the row map and overwrites the bucket timestamp key at line 318. Both point to the same root cause and the same consequence: a corrupted series time."
+        },
+        {
+          "id": "4707734608",
+          "path": "plugins/web-traffic/src/ui/components/events-chart.tsx",
+          "start": 35,
+          "end": 35,
+          "category": "error-handling",
+          "issue": "A failed event-series request renders an empty chart instead of an error",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734608",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4707734618",
+          "path": "plugins/web-traffic/src/ui/components/top-list.tsx",
+          "start": 73,
+          "end": 73,
+          "category": "error-handling",
+          "issue": "A failed ranking request renders an empty table instead of an error",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734618",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4707734629",
+          "path": "plugins/web-traffic/src/ui/routes/project/breakdown/[by]/page.tsx",
+          "start": 176,
+          "end": 176,
+          "category": "logic",
+          "issue": "The hidden search query is still sent for the events section and silently filters it",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734629",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4707734639",
+          "path": "plugins/web-traffic/src/ui/routes/project/events/[name]/page.tsx",
+          "start": 73,
+          "end": 73,
+          "category": "error-handling",
+          "issue": "A failed event request is shown as zero events instead of an error",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734639",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4707734649",
+          "path": "plugins/web-traffic/src/ui/routes/project/visitors/[visitorId]/page.tsx",
+          "start": 58,
+          "end": 58,
+          "category": "error-handling",
+          "issue": "A failed journey request renders an empty journey instead of an error",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734649",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4707734658",
+          "path": "plugins/web-traffic/src/ui/widgets/project-setup.tsx",
+          "start": 43,
+          "end": 43,
+          "category": "error-handling",
+          "issue": "The install snippet is shown with a placeholder key while the project is loading or failed",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734658",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: stopped early because the token budget ran out",
+            "opened": false
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "plugins/web-traffic/src/server/models/stats.rs",
+          "line": 318,
+          "title": "An event named \"t\" overwrites the bucket timestamp in the event series",
+          "severity": "minor",
+          "verified": true,
+          "matches": ["4707734598"],
+          "nearUnaddressed": false
+        },
+        {
+          "path": "plugins/web-traffic/src/server/models/user_agent.rs",
+          "line": 12,
+          "title": "Plain \"bot\" substring drops real phones as bots",
+          "severity": "minor",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": false,
+          "verdict": "valid",
+          "judge": "parse lowercases the whole UA and rejects it if any BOTS entry is a substring. \"CUBOT X30\" lowercases to \"cubot x30\", which contains \"bot\", so a real Cubot Android visitor gets None and is never counted; this file is new in the change."
+        }
+      ],
+      "unaddressed": 0
+    },
+    {
+      "id": "gosub-1635",
+      "repo": "gosub-io/gosub-engine",
+      "pr": 1635,
+      "language": "Rust",
+      "heldOut": true,
+      "changedFiles": 12,
+      "state": "complete",
+      "ms": 168788,
+      "requests": 27,
+      "toolCalls": 48,
+      "inputTokens": 515094,
+      "outputTokens": 16563,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 4,
+        "groupsCompleted": 4,
+        "filesPlanned": 12,
+        "filesCompleted": 12,
+        "changedLines": 1677,
+        "reviewedLines": 1677
+      },
+      "stops": ["synthesis:turns"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4736654615",
+          "path": "crates/gosub_engine/src/engine/tab/worker.rs",
+          "start": 673,
+          "end": 674,
+          "category": "logic",
+          "issue": "An explicit scroll to zero does not clear the reset marker, so a stale scroll position is kept",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654615",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4736654621",
+          "path": "crates/gosub_engine/src/engine/tab/worker.rs",
+          "start": 1705,
+          "end": 1706,
+          "category": "logic",
+          "issue": "When restoring history fails the displayed document is reloaded instead of the restored entry",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654621",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4736654628",
+          "path": "crates/gosub_engine/src/engine/tab/worker.rs",
+          "start": 2485,
+          "end": 2485,
+          "category": "logic",
+          "issue": "The same-document shortcut is taken even when no history entry owns the displayed document",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654628",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 0
+    },
+    {
+      "id": "temps-2125",
+      "repo": "gotempsh/temps",
+      "pr": 2125,
+      "language": "Rust",
+      "heldOut": true,
+      "changedFiles": 42,
+      "state": "complete",
+      "ms": 770087,
+      "requests": 112,
+      "toolCalls": 140,
+      "inputTokens": 2289312,
+      "outputTokens": 74186,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 32,
+        "groupsCompleted": 32,
+        "filesPlanned": 41,
+        "filesCompleted": 41,
+        "changedLines": 9333,
+        "reviewedLines": 9333
+      },
+      "stops": [],
+      "rejectedCandidates": 1,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4728470629",
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "start": 157,
+          "end": 157,
+          "category": "logic",
+          "issue": "The cache age clock starts after the body finishes, so slow bodies are served past their freshness",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470629",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728470632",
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "start": 465,
+          "end": 465,
+          "category": "resource",
+          "issue": "Queued refreshes hold strong references to evicted bodies, letting memory grow far past the cache bound",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470632",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728470637",
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "start": 705,
+          "end": 706,
+          "category": "concurrency",
+          "issue": "A background refresh can re-insert an entry that the request path already retired",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470637",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728470639",
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "start": 787,
+          "end": 787,
+          "category": "resource",
+          "issue": "The copy budget counts bytes received, not buffer capacity, so buffers can exceed the budget",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470639",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728470643",
+          "path": "crates/temps-node-agent/src/edge_cache/policy.rs",
+          "start": 228,
+          "end": 229,
+          "category": "logic",
+          "issue": "A duplicated max-age directive lets the later value extend the cache lifetime",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470643",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728470647",
+          "path": "crates/temps-node-agent/src/edge_cache/prewarm.rs",
+          "start": 266,
+          "end": 273,
+          "category": "logic",
+          "issue": "A not-live manifest response is recorded as a completed pre-warm and the host is skipped later",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470647",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728470661",
+          "path": "crates/temps-node-agent/src/internal_proxy.rs",
+          "start": 857,
+          "end": 860,
+          "category": "logic",
+          "issue": "Requests with Cache-Control no-cache are answered from cache without validation",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470661",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728470667",
+          "path": "crates/temps-node-agent/src/internal_proxy.rs",
+          "start": 1073,
+          "end": 1074,
+          "category": "logic",
+          "issue": "The stale-if-error deadline is checked before the backend attempt, not after it fails",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470667",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "tools/edge-bench/real/measure.sh",
+          "line": 182,
+          "title": "Last asset path is skipped when the paths file has no trailing newline",
+          "severity": "minor",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": false,
+          "verdict": "valid",
+          "judge": "In bash, `read -r path` returns non-zero when it hits EOF on a final line with no trailing newline, so the `while` body never runs for that line. Both loops (lines 182 and 190) use the plain `while IFS= read -r path` form with no `|| [ -n \"$path\" ]` guard, and this new file introduces them, so an unterminated last asset path is silently skipped in both phases."
+        }
+      ],
+      "unaddressed": 2
+    },
+    {
+      "id": "icefall-2131",
+      "repo": "k2-fsa/icefall",
+      "pr": 2131,
+      "language": "Python",
+      "heldOut": true,
+      "changedFiles": 3,
+      "state": "complete",
+      "ms": 337414,
+      "requests": 25,
+      "toolCalls": 39,
+      "inputTokens": 492030,
+      "outputTokens": 35602,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 1,
+        "groupsCompleted": 1,
+        "filesPlanned": 3,
+        "filesCompleted": 3,
+        "changedLines": 644,
+        "reviewedLines": 644
+      },
+      "stops": ["investigation:output"],
+      "rejectedCandidates": 1,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4665130420",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 158,
+          "end": 158,
+          "category": "logic",
+          "issue": "A squared intermediate overflows in fp32 and the fast path returns the gradient unchanged",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130420",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4665130427",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 219,
+          "end": 219,
+          "category": "crash",
+          "issue": "Triton kernels launch on the current device instead of the input's device",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130427",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4665130439",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 321,
+          "end": 321,
+          "category": "logic",
+          "issue": "Gradients are computed in fp16 when autocast saved fp16 probabilities, losing small float32 gradients",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130439",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4665130448",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 338,
+          "end": 341,
+          "category": "logic",
+          "issue": "Rank-one inputs are reduced per channel instead of over the whole vector like the reference",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130448",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4665130460",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 351,
+          "end": 351,
+          "category": "crash",
+          "issue": "An empty input reaches a division by its row count and raises ZeroDivisionError",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130460",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4665130477",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 372,
+          "end": 372,
+          "category": "crash",
+          "issue": "CPU tensors are passed to a GPU-only kernel when the fast activation path is enabled",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130477",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4665130485",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 379,
+          "end": 380,
+          "category": "crash",
+          "issue": "The scripting branch calls the reference with the module as an extra first argument",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130485",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4665130497",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 407,
+          "end": 407,
+          "category": "error-handling",
+          "issue": "Out-of-memory in the fast backward is raised instead of falling back like the reference",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130497",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4665130509",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 421,
+          "end": 421,
+          "category": "crash",
+          "issue": "Installing the channels-last patch creates an import cycle that reads a class before it is defined",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130509",
+          "found": false,
+          "miss": {
+            "kind": "rejected-or-unverified",
+            "detail": "Ruled out during verification. The cited trigger cannot happen. test_subsampling.py imports scaling on line 4, before it imports subsampling on line 5. By the t (Title 1 describes the same circular-import failure: with channels_last enabled, the patch makes the import cycle access a class before it is defined.)",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 0
+    },
+    {
+      "id": "datamodel-7635",
+      "repo": "datamodel-code-generator/datamodel-code-generator",
+      "pr": 7635,
+      "language": "Python",
+      "heldOut": false,
+      "changedFiles": 13,
+      "state": "incomplete",
+      "ms": 195019,
+      "requests": 12,
+      "toolCalls": 18,
+      "inputTokens": 228409,
+      "outputTokens": 18509,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 1,
+        "groupsCompleted": 0,
+        "filesPlanned": 3,
+        "filesCompleted": 2,
+        "changedLines": 583,
+        "reviewedLines": 202
+      },
+      "stops": ["investigation:output", "investigation:needs-context"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4729259683",
+          "path": "scripts/related_tests.py",
+          "start": 227,
+          "end": 227,
+          "category": "logic",
+          "issue": "Mutations of imported objects are dropped from change tracking, so affected tests are skipped",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259683",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: more context was needed and the model reply hit its length limit",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729259685",
+          "path": "scripts/related_tests.py",
+          "start": 274,
+          "end": 274,
+          "category": "logic",
+          "issue": "Blocks that run on import are classified as inert and changes in them are ignored",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259685",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: more context was needed and the model reply hit its length limit",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729259688",
+          "path": "scripts/related_tests.py",
+          "start": 309,
+          "end": 309,
+          "category": "logic",
+          "issue": "An explicit None namespace for eval or exec is not treated as dynamic",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259688",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: more context was needed and the model reply hit its length limit",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729259694",
+          "path": "scripts/related_tests.py",
+          "start": 372,
+          "end": 372,
+          "category": "logic",
+          "issue": "Arguments of method calls are not collected, so mutations through them are missed",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259694",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: more context was needed and the model reply hit its length limit",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729259697",
+          "path": "scripts/related_tests.py",
+          "start": 378,
+          "end": 378,
+          "category": "logic",
+          "issue": "The lazy flag is not part of an import's signature, so switching to a lazy import looks unchanged",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259697",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: more context was needed and the model reply hit its length limit",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729259709",
+          "path": "scripts/related_tests.py",
+          "start": 398,
+          "end": 398,
+          "category": "logic",
+          "issue": "An explicitly used fixture import is assumed to have no implicit autouse consumers",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259709",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: more context was needed and the model reply hit its length limit",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729259713",
+          "path": "scripts/related_tests.py",
+          "start": 421,
+          "end": 421,
+          "category": "logic",
+          "issue": "Mutation propagation does not follow aliases back to the shared object",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259713",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: more context was needed and the model reply hit its length limit",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729259716",
+          "path": "scripts/related_tests.py",
+          "start": 467,
+          "end": 467,
+          "category": "logic",
+          "issue": "Moving an import relative to other statements is not treated as a change",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259716",
+          "found": false,
+          "miss": {
+            "kind": "out-of-coverage",
+            "detail": "not reviewed: more context was needed and the model reply hit its length limit",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 0
+    },
+    {
+      "id": "taranis-1300",
+      "repo": "taranis-ai/taranis-ai",
+      "pr": 1300,
+      "language": "Python",
+      "heldOut": false,
+      "changedFiles": 13,
+      "state": "complete",
+      "ms": 78306,
+      "requests": 6,
+      "toolCalls": 8,
+      "inputTokens": 139874,
+      "outputTokens": 8333,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 1,
+        "groupsCompleted": 1,
+        "filesPlanned": 13,
+        "filesCompleted": 13,
+        "changedLines": 305,
+        "reviewedLines": 305
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4615887058",
+          "path": "src/core/core/service/llm_catalog.py",
+          "start": 24,
+          "end": 24,
+          "category": "resource",
+          "issue": "The catalog fetch has only a read timeout, so a slow upstream can occupy the request indefinitely",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887058",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4615887065",
+          "path": "src/core/core/service/llm_catalog.py",
+          "start": 28,
+          "end": 29,
+          "category": "resource",
+          "issue": "Redirect bodies are read before the redirect is rejected and can exceed the size cap",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887065",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4615887075",
+          "path": "src/core/core/service/llm_catalog.py",
+          "start": 53,
+          "end": 53,
+          "category": "concurrency",
+          "issue": "A slow failed refresh can overwrite a fresh catalog with an empty entry",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887075",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4615887093",
+          "path": "src/core/core/service/llm_catalog.py",
+          "start": 66,
+          "end": 66,
+          "category": "concurrency",
+          "issue": "One response can mix a cached catalog with a failed refresh for the other format",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887093",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4615887111",
+          "path": "src/frontend/frontend/views/admin_views/settings_views.py",
+          "start": 132,
+          "end": 132,
+          "category": "logic",
+          "issue": "A blank Decisions URL override does not fall back to the effective provider URL",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887111",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 0
+    },
+    {
+      "id": "geoai-1049",
+      "repo": "opengeos/geoai",
+      "pr": 1049,
+      "language": "Python",
+      "heldOut": true,
+      "changedFiles": 25,
+      "state": "complete",
+      "ms": 315366,
+      "requests": 51,
+      "toolCalls": 97,
+      "inputTokens": 1075285,
+      "outputTokens": 32239,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 7,
+        "groupsCompleted": 7,
+        "filesPlanned": 25,
+        "filesCompleted": 25,
+        "changedLines": 4436,
+        "reviewedLines": 4436
+      },
+      "stops": ["synthesis:turns"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4728874320",
+          "path": "qgis_plugin/geoai/core/geoai_task_subprocess.py",
+          "start": 30,
+          "end": 32,
+          "category": "logic",
+          "issue": "The callback receives the monitor's own metrics dictionary and can mutate it",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874320",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874324",
+          "path": "qgis_plugin/geoai/core/processing_monitor.py",
+          "start": 285,
+          "end": 293,
+          "category": "concurrency",
+          "issue": "Cancelling a queued task before its callback registers leaves it queued so it can still start",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874324",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874326",
+          "path": "qgis_plugin/geoai/core/processing_monitor.py",
+          "start": 427,
+          "end": 428,
+          "category": "concurrency",
+          "issue": "A slow GPU probe runs under the monitor lock and blocks the GUI",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874326",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874329",
+          "path": "qgis_plugin/geoai/core/subprocess_client.py",
+          "start": 322,
+          "end": 324,
+          "category": "concurrency",
+          "issue": "Telemetry reads the current task binding instead of the one active when the request was sent",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874329",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874337",
+          "path": "qgis_plugin/geoai/dialogs/moondream.py",
+          "start": 756,
+          "end": 756,
+          "category": "error-handling",
+          "issue": "After a cancel the aborted model client is kept and Run is re-enabled, so retries fail",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874337",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4728874342",
+          "path": "qgis_plugin/geoai/dialogs/processing_monitor.py",
+          "start": 82,
+          "end": 83,
+          "category": "logic",
+          "issue": "Clearing finished tasks during cancellation skips the cancellation recovery",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874342",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874348",
+          "path": "qgis_plugin/geoai/dialogs/processing_monitor.py",
+          "start": 146,
+          "end": 146,
+          "category": "resource",
+          "issue": "Bridges keep references to finished workers and their models, so memory grows across runs",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874348",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874354",
+          "path": "qgis_plugin/geoai/dialogs/samgeo.py",
+          "start": 1909,
+          "end": 1910,
+          "category": "error-handling",
+          "issue": "After an abort the dead session is kept and later requests fail",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874354",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874360",
+          "path": "qgis_plugin/geoai/dialogs/segmentation.py",
+          "start": 563,
+          "end": 564,
+          "category": "logic",
+          "issue": "Cancellation recovery depends on task history that can be cleared, leaving the train button disabled",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874360",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4728874365",
+          "path": "qgis_plugin/geoai/geoai_plugin.py",
+          "start": 118,
+          "end": 119,
+          "category": "logic",
+          "issue": "The provider is stored even when registration is rejected, so later initialisation is skipped",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874365",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4728874369",
+          "path": "qgis_plugin/geoai/processing/algorithms.py",
+          "start": 244,
+          "end": 249,
+          "category": "data-integrity",
+          "issue": "The layer subset filter is dropped when parsing the source, so the whole layer is processed",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874369",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874372",
+          "path": "qgis_plugin/geoai/processing/algorithms.py",
+          "start": 439,
+          "end": 439,
+          "category": "logic",
+          "issue": "Cancellation is detected by a substring in error text, so a path containing it marks a failure as cancelled",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874372",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874376",
+          "path": "qgis_plugin/geoai/processing/algorithms.py",
+          "start": 1188,
+          "end": 1195,
+          "category": "logic",
+          "issue": "The simplification tolerance is ignored when orthogonalisation is enabled",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874376",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874377",
+          "path": "qgis_plugin/geoai/processing/algorithms.py",
+          "start": 1323,
+          "end": 1323,
+          "category": "data-integrity",
+          "issue": "The selected GeoPackage layer is not passed to the worker, which may read a different layer",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874377",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4728874385",
+          "path": "qgis_plugin/geoai/workers/worker_common.py",
+          "start": 48,
+          "end": 48,
+          "category": "logic",
+          "issue": "The CUDA peak memory counter is never reset per request, so metrics report the process-wide peak",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874385",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "qgis_plugin/geoai/dialogs/deepforest_panel.py",
+          "line": 1934,
+          "title": "Cancelling a prediction leaves the loaded DeepForest client permanently aborted",
+          "severity": "major",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": true,
+          "verdict": "uncertain",
+          "judge": "The diff does wire the shared client's abort() as the cancel callback and keeps self.deepforest after cancellation. The excerpt does not show the client's abort/_aborted/reset_abort code, so I cannot confirm that the aborted state persists and makes later requests fail."
+        },
+        {
+          "path": "qgis_plugin/geoai/dialogs/samgeo.py",
+          "line": 2131,
+          "title": "Cancelling a SamGeo operation from the monitor permanently aborts the persistent SamGeo client",
+          "severity": "major",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": false,
+          "verdict": "uncertain",
+          "judge": "The diff does newly pass `cancel_callback=self._sam_cancel_callback()` for set-image. However, the shown excerpts do not include `_sam_cancel_callback`, the client's `abort`/`reset_abort`/`initialize` logic, or the `_on_cancelled` handler, so I can't confirm that the abort flag is never cleared."
+        }
+      ],
+      "unaddressed": 2
+    },
+    {
+      "id": "orval-4642",
+      "repo": "orval-labs/orval",
+      "pr": 4642,
+      "language": "TypeScript",
+      "heldOut": false,
+      "changedFiles": 44,
+      "state": "complete",
+      "ms": 262089,
+      "requests": 40,
+      "toolCalls": 64,
+      "inputTokens": 828197,
+      "outputTokens": 25796,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 6,
+        "groupsCompleted": 6,
+        "filesPlanned": 44,
+        "filesCompleted": 44,
+        "changedLines": 3244,
+        "reviewedLines": 3244
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4744185124",
+          "path": "packages/core/src/generators/date-transform.ts",
+          "start": 1420,
+          "end": 1423,
+          "category": "logic",
+          "issue": "A value with a tag that no writable case matches enters the switch and skips the fallback transform",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185124",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4744185161",
+          "path": "packages/core/src/schema-graph/read-only.ts",
+          "start": 240,
+          "end": 240,
+          "category": "logic",
+          "issue": "Inherited read-only omissions are not applied to referenced allOf members, so request types still require them",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185161",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4744185171",
+          "path": "packages/core/src/schema-graph/read-only.ts",
+          "start": 391,
+          "end": 392,
+          "category": "logic",
+          "issue": "The directional flag check does not visit referenced allOf members",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185171",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "packages/fetch/src/shared-runtime-style.ts",
+          "line": 291,
+          "title": "Shared Fetch client with a mutator and date transform writes to a now readonly `data`",
+          "severity": "major",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": false,
+          "verdict": "uncertain",
+          "judge": "The diff does wrap the shared-style result type in `globalThis.Readonly<...>`, so a later `res.data = ...` assignment on a value of that type would fail type checking. The excerpts don't show the shared-style client code that calls `execute<resultType>` and emits the mutator date-transform assignment, so I can't confirm whether it writes to `res.data` without a cast."
+        }
+      ],
+      "unaddressed": 2
+    },
+    {
+      "id": "gauzy-12234",
+      "repo": "ever-co/gauzy",
+      "pr": 12234,
+      "language": "TypeScript",
+      "heldOut": false,
+      "changedFiles": 32,
+      "state": "complete",
+      "ms": 491007,
+      "requests": 86,
+      "toolCalls": 147,
+      "inputTokens": 2156471,
+      "outputTokens": 48128,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 17,
+        "groupsCompleted": 17,
+        "filesPlanned": 32,
+        "filesCompleted": 32,
+        "changedLines": 12908,
+        "reviewedLines": 12908
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4729534243",
+          "path": "packages/utils/src/lib/formula/calendar.ts",
+          "start": 234,
+          "end": 234,
+          "category": "logic",
+          "issue": "Timestamps with fewer than three fractional digits rely on engine-specific Date.parse behaviour",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534243",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534248",
+          "path": "packages/utils/src/lib/formula/calendar.ts",
+          "start": 240,
+          "end": 240,
+          "category": "logic",
+          "issue": "The calendar range is checked before applying the UTC offset, so out-of-range instants pass",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534248",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534255",
+          "path": "packages/utils/src/lib/formula/condition-evaluator.ts",
+          "start": 647,
+          "end": 648,
+          "category": "logic",
+          "issue": "A cached refusal hides the syntax error from a later caller that asks for the reason",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534255",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534259",
+          "path": "packages/utils/src/lib/formula/evaluator.ts",
+          "start": 345,
+          "end": 345,
+          "category": "error-handling",
+          "issue": "An exception thrown by a registered function escapes evaluation instead of becoming a result error",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534259",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534263",
+          "path": "packages/utils/src/lib/formula/evaluator.ts",
+          "start": 455,
+          "end": 455,
+          "category": "logic",
+          "issue": "An options map can replace built-in functions at evaluation time",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534263",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534274",
+          "path": "packages/utils/src/lib/formula/formula-operators.ts",
+          "start": 230,
+          "end": 230,
+          "category": "logic",
+          "issue": "Large date differences are subtracted as numbers and lose precision before conversion to BigInt",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534274",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534277",
+          "path": "packages/utils/src/lib/formula/functions.ts",
+          "start": 157,
+          "end": 157,
+          "category": "logic",
+          "issue": "Unchecked built-in calls coerce wrong argument kinds instead of rejecting them",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534277",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534280",
+          "path": "packages/utils/src/lib/formula/functions.ts",
+          "start": 716,
+          "end": 716,
+          "category": "resource",
+          "issue": "List scans in contains are not charged to the evaluation budget",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534280",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534282",
+          "path": "packages/utils/src/lib/formula/functions.ts",
+          "start": 754,
+          "end": 755,
+          "category": "logic",
+          "issue": "Unchecked contains calls accept lists with unsupported element types",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534282",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534283",
+          "path": "packages/utils/src/lib/formula/parser.ts",
+          "start": 396,
+          "end": 396,
+          "category": "logic",
+          "issue": "Group spans drop the closing parenthesis, so error ranges are wrong",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534283",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4729534285",
+          "path": "packages/utils/src/lib/formula/stored-values.ts",
+          "start": 79,
+          "end": 79,
+          "category": "logic",
+          "issue": "A native Date is accepted as a record object, so field reads return empty instead of an error",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534285",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534287",
+          "path": "packages/utils/src/lib/formula/stored-values.ts",
+          "start": 106,
+          "end": 106,
+          "category": "logic",
+          "issue": "Native Date inputs are not checked against the supported calendar range",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534287",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534289",
+          "path": "packages/utils/src/lib/formula/stored-values.ts",
+          "start": 216,
+          "end": 216,
+          "category": "resource",
+          "issue": "List conversion can read more slots than it charged for",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534289",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534291",
+          "path": "packages/utils/src/lib/formula/stored-values.ts",
+          "start": 224,
+          "end": 224,
+          "category": "logic",
+          "issue": "Inherited slots of sparse arrays are read as stored list items",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534291",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4729534302",
+          "path": "packages/utils/src/lib/formula/type-checker.ts",
+          "start": 548,
+          "end": 548,
+          "category": "logic",
+          "issue": "Caller-provided function signatures can redefine built-ins in the type checker",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534302",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 5
+    },
+    {
+      "id": "browserless-1052",
+      "repo": "microlinkhq/browserless",
+      "pr": 1052,
+      "language": "JavaScript",
+      "heldOut": true,
+      "changedFiles": 8,
+      "state": "complete",
+      "ms": 49849,
+      "requests": 6,
+      "toolCalls": 7,
+      "inputTokens": 86361,
+      "outputTokens": 5170,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 1,
+        "groupsCompleted": 1,
+        "filesPlanned": 8,
+        "filesCompleted": 8,
+        "changedLines": 341,
+        "reviewedLines": 341
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4713759533",
+          "path": "packages/capture/src/frames/index.js",
+          "start": 55,
+          "end": 55,
+          "category": "logic",
+          "issue": "The frozen clock is not advanced while waiting for navigation readiness, so a timer-created selector never appears",
+          "link": "https://github.com/microlinkhq/browserless/pull/1052#discussion_r4713759533",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": false
+          }
+        },
+        {
+          "id": "4713759539",
+          "path": "packages/capture/src/frames/index.js",
+          "start": 58,
+          "end": 58,
+          "category": "error-handling",
+          "issue": "A rejection of the encoder promise before frame capture starts is unhandled and can crash the process",
+          "link": "https://github.com/microlinkhq/browserless/pull/1052#discussion_r4713759539",
+          "found": true,
+          "finding": 0,
+          "judge": "Both comments say the ffmpeg `output` promise from `spawnFfmpeg` can reject before any handler is attached, causing an unhandled rejection that can crash the process. The root cause is the same: the handler is only attached after `stepFrames` finishes."
+        },
+        {
+          "id": "4713759544",
+          "path": "packages/capture/src/frames/index.js",
+          "start": 69,
+          "end": 69,
+          "category": "logic",
+          "issue": "Cancellation during the last frame is not checked, so the capture reports success",
+          "link": "https://github.com/microlinkhq/browserless/pull/1052#discussion_r4713759544",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": false
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "packages/capture/src/frames/index.js",
+          "line": 69,
+          "title": "ffmpeg `output` rejection is unhandled while frames are being stepped",
+          "severity": "major",
+          "verified": true,
+          "matches": ["4713759539"],
+          "nearUnaddressed": false
+        }
+      ],
+      "unaddressed": 0
+    },
+    {
+      "id": "bootstrap-vue-next-3390",
+      "repo": "bootstrap-vue-next/bootstrap-vue-next",
+      "pr": 3390,
+      "language": "TypeScript",
+      "heldOut": true,
+      "changedFiles": 12,
+      "state": "complete",
+      "ms": 107040,
+      "requests": 5,
+      "toolCalls": 8,
+      "inputTokens": 153916,
+      "outputTokens": 11268,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 1,
+        "groupsCompleted": 1,
+        "filesPlanned": 12,
+        "filesCompleted": 12,
+        "changedLines": 565,
+        "reviewedLines": 565
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4723991715",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 311,
+          "end": 311,
+          "category": "logic",
+          "issue": "Self-closing link tags are paired with a later closing tag and produce the wrong link",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991715",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4723991723",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 313,
+          "end": 313,
+          "category": "logic",
+          "issue": "Tag boundaries ignore quoted attributes, so a > inside an attribute truncates the tag",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991723",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4723991729",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 315,
+          "end": 315,
+          "category": "logic",
+          "issue": "Code spans with longer backtick delimiters are only partly protected",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991729",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4723991740",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 321,
+          "end": 321,
+          "category": "logic",
+          "issue": "Links with titles are not rewritten with the site base",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991740",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4723991744",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 430,
+          "end": 430,
+          "category": "logic",
+          "issue": "Newlines inside deprecated-feature bodies are collapsed, breaking lists and paragraphs",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991744",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4723991751",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 480,
+          "end": 480,
+          "category": "logic",
+          "issue": "Paired components that contain a fenced code block are not recognised",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991751",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4723991759",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 530,
+          "end": 530,
+          "category": "logic",
+          "issue": "Restored fenced content is trimmed, breaking the verbatim contract",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991759",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 0
+    },
+    {
+      "id": "webpack-23443",
+      "repo": "webpack/webpack",
+      "pr": 23443,
+      "language": "JavaScript",
+      "heldOut": false,
+      "changedFiles": 34,
+      "state": "complete",
+      "ms": 287573,
+      "requests": 30,
+      "toolCalls": 38,
+      "inputTokens": 542483,
+      "outputTokens": 27899,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 7,
+        "groupsCompleted": 7,
+        "filesPlanned": 27,
+        "filesCompleted": 27,
+        "changedLines": 1252,
+        "reviewedLines": 1252
+      },
+      "stops": [],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4614691665",
+          "path": "lib/html/syntax-parser.js",
+          "start": 15525,
+          "end": 15527,
+          "category": "logic",
+          "issue": "An overflowing path argument is consumed before bailing out, changing the rest of the path",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691665",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614691798",
+          "path": "lib/html/syntax-parser.js",
+          "start": 19989,
+          "end": 19995,
+          "category": "logic",
+          "issue": "Non-scaling strokes are compared in user space, so overlapping paths are merged",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691798",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614691844",
+          "path": "lib/html/syntax-parser.js",
+          "start": 20679,
+          "end": 20680,
+          "category": "logic",
+          "issue": "Repeated commas are accepted and reserialized, changing how an invalid path renders",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691844",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614691867",
+          "path": "lib/html/syntax-parser.js",
+          "start": 20835,
+          "end": 20835,
+          "category": "logic",
+          "issue": "Arc radii are transformed before being scaled up to their effective size, turning arcs into lines",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691867",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614691900",
+          "path": "lib/html/syntax-parser.js",
+          "start": 20931,
+          "end": 20940,
+          "category": "logic",
+          "issue": "Smooth quadratic commands are emitted while the writer tracks a control point it did not write",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691900",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614691934",
+          "path": "lib/html/syntax-parser.js",
+          "start": 21112,
+          "end": 21112,
+          "category": "logic",
+          "issue": "Paths inside a subtree referenced by use are not protected from transform baking and path closing",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691934",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614691943",
+          "path": "lib/html/syntax-parser.js",
+          "start": 21133,
+          "end": 21137,
+          "category": "logic",
+          "issue": "An empty stroke attribute is treated as no stroke, so an inherited stroke loses its closing segment",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691943",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614691953",
+          "path": "lib/html/syntax-parser.js",
+          "start": 21191,
+          "end": 21209,
+          "category": "logic",
+          "issue": "Inherited paint-server fills or strokes are not checked before baking a transform",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691953",
+          "found": true,
+          "finding": 1,
+          "judge": "Both comments say the transform-baking guard only checks the path's own attributes for url() paint and misses fill or stroke paint servers inherited from ancestors. Baking the transform in that case misaligns the gradient or pattern."
+        },
+        {
+          "id": "4614691966",
+          "path": "lib/html/syntax-parser.js",
+          "start": 21207,
+          "end": 21207,
+          "category": "logic",
+          "issue": "Transforms are baked from already rounded path data",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691966",
+          "found": false,
+          "miss": {
+            "kind": "flagged-nearby-differently",
+            "detail": "A finding at this place described a different problem",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614691998",
+          "path": "lib/html/syntax-parser.js",
+          "start": 22848,
+          "end": 22853,
+          "category": "logic",
+          "issue": "DTD-fixed path values are rewritten by the printer",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691998",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614692019",
+          "path": "lib/html/syntax-parser.js",
+          "start": 24867,
+          "end": 24867,
+          "category": "logic",
+          "issue": "Transform baking is gated on the number-shortening option, so it never runs when that option is off",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614692019",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [
+        {
+          "path": "lib/html/syntax-parser.js",
+          "line": 16326,
+          "title": "Coefficient tolerance follows the source's decimal places, so `matrix(.9 0 0 .9 0 0)` becomes `scale(1)`",
+          "severity": "major",
+          "verified": true,
+          "matches": [],
+          "nearUnaddressed": true,
+          "verdict": "valid",
+          "judge": "For `matrix(.9 0 0 .9 0 0)`, `spelled` is 1, so `factors` is 1 and the coefficient check accepts differences up to 10^-1. `spellings(.9)` always includes \"1\", so the candidate `scale(1)` (8 chars, beats `scale(.9)`) passes because |1-0.9| ≈ 0.09999999999999998 ≤ 0.1, which changes the rendered scale."
+        },
+        {
+          "path": "lib/html/syntax-parser.js",
+          "line": 21200,
+          "title": "Transform baking ignores url() paint inherited from an ancestor",
+          "severity": "major",
+          "verified": true,
+          "matches": ["4614691953"],
+          "nearUnaddressed": false
+        }
+      ],
+      "unaddressed": 3
+    },
+    {
+      "id": "open-pencil-2195",
+      "repo": "open-pencil/open-pencil",
+      "pr": 2195,
+      "language": "TypeScript",
+      "heldOut": true,
+      "changedFiles": 33,
+      "state": "incomplete",
+      "ms": 157993,
+      "requests": 34,
+      "toolCalls": 43,
+      "inputTokens": 556718,
+      "outputTokens": 16603,
+      "maxTokens": 4000000,
+      "coverage": {
+        "groupsPlanned": 12,
+        "groupsCompleted": 11,
+        "filesPlanned": 33,
+        "filesCompleted": 31,
+        "changedLines": 970,
+        "reviewedLines": 781
+      },
+      "stops": ["investigation:needs-context", "investigation:tokens"],
+      "rejectedCandidates": 0,
+      "unverifiedCandidates": 0,
+      "answers": [
+        {
+          "id": "4614625898",
+          "path": "packages/cloud/src/contract/services.ts",
+          "start": 111,
+          "end": 111,
+          "category": "logic",
+          "issue": "Role model references are not validated against the catalog models",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625898",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4614625908",
+          "path": "packages/cloud/src/services/config.ts",
+          "start": 75,
+          "end": 75,
+          "category": "logic",
+          "issue": "Unknown keys in the roles table are silently dropped instead of rejected",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625908",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614625922",
+          "path": "packages/core/src/ai/providers.ts",
+          "start": 179,
+          "end": 180,
+          "category": "logic",
+          "issue": "Retired models are still listed in the picker",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625922",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614625963",
+          "path": "src/app/ai/models/settings/onboarding/plan.ts",
+          "start": 329,
+          "end": 329,
+          "category": "logic",
+          "issue": "Fast tasks are left disabled when a custom server model is the fallback",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625963",
+          "found": false,
+          "miss": {
+            "kind": "not-anchorable",
+            "detail": "No added line in the range, so Rook could not comment there",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614625976",
+          "path": "src/app/ai/providers/openpencil/catalog.ts",
+          "start": 8,
+          "end": 8,
+          "category": "logic",
+          "issue": "The catalog context window is not saved, so chat compaction has no threshold",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625976",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered in the diff, but not reported",
+            "opened": false
+          }
+        },
+        {
+          "id": "4614625984",
+          "path": "src/app/ai/providers/openpencil/setup.ts",
+          "start": 37,
+          "end": 37,
+          "category": "logic",
+          "issue": "An explicit None assignment for fast tasks is overwritten during setup",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625984",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        },
+        {
+          "id": "4614625997",
+          "path": "src/app/ai/providers/openpencil/setup.ts",
+          "start": 98,
+          "end": 100,
+          "category": "concurrency",
+          "issue": "An in-flight setup can still write settings or schedule a timer after the watcher stops",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625997",
+          "found": false,
+          "miss": {
+            "kind": "not-recognised",
+            "detail": "Covered and opened with a tool, but not reported",
+            "opened": true
+          }
+        }
+      ],
+      "findings": [],
+      "unaddressed": 2
+    }
+  ]
+}
