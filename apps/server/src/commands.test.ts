@@ -303,6 +303,32 @@ describe('pull request commands', () => {
     ])
   })
 
+  it('never posts a review a pause stopped just before it started publishing', async () => {
+    const { running, client, state } = await ready()
+    await poll(running)
+    // The pause lands after the worker last looked at the cancel flag, right before posting.
+    const original = running.store.newerReviewExists
+    let paused = false
+    running.store.newerReviewExists = (row) =>
+      Effect.gen(function* () {
+        if (!paused) {
+          paused = true
+          state.commands = [command('p', 'pause')]
+          yield* Effect.promise(() => poll(running))
+        }
+        return yield* original(row)
+      })
+    await drain(running)
+    running.store.newerReviewExists = original
+    expect(state.published).toEqual([])
+    expect((await reviews(client)).map((r) => r.phase)).toEqual(['cancelled'])
+    // Resuming reviews that head once, and only that review posts.
+    state.commands = [command('r', 'resume')]
+    await poll(running)
+    await drain(running)
+    expect(state.published).toHaveLength(1)
+  })
+
   it('forgets paused pull requests when the repository goes manual', async () => {
     const { running, client, state } = await ready()
     state.commands = [command('p', 'pause')]

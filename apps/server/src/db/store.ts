@@ -1916,6 +1916,53 @@ export const makeStore = Effect.gen(function* () {
         }),
       ),
     /**
+     * Move a finished automatic or command run to publishing, only if nobody asked it to stop
+     * meanwhile. Checked and set in one statement, so a pause or a newer push either lands first
+     * and this returns false, or finds the run already publishing and leaves it alone.
+     */
+    beginPublishing: (
+      id: string,
+      update: Partial<
+        Pick<
+          ReviewRow,
+          | 'result'
+          | 'memory'
+          | 'diff'
+          | 'policy'
+          | 'descriptionSummary'
+          | 'summaryDisabled'
+          | 'series'
+          | 'continuation'
+          | 'proofs'
+        >
+      >,
+    ) =>
+      db.transaction((tx) =>
+        Effect.gen(function* () {
+          const at = now()
+          const [moved] = yield* tx
+            .update(reviewsTable)
+            .set({ ...update, phase: 'publishing', publication: 'pending', updatedAt: at })
+            .where(
+              and(
+                eq(reviewsTable.id, id),
+                eq(reviewsTable.cancelRequested, false),
+                inArray(reviewsTable.phase, ['preparing', 'investigating', 'verifying']),
+              ),
+            )
+            .returning({ id: reviewsTable.id })
+          if (moved) {
+            yield* tx.insert(eventsTable).values({
+              reviewId: id,
+              kind: 'activity',
+              payload: { phase: 'publishing', message: 'Publishing to GitHub' },
+              at,
+            })
+          }
+          return Boolean(moved)
+        }),
+      ),
+    /**
      * Cancel a review. Queued work is cancelled immediately; running work is flagged for the
      * worker. `id` is the review that was cancelled or flagged.
      */

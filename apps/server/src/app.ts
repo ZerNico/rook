@@ -1562,21 +1562,27 @@ export const makeRook = (deps: RookDeps) => {
           }
           return done
         }
-        yield* notify(
+        const publishing = yield* notify(
           q(
-            store.transition(
-              id,
-              {
-                ...committed,
-                phase: 'publishing',
-                publication: 'pending',
-                descriptionSummary: repoNow.descriptionSummary === true,
-                summaryDisabled: repoNow.summaryDisabled === true,
-              },
-              { phase: 'publishing', message: 'Publishing to GitHub' },
-            ),
+            store.beginPublishing(id, {
+              ...committed,
+              descriptionSummary: repoNow.descriptionSummary === true,
+              summaryDisabled: repoNow.summaryDisabled === true,
+            }),
           ),
         )
+        if (!publishing) {
+          // A pause or a newer push asked this run to stop after the checks above. Keep the
+          // result and post nothing.
+          const stopped = yield* q(store.reviewRow(id))
+          const stale = stopped !== undefined && (yield* q(store.newerReviewExists(stopped)))
+          return yield* finish(
+            id,
+            committed,
+            stale ? 'Superseded by a newer head' : 'Cancelled',
+            stale ? 'superseded' : 'cancelled',
+          )
+        }
         const publishTo = repoNow
         const full = yield* review(id)
         const published = yield* Effect.tryPromise({
