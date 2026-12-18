@@ -1,8 +1,176 @@
 # CodeRabbit comparison
 
-This benchmark asks a simple question about real code. When CodeRabbit pointed out a defect and the author then fixed it, does Rook find the same defect on the same commit? It also checks whether Rook's own findings are right, and what a review costs. It is the baseline for a later prompt review, so no prompt or engine code was changed for it. [Machine-readable report](coderabbit-comparison.json) · [dataset](../../benchmarks/coderabbit/cases.json) · [runner](../../benchmarks/coderabbit/run.ts)
+This benchmark asks a simple question about real code. When CodeRabbit pointed out a defect and the author then fixed it, does Rook find the same defect on the same commit? It also checks whether Rook's own findings are right, and what a review costs. The newest run comes first and measures the recall work. The baseline run below it was taken before any prompt or engine change. [Machine-readable report](coderabbit-comparison.json) · [baseline report](coderabbit-comparison-baseline.json) · [dataset](../../benchmarks/coderabbit/cases.json) · [runner](../../benchmarks/coderabbit/run.ts)
 
-## Run of 2026-12-18
+## Run of 2026-12-18 after the recall work
+
+**Rook now finds 34 of the 152 addressed defects on the original 20 pull requests (22.4%), up from 11 (7.2%).** On the development cases it finds 27 of 97 (27.8%, before 10.3%). On the held-out cases it finds 7 of 55 (12.7%, before 1.8%). Six fresh held-out pull requests that were added for this run, and that no version of Rook had seen, give 4 of 37 (10.8%). The judge found none of the 101 reported findings wrong and 25 uncertain. 17 of 26 reviews completed and none failed.
+
+The gain is real but uneven. Seven of the 27 development matches come from the one pull request with unresolved merge conflict markers. Without it, development recall is 20 of 90 (22.2%, before 5.6%). Held-out recall is about half of the development figure, so part of the development gain comes from tuning on those cases.
+
+### Before and after
+
+| Measure | Development before | Development after | Held-out original before | Held-out original after | Held-out fresh after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pull requests | 12 | 12 | 8 | 8 | 6 |
+| Found | 10 / 97 (10.3%) | 27 / 97 (27.8%) | 1 / 55 (1.8%) | 7 / 55 (12.7%) | 4 / 37 (10.8%) |
+| Findings reported | 16 | 56 | 4 | 27 | 18 |
+| Findings matching an answer-key item | 10 | 28 | 1 | 8 | 4 |
+| Other findings judged real / uncertain / wrong | 5 / 1 / 0 | 16 / 12 / 0 | 1 / 2 / 0 | 11 / 8 / 0 | 9 / 5 / 0 |
+| Wrong, share of findings | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| Wrong or uncertain, share of findings | 6.2% | 21.4% | 50.0% | 29.6% | 27.8% |
+| Candidates proposed per pull request | 1.5 | 6.9 | 0.8 | 7.6 | 8.5 |
+| Reviews complete / incomplete / failed | 8 / 4 / 0 | 8 / 4 / 0 | 7 / 1 / 0 | 5 / 3 / 0 | 4 / 2 / 0 |
+| Changed lines reviewed | 39,116 / 41,189 | 40,158 / 41,189 | 18,598 / 18,787 | 18,787 / 18,787 | 7,476 / 11,769 |
+| Median reported tokens per review | 629,902 | 844,173 | 529,644 | 822,766 | 776,218 |
+| All reviews together, tokens | 9.9M | 14.4M | 5.7M | 10.8M | 6.0M |
+| Median review time | 238 s | 530 s | 163 s | 503 s | 551 s |
+| All reviews together, time | 55 min | 127 min | 33 min | 88 min | 62 min |
+
+Precision stays high. No finding was judged wrong in any split. The uncertain share rose because Rook now reports many more findings outside the answer key, and the judge sees only excerpts. A review costs about 35% to 55% more tokens at the median and takes more than twice as long. Most of the extra time is the model reasoning for longer before each reply.
+
+### Recall by kind of defect
+
+| Kind | Development before | Development after | Held-out original before | Held-out original after | Held-out fresh after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Logic and wrong behavior | 4 / 64 | 15 / 64 | 0 / 33 | 3 / 33 | 0 / 18 |
+| Error handling | 0 / 12 | 5 / 12 | 1 / 6 | 2 / 6 | 2 / 8 |
+| Concurrency | 0 / 5 | 0 / 5 | 0 / 5 | 1 / 5 | 0 / 4 |
+| Resource leaks and unbounded use | 0 / 6 | 0 / 6 | 0 / 3 | 0 / 3 | 0 / 1 |
+| Data integrity | 1 / 3 | 0 / 3 | 0 / 2 | 0 / 2 | 1 / 4 |
+| Crashes | none | none | 0 / 5 | 0 / 5 | 0 / 1 |
+| Security | none | none | 0 / 1 | 1 / 1 | none |
+| Build breaks | 5 / 7 | 7 / 7 | none | none | 1 / 1 |
+
+Error handling improved most. Concurrency, resource and crash defects are still almost never found: 1 of 30 across all splits. By language: Go 12 of 38, JavaScript 5 of 19, Rust 9 of 48, TypeScript 5 of 32, Python 6 of 47 and YAML 1 of 5.
+
+### What changed in Rook
+
+- **The investigator proposes.** It reads new code as its first reviewer, walks a list of defect kinds for every new or rewritten function and lists each defect it believes with a concrete trigger. A separate verifier drops the wrong ones.
+- **More room for candidates.** Rook verifies up to 20 candidates and reports up to 15 findings per pass. Two different issues on one line both stay. Groups with at least 60 added lines of logic plan three rounds of reads.
+- **The pull request description** is given to the investigator as the author's claims to check the code against. The verifier never sees it.
+- **The verifier** checks new code at head, rules a claim out as unreachable only when every path is guarded, and rejects a claim whose only consequence is repeated or slower work.
+- **Replies recover from the output limit.** This is what the next section is about.
+- **A pass grows while it makes progress**, between groups and now also inside a conversation whose last round of reads found new code.
+
+### Why most reviews stopped early during tuning
+
+The first versions of the new prompts found more but left most reviews incomplete. Rook's logs showed the cause. The model reasons before it answers, and its reasoning counts against the reply limit Rook sends with each request. Nobody had stated that limit for this provider, so Rook used its default of 4,096 tokens. With the old prompt the model reasoned briefly. With the new one it often spent all 4,096 tokens on reasoning and returned nothing. In one instrumented review, 4 of 34 replies were cut this way and every one of them was empty. The group in that conversation was lost each time. A longer candidate list was a second, smaller cause: an answer cut in the middle of its JSON was thrown away whole.
+
+Rook now handles this in four ways:
+
+- When neither the operator nor the provider stated an output limit, a cut reply makes Rook raise the limit and ask again. A request may use the room the context window leaves free, up to 16,384 tokens. If the provider refuses the larger limit, Rook returns to the old one. A limit the operator set is never passed.
+- An answer that is cut off keeps every candidate it finished. One repair request names them and asks only for the rest.
+- One answer holds at most six candidates. A full answer gets one follow-up request for the rest.
+- A group whose replies are still cut is reviewed again in smaller groups.
+
+On the six cases used for tuning, stops for a cut or unusable reply went from eight in iteration 2 to one in the final version, and that one was a tool call with invalid arguments.
+
+### The six tuning cases per iteration
+
+Prompt wording was tuned on six development cases: proxmox-csi-plugin, meshery, filebrowser, datamodel-code-generator, taranis-ai and webpack. Their answer key holds 47 items.
+
+| Version | Found | Findings | Matched / real / uncertain / wrong | Candidates | Complete | Tokens | Median time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 3 / 47 | 5 | 3 / 2 / 0 / 0 | 5 | 5 / 6 | 2.6M | 192 s |
+| Iteration 1 | 5 / 47 | 15 | 9 / 5 / 1 / 0 | 27 | 1 / 6 | 3.2M | 463 s |
+| Iteration 2 | 9 / 47 | 22 | 11 / 7 / 4 / 0 | 41 | 2 / 6 | 4.4M | 517 s |
+| Iteration 3 | 6 / 47 | 15 | 7 / 5 / 3 / 0 | 20 | 2 / 6 | 3.3M | 351 s |
+| Final | 9 / 47 | 18 | 10 / 5 / 3 / 0 | 21 | 4 / 6 | 3.3M | 439 s |
+
+Iteration 1 has the new investigator and verifier instructions. Iteration 2 adds a rule to keep each candidate short. Iteration 3 made that rule stricter and scored worse, so it was dropped. A fourth iteration ran while the provider returned errors and is not counted. The final version uses the prompts of iteration 2, the handling of cut replies described above and two narrow wording changes from the synthetic suite. It finds as many answer-key defects as iteration 2 with half the candidates and a quarter fewer tokens, and it completes twice as many reviews.
+
+| Case | Baseline | Iteration 1 | Iteration 2 | Iteration 3 | Final |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| proxmox-csi-plugin (9 items) | 1 | 1 | 2 | 1 | 1 |
+| meshery (5) | 0 | 0 | 0 | 0 | 0 |
+| filebrowser (9) | 1 | 4 | 5 | 4 | 3 |
+| datamodel-code-generator (8) | 0 | 0 | 0 | 0 | 3 |
+| taranis-ai (5) | 0 | 0 | 1 | 0 | 0 |
+| webpack (11) | 1 | 0 | 1 | 1 | 2 |
+
+One run per version, so differences of one or two items per case are within the noise.
+
+### Verifier oracle
+
+The oracle sends each of the 97 development answer-key items straight to the verifier as a claim, without any investigation. It shows how many known defects the verifier would confirm if the investigator proposed them all. 31 decoys come from addressed comments that the labels exclude: tests, documentation, wording and performance.
+
+| Version | Known defects confirmed | Rejected | Not decided | Decoys confirmed |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline verifier | 60 / 97 (61.9%) | 36 | 1 | 19 / 31 (61.3%) |
+| After the first wording change | 67 / 97 (69.1%) | 28 | 2 | 23 / 31 (74.2%) |
+| Final verifier | 63 / 97 (64.9%) | 33 | 1 | 17 / 31 (54.8%) |
+
+The baseline verifier did not tell defects from decoys at all. The first change confirmed more of both. The final wording, which rejects a claim whose only consequence is repeated or slower work, confirms slightly more defects than the baseline and fewer decoys. Many decoys describe real problems in tests or documentation, so their rate will never be near zero. The verifier is no longer the main limit: it would pass about two thirds of the answer key, while the investigator proposes far less.
+
+### Synthetic pairs and the three clean halves
+
+The [synthetic suite](../../evals/README.md) pairs each regression with a clean twin that has the same diff. With the prompts of iterations 2 and 3, Rook found all nine development regressions but failed three clean halves. We read what it reported on each.
+
+- **leaderboard** (a sort that no longer copies its input). Rook reported nothing. It proposed that callers might rely on the unsorted array, and the verifier answered that it could not decide because one caller passes the result of a function that is only declared. The review stayed incomplete. Rook was wrong here: nobody can read that function, and no caller in the repository is affected. The verifier now decides from the code that is there.
+- **receipt-retry** (a send wrapped in a retry helper). Rook correctly rejected the duplicate email, then reported that the retries have no pause and that permanent errors are retried too. Both are true, and both are suggestions, not defects: nothing ends up wrong. Rook was wrong by its own rules. The investigator and the verifier now leave repeated or slower work alone unless a documented limit requires otherwise or the code can hang, leak or exhaust a resource. The defect checklist itself is unchanged.
+- **workspace-provision** (two awaits turned into `Promise.all`). Rook reported that default records are now written even when creating the workspace fails. That is true. Before the change a failed creation left nothing behind. After it, an entry stays in a map for an id that can never be created. The fixture argues that nobody can read that entry. It still grows without bound, so we count this as a real, small issue in the fixture and not as a false positive. No wording was changed for it.
+
+With the final version, all nine development pairs and all four held-out pairs resolve: every regression found, every clean half silent and complete. The workspace-provision finding did not come back in that run. It may in another.
+
+### Per pull request
+
+| Case | Split | State before | State after | Found before | Found after | Findings | Candidates | Tokens | Time |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [proxmox-csi-plugin #701](https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701) | development | incomplete | incomplete | 1 / 9 | 1 / 9 | 4 | 4 | 568,015 | 596 s |
+| [meshery #24666](https://github.com/meshery/meshery/pull/24666) | development | complete | complete | 0 / 5 | 0 / 5 | 1 | 2 | 1,090,006 | 434 s |
+| [filebrowser #3445](https://github.com/gtsteffaniak/filebrowser/pull/3445) | development | complete | complete | 3 / 9 | 3 / 9 | 6 | 7 | 598,341 | 323 s |
+| [pd #11571](https://github.com/tikv/pd/pull/11571) | development | complete | complete | 7 / 7 | 7 / 7 | 13 | 13 | 345,681 | 210 s |
+| [skim #1226](https://github.com/skim-rs/skim/pull/1226) | development | complete | complete | 1 / 4 | 1 / 4 | 2 | 6 | 2,745,496 | 1161 s |
+| [tuliprox #1006](https://github.com/euzu/tuliprox/pull/1006) | development | complete | complete | 2 / 10 | 2 / 10 | 4 | 5 | 1,423,452 | 801 s |
+| [rustrak #611](https://github.com/rustrak/rustrak/pull/611) | development | incomplete | incomplete | 5 / 11 | 5 / 11 | 15 | 24 | 1,992,335 | 978 s |
+| [datamodel-code-generator #7635](https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635) | development | complete | complete | 3 / 8 | 3 / 8 | 3 | 3 | 329,340 | 443 s |
+| [taranis-ai #1300](https://github.com/taranis-ai/taranis-ai/pull/1300) | development | complete | complete | 0 / 5 | 0 / 5 | 1 | 1 | 231,708 | 240 s |
+| [orval #4642](https://github.com/orval-labs/orval/pull/4642) | development | incomplete | incomplete | 1 / 3 | 1 / 3 | 1 | 5 | 1,296,267 | 728 s |
+| [gauzy #12234](https://github.com/ever-co/gauzy/pull/12234) | development | complete | complete | 2 / 15 | 2 / 15 | 3 | 9 | 3,232,602 | 1237 s |
+| [webpack #23443](https://github.com/webpack/webpack/pull/23443) | development | incomplete | incomplete | 2 / 11 | 2 / 11 | 3 | 4 | 509,052 | 465 s |
+| [ragflow #22493](https://github.com/infiniflow/ragflow/pull/22493) | held-out original | complete | complete | 1 / 3 | 1 / 3 | 2 | 2 | 599,648 | 212 s |
+| [gosub-engine #1635](https://github.com/gosub-io/gosub-engine/pull/1635) | held-out original | complete | complete | 0 / 3 | 0 / 3 | 3 | 6 | 1,045,884 | 577 s |
+| [temps #2125](https://github.com/gotempsh/temps/pull/2125) | held-out original | incomplete | incomplete | 0 / 8 | 0 / 8 | 6 | 19 | 3,993,327 | 1816 s |
+| [icefall #2131](https://github.com/k2-fsa/icefall/pull/2131) | held-out original | complete | complete | 0 / 9 | 0 / 9 | 0 | 3 | 551,336 | 432 s |
+| [geoai #1049](https://github.com/opengeos/geoai/pull/1049) | held-out original | incomplete | incomplete | 3 / 15 | 3 / 15 | 8 | 16 | 2,345,321 | 963 s |
+| [browserless #1052](https://github.com/microlinkhq/browserless/pull/1052) | held-out original | complete | complete | 1 / 3 | 1 / 3 | 1 | 3 | 302,825 | 240 s |
+| [bootstrap-vue-next #3390](https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390) | held-out original | incomplete | incomplete | 1 / 7 | 1 / 7 | 3 | 5 | 589,047 | 461 s |
+| [open-pencil #2195](https://github.com/open-pencil/open-pencil/pull/2195) | held-out original | complete | complete | 1 / 7 | 1 / 7 | 4 | 7 | 1,408,349 | 545 s |
+| [mikan #324](https://github.com/Miroshka000/mikan/pull/324) | held-out fresh | complete | complete | 0 / 5 | 0 / 5 | 3 | 5 | 797,656 | 570 s |
+| [Venom #616](https://github.com/mpieniak01/Venom/pull/616) | held-out fresh | incomplete | incomplete | 0 / 10 | 0 / 10 | 3 | 28 | 2,432,756 | 1254 s |
+| [LofiBot #244](https://github.com/LofiSu/LofiBot/pull/244) | held-out fresh | incomplete | incomplete | 0 / 7 | 0 / 7 | 4 | 8 | 630,836 | 532 s |
+| [pcbcraft #738](https://github.com/tangency-labs/pcbcraft/pull/738) | held-out fresh | complete | complete | 1 / 5 | 1 / 5 | 5 | 5 | 754,780 | 722 s |
+| [career-ops #7972](https://github.com/career-ops-hq/career-ops/pull/7972) | held-out fresh | complete | complete | 2 / 5 | 2 / 5 | 2 | 4 | 886,800 | 484 s |
+| [orca #52441](https://github.com/stablyai/orca/pull/52441) | held-out fresh | complete | complete | 1 / 5 | 1 / 5 | 1 | 1 | 494,594 | 156 s |
+
+Nine reviews ended incomplete, for three kinds of reasons:
+
+- **Verification ran out of room** (rustrak, orval, geoai, bootstrap-vue-next, temps, Venom). All changed lines were reviewed in five of the six, but some candidates could not be verified within the limit of 20 verifications or the token budget. Unverified candidates are never reported, and they make a review incomplete.
+- **A conversation was stopped after a round that found no new code** (proxmox-csi-plugin, LofiBot). Each time it was a single large new file. The model had gone past its planned rounds, repeated a read and was asked for its answer. Rook does not count such a group as reviewed, although its findings are kept.
+- **Other** (webpack, and parts of temps and Venom). An invalid tool call, a time limit, or code the model asked for that could not be read.
+
+### What is still missed
+
+| Why the defect was missed | Before, original 20 | After, original 20 | After, fresh 6 |
+| --- | ---: | ---: | ---: |
+| Covered, not reported | 117 | 58 | 8 |
+| A finding at the same place described a different problem | 11 | 39 | 13 |
+| Outside coverage (review stopped before the file) | 10 | 14 | 12 |
+| Found, then discarded by verification or its limits | 2 | 6 | 0 |
+| No added line in the range, so Rook could not comment there | 1 | 1 | 0 |
+
+Most misses are still proposals that were never made. 66 of the 151 missed items sat in code Rook covered and said nothing about. For 52 more, Rook reported something else at the same place. Only 6 were lost in verification. A second investigation pass over the same group with a different focus looks worthwhile for that reason, most of all for concurrency, lifetime and resource defects, where the single pass finds almost nothing. Verification can take more candidates: it judged none of 101 findings wrong. Such a pass would cost roughly as many tokens again for the groups it runs on, so groups with a lot of new logic are the place to start.
+
+### How this run was made
+
+Same dataset, labels, split, scoring and judge as the baseline, with these differences. Six fresh held-out pull requests were chosen with the original rules from the original search results, by a seeded shuffle, one per language and a sixth from any language. They were labeled before any review of them ran. The investigator received each pull request description as it read when CodeRabbit reviewed. Rook's default limits changed with the work: 20 verifications and 15 findings per pass. Reviews ran two or three at a time.
+
+Investigator wording was tuned only on the six tuning cases and the synthetic development pairs. Verifier wording was also checked with the oracle, which uses the development answer key. The other six development cases and all held-out cases ran once, with the final version, and nothing was changed after the held-out results. The first held-out attempt was interrupted when the machine went to sleep. Two reviews had finished and were kept. The other twelve were repeated unchanged. The reviews were measured on the branch before it was rebased onto main. The rebased code differs in one sentence of the investigator prompt about learnings, which none of these repositories have.
+
+All live work for this run, including the tuning iterations, three oracle passes, diagnostics and the judge, used 63.7 million reported tokens.
+
+## Baseline run of 2026-12-18
 
 **Rook found 11 of 152 addressed defects (7.2%).** 10 of 97 on the development cases and 1 of 55 on the held-out cases. Of the 20 findings Rook reported, the judge found none wrong and 3 uncertain, so precision is between 85% and 100%. 15 of 20 reviews completed and none failed. One live pass with the operator's saved provider and the server's default limits. No GitHub writes.
 
@@ -109,9 +277,9 @@ CodeRabbit also left 34 inline comments on these commits that the authors did no
 
 - **CodeRabbit is the reference, not the truth.** The answer key holds what CodeRabbit raised and the authors accepted. CodeRabbit misses defects too, and an author can fix a comment without agreeing with it. Recall here means agreement with fixed CodeRabbit comments.
 - **The selection favours CodeRabbit.** Every pull request was chosen because CodeRabbit had addressed comments on it, often many. This sample cannot compare the two tools on arbitrary pull requests.
-- **One pass, small sample.** Twenty pull requests and a single run. Model variance is not measured, and the held-out set has only 55 items.
+- **One pass, small sample.** 26 pull requests and a single run per version. Model variance is not measured, and the held-out sets have only 55 and 37 items.
 - **The location rule is strict.** A correct finding on another line or file of the same defect is not credited. Two such cases are described above.
-- **Rook reports at most six verified findings per review by default.** 13 answer keys have more items than that. The cap bound only once, in pd, because no other review produced more than two candidates.
+- **Rook verifies a limited number of candidates per review.** In the baseline the limit was six, and it bound only once, in pd. It is now 20, with at most 15 findings reported, and it bound in rustrak and Venom.
 - **The judge is a model.** It decides both matches and validity from excerpts. Its reasons are in the JSON report for checking.
 
 ## Reproduction
@@ -125,8 +293,12 @@ pnpm exec vpx ./benchmarks/coderabbit/run.ts preflight
 Only with authorization to send this public code to an external model, pass a private JSON file with `baseUrl`, `model` and `apiKey`, or set `ROOK_MODEL_BASE_URL`, `ROOK_MODEL` and `ROOK_MODEL_API_KEY_FILE`. Keep the raw results outside the repository, since they hold code excerpts and full model output.
 
 ```sh
-pnpm exec vpx ./benchmarks/coderabbit/run.ts review --config <file> --raw <raw.json> [--dev | --held-out | case ...]
+pnpm exec vpx ./benchmarks/coderabbit/run.ts descriptions --out <descriptions.json>
+pnpm exec vpx ./benchmarks/coderabbit/run.ts review --config <file> --raw <raw.json> [--descriptions <descriptions.json>] [--parallel n] [--dev | --held-out | --original | --fresh | case ...]
 pnpm exec vpx ./benchmarks/coderabbit/run.ts score --config <file> --raw <raw.json> --report <report.json>
+pnpm exec vpx ./benchmarks/coderabbit/oracle.ts --config <file> --out <oracle.json> [--parallel n]
 ```
+
+`descriptions` reads each pull request description through the GitHub CLI, as it read when CodeRabbit reviewed. The oracle sends only development answer-key items and decoys to the verifier and never reads held-out cases. Keep the machine awake for the whole run. A review that sleeps through part of it stops on its time limit.
 
 A rerun of `review` skips cases already in the raw file. The offline tests use synthetic repositories, a scripted provider and stub judges.

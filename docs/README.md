@@ -25,7 +25,7 @@
 - [Large reviews](large-reviews.md) explains how Rook groups changes, fits requests into context, checks coverage and resumes across passes.
 - [Synthetic benchmarks](research/review-benchmark.md) compare identical patches with different callers. See the [results in JSON](research/review-benchmark-v2.json) and the [evaluation suite](../evals/README.md) for fixtures and scoring.
 - [Public PR replay](research/public-replay.md) records three historical comparisons and how to reproduce them.
-- [CodeRabbit comparison](research/coderabbit-comparison.md) measures how many defects CodeRabbit raised and authors fixed Rook also finds on 20 public pull requests, how often its findings are wrong and what a review costs.
+- [CodeRabbit comparison](research/coderabbit-comparison.md) measures how many defects CodeRabbit raised and authors fixed Rook also finds on 26 public pull requests, how often its findings are wrong and what a review costs, before and after the recall work.
 
 ## Contributing
 
