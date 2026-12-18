@@ -557,6 +557,16 @@ describe('verifier oracle', () => {
     expect(s.tokens).toBe(5120 + 11)
     expect(s.estimatedTokens).toBe(5000)
   })
+
+  it('counts confirmations on a trigger the verifier gave itself', () => {
+    const s = summarizeOracle([
+      { ...row('answer', 'confirmed'), corrected: true },
+      row('answer', 'confirmed'),
+      { ...row('decoy', 'confirmed'), corrected: true },
+    ])
+    expect(s.answers).toMatchObject({ confirmed: 2, corrected: 1 })
+    expect(s.decoys).toMatchObject({ confirmed: 1, corrected: 1 })
+  })
 })
 
 describe('description at review time', () => {

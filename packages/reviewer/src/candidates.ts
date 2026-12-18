@@ -3,6 +3,7 @@
 // Plain TS: nothing here talks to a model.
 import { Option, Schema } from 'effect'
 import { Candidate } from './prompts'
+import type { PlainVerdict } from './prompts'
 
 const decodeCandidate = Schema.decodeUnknownOption(Candidate)
 
@@ -129,6 +130,29 @@ const clip = (text: string, max: number) => {
   }
   const word = head.lastIndexOf(' ')
   return `${head.slice(0, word > max / 2 ? word : max).trimEnd()} ...`
+}
+
+/** A trigger or explanation shorter than this says nothing a reader could act on. */
+const MIN_CORRECTED_CHARS = 12
+
+/**
+ * Which trigger a confirming verdict stands for. `stated`: the one in the claim, also for a
+ * verdict without the field. An object: another trigger, with the text to publish in place of
+ * the claim's, within the same bounds as a candidate. `unusable`: the verifier confirmed another
+ * trigger and did not describe it, so neither trigger may be published.
+ */
+export const correctedOf = (verdict: Pick<typeof PlainVerdict.Type, 'corrected'>) => {
+  const given = verdict.corrected
+  if (given === undefined || given === null) {
+    return 'stated' as const
+  }
+  const trigger = clip(given.trigger ?? '', CANDIDATE_LIMITS.trigger + CANDIDATE_LIMITS.consequence)
+  const explanation = clip(given.explanation ?? '', CANDIDATE_LIMITS.explanation)
+  if (trigger.length < MIN_CORRECTED_CHARS || explanation.length < MIN_CORRECTED_CHARS) {
+    return 'unusable' as const
+  }
+  // The suggestion was written for the other trigger. It stays only on an explicit yes.
+  return { trigger, explanation, suggestionFits: given.suggestionFits === true }
 }
 
 /** A candidate with every text field within `CANDIDATE_LIMITS`. Short candidates are unchanged. */

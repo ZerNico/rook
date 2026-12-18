@@ -19,6 +19,8 @@ export interface Plan {
   verifierTurns?: Array<Array<Call>>
   /** Sent with each verdict as `replacement`, malformed values included. */
   replacement?: Json
+  /** Sent with each verdict as `corrected`, malformed values included. */
+  corrected?: Json
   usage?: null
 }
 
@@ -49,6 +51,7 @@ export const planned = (plan: Plan): Script => {
           reason: `scripted ${v}`,
           evidence: [],
           ...(plan.replacement === undefined ? null : { replacement: plan.replacement }),
+          ...(plan.corrected === undefined ? null : { corrected: plan.corrected }),
         }),
         ...usage,
       }

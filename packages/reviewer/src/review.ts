@@ -52,7 +52,7 @@ import {
   replyLimit,
   tokensToBytes,
 } from './context'
-import { boundCandidate, looksCut, salvageCandidates } from './candidates'
+import { boundCandidate, correctedOf, looksCut, salvageCandidates } from './candidates'
 import { checkpointOf, wasReported } from './checkpoint'
 import { patchFor } from './git'
 import type { ReviewCheckpoint } from './checkpoint'
@@ -2449,18 +2449,35 @@ const inference = (
       } else {
         const { verdict: v, tight, stopped } = outcome.success
         label = VERDICT_LABEL[v.verdict]
-        if (v.verdict === 'confirmed' && v.reason.trim()) {
+        const fixed = correctedOf(v)
+        if (v.verdict === 'confirmed' && v.reason.trim() && fixed === 'unusable') {
+          // The verifier confirmed another trigger than the claim states and did not describe
+          // it. Neither trigger may be published, so this is no confirmation.
+          label = 'Not verified'
+          notVerified(
+            c,
+            'the check confirmed another trigger than the claim states without describing it',
+            'invalid-output',
+          )
+        } else if (v.verdict === 'confirmed' && v.reason.trim() && fixed !== 'unusable') {
           const evidence = yield* publishedEvidence(snap, reader, c.evidence, v.evidence)
           const replacement = yield* replacementAt(snap, reader, c.path, c.line, v.replacement)
+          // A finding only ever says what the verifier confirmed: the claim's own trigger and
+          // explanation, or the ones the verifier gave in their place. The title and place stay,
+          // so later passes still recognise the issue. The edit is the verifier's own.
+          const suggestion = fixed === 'stated' || fixed.suggestionFits ? c.suggestion?.trim() : ''
           findings.push({
             path: c.path,
             line: c.line,
             title: c.title.trim().slice(0, 200),
             severity: c.severity,
-            explanation: c.explanation.trim(),
-            failureScenario: `${c.trigger.trim()} ${c.consequence.trim()}`.trim(),
+            explanation: fixed === 'stated' ? c.explanation.trim() : fixed.explanation,
+            failureScenario:
+              fixed === 'stated'
+                ? `${c.trigger.trim()} ${c.consequence.trim()}`.trim()
+                : fixed.trigger,
             evidence: [...evidence, `Verification: ${v.reason.trim()}`],
-            ...(c.suggestion?.trim() ? { suggestion: c.suggestion.trim() } : null),
+            ...(suggestion ? { suggestion } : null),
             ...(replacement ? { replacement } : null),
           })
         } else if (v.verdict === 'confirmed') {
@@ -3306,6 +3323,8 @@ export interface ClaimAllowance {
 export interface ClaimVerdict {
   verdict: Verdict['verdict'] | 'skipped' | 'error'
   reason: string
+  /** A confirmation on another trigger than the claim states, which Rook would publish. */
+  corrected?: true
   /** Reported input tokens, plus `estimatedTokens` when a request reported no usage. */
   inputTokens: number
   /** Reported output tokens. */
@@ -3410,7 +3429,14 @@ export const verifyClaims = (
         out.push({ verdict: 'skipped', reason: outcome.success.reason, ...tokens })
       } else {
         const v = outcome.success.verdict
-        out.push({ verdict: v.verdict, reason: v.reason.trim().slice(0, 600), ...tokens })
+        const fixed = v.verdict === 'confirmed' ? correctedOf(v) : 'stated'
+        out.push({
+          // As in a review: a confirmation that names no usable trigger is not one.
+          verdict: fixed === 'unusable' ? 'insufficient' : v.verdict,
+          reason: v.reason.trim().slice(0, 600),
+          ...(fixed !== 'stated' && fixed !== 'unusable' ? { corrected: true as const } : null),
+          ...tokens,
+        })
       }
     }
     return out

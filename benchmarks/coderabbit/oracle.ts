@@ -97,6 +97,8 @@ export interface OracleRow {
   outputTokens: number
   /** Charged for requests that reported no usage. Part of `inputTokens`. */
   estimatedTokens?: number
+  /** Confirmed on another trigger than the claim states. Oracle claims state none. */
+  corrected?: true
 }
 
 const rate = (n: number, total: number) => (total ? Math.round((n / total) * 1000) / 1000 : null)
@@ -117,6 +119,8 @@ export function summarizeOracle(rows: ReadonlyArray<OracleRow>) {
       claims: all.length,
       notAnchorable: rows.filter((r) => r.kind === kind && r.verdict === 'not-anchorable').length,
       confirmed: count('confirmed'),
+      /** Of the confirmed ones, those the verifier confirmed on a trigger it gave itself. */
+      corrected: all.filter((r) => r.verdict === 'confirmed' && r.corrected === true).length,
       rejected: count('rejected'),
       insufficient: count('insufficient'),
       skipped: count('skipped'),
@@ -205,6 +209,7 @@ async function oracleCase(
       inputTokens: v?.inputTokens ?? 0,
       outputTokens: v?.outputTokens ?? 0,
       ...(v?.estimatedTokens ? { estimatedTokens: v.estimatedTokens } : null),
+      ...(v?.corrected ? { corrected: true as const } : null),
     }
   })
 }
