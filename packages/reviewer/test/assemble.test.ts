@@ -4,6 +4,7 @@ import {
   coverageOf,
   followUpSummary,
   selectCandidates,
+  similarTitles,
   summaryOf,
   walkthroughOf,
 } from '../src/assemble'
@@ -349,6 +350,7 @@ describe('selectCandidates', () => {
       { candidate: cand({ title: 'Bad', line: 9 }), invalid: 'anchor is not added' },
       { candidate: cand({ title: 'Leak!', line: 2, severity: 'minor' }), invalid: undefined },
       { candidate: cand({ title: 'leak', line: 3 }), invalid: undefined },
+      { candidate: cand({ title: 'Leak on close', line: 2 }), invalid: undefined },
       { candidate: cand({ title: 'Other', line: 2 }), invalid: undefined },
       { candidate: cand({ title: 'Old  issue', line: 4 }), invalid: undefined },
       { candidate: cand({ title: 'Bad', line: 9 }), invalid: undefined },
@@ -356,13 +358,31 @@ describe('selectCandidates', () => {
       { candidate: cand({ title: 'Nit', line: 6, severity: 'minor' }), invalid: undefined },
     ]
     const r = selectCandidates(screened, [{ path: 'a.ts', title: 'old issue' }], false)
-    expect(r.accepted.map((c) => c.title)).toEqual(['Crash', 'Bad', 'Leak!', 'Nit'])
+    // A second, different issue on the same line stays. So does the same title on another line.
+    expect(r.accepted.map((c) => c.title)).toEqual([
+      'Crash',
+      'leak',
+      'Other',
+      'Bad',
+      'Leak!',
+      'Nit',
+    ])
     expect(r.rejected).toEqual([
       { title: 'Bad', reason: 'Set aside because anchor is not added' },
-      { title: 'leak', reason: 'Duplicate of another possible issue' },
-      { title: 'Other', reason: 'Duplicate of another possible issue' },
+      { title: 'Leak on close', reason: 'Duplicate of another possible issue' },
       { title: 'Old  issue', reason: 'Already reported in an earlier review' },
     ])
+  })
+
+  it('treats titles as similar when they share at least half of their words', () => {
+    expect(similarTitles('Null result', 'null  RESULT!')).toBe(true)
+    expect(similarTitles('Null result crashes the caller', 'Caller crashes on a null result')).toBe(
+      true,
+    )
+    expect(
+      similarTitles('Lease can expire during a retry', 'Email change replays the invoice'),
+    ).toBe(false)
+    expect(similarTitles('Null user crashes greeting', 'Session leaks after logout')).toBe(false)
   })
 
   it('keeps an earlier-review title on another path and drops minors when chill', () => {

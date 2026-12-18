@@ -25,6 +25,7 @@ import {
   fileProgress,
   followUpSummary,
   plural,
+  sameCandidate,
   selectCandidates,
   sentence,
   summaryOf,
@@ -629,30 +630,21 @@ export const structured = <A>(
     )
   })
 
-/** The same candidate restated in a later answer: same anchor, or same path and title. */
-const candidateKeys = (c: Candidate) => [
-  `${c.path}\0${c.line}`,
-  `${c.path}\0${c.title
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, ' ')
-    .trim()}`,
-]
-
 /**
  * Two answers of one conversation: later text wins, earlier candidates are kept and a restated
- * one is counted once, so it cannot inflate the verification reserve.
+ * one (same anchor and a similar title) is counted once, so it cannot inflate the verification
+ * reserve. A second, different defect on the same line is kept.
  */
 const mergeAnswers = (earlier: Investigation | undefined, later: Investigation): Investigation => {
   if (!earlier) {
     return later
   }
-  const seen = new Set(earlier.candidates.flatMap(candidateKeys))
+  const kept = [...earlier.candidates]
   const added = later.candidates.filter((c) => {
-    const keys = candidateKeys(c)
-    if (keys.some((k) => seen.has(k))) {
+    if (kept.some((k) => sameCandidate(k, c))) {
       return false
     }
-    keys.forEach((k) => seen.add(k))
+    kept.push(c)
     return true
   })
   return {

@@ -71,10 +71,11 @@ export const scenarios: Array<Scenario> = [
   },
   {
     name: 'duplicate-claims',
-    purpose: 'Two claims on the same anchor produce one finding and one counted duplicate.',
+    purpose:
+      'Two claims on the same anchor with similar titles produce one finding and one counted duplicate.',
     caseName: 'null-lookup/regression',
     script: fixed(
-      [candidate(SRC, 10, 'Null result'), candidate(SRC, 10, 'Same place, other wording')],
+      [candidate(SRC, 10, 'Null result'), candidate(SRC, 10, 'Null result, other wording')],
       'confirmed',
     ),
     expect: { ok: true, found: 1, missed: 0, falsePositives: 0, duplicates: 1, complete: true },

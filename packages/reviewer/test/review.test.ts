@@ -114,7 +114,7 @@ describe('review', () => {
           ],
           candidates: [
             candidate(),
-            candidate({ title: 'Same issue again' }),
+            candidate({ title: 'findUser can return null again' }),
             candidate({ title: 'Context line anchor', line: 11 }),
             candidate({ title: 'Unchanged file', path: 'src/greeting.ts', line: 4 }),
             candidate({
@@ -133,7 +133,7 @@ describe('review', () => {
     expect(result.findings).toHaveLength(1)
     expect(result.findings[0]).toMatchObject({ path: 'src/users.ts', line: 10, severity: 'major' })
     const reasons = Object.fromEntries(result.rejected.map((r) => [r.title, r.reason]))
-    expect(reasons['Same issue again']).toMatch(/Duplicate/)
+    expect(reasons['findUser can return null again']).toMatch(/Duplicate/)
     expect(reasons['Context line anchor']).toMatch(/not an added line/)
     expect(reasons['Unchanged file']).toMatch(/not one of the reviewed changed files/)
     expect(reasons['Ghost evidence']).toMatch(/could not be read/)

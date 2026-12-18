@@ -83,10 +83,37 @@ const normalizeTitle = (t: string) =>
 
 const titleKey = (path: string, title: string) => `${path}\0${normalizeTitle(title)}`
 
+const words = (title: string) =>
+  new Set(
+    normalizeTitle(title)
+      .split(' ')
+      .filter((w) => w.length > 2),
+  )
+
+/**
+ * Whether two titles name the same issue: equal after normalizing, or sharing at least half of
+ * their words. Two different defects on one line keep their own titles and both stay.
+ */
+export const similarTitles = (a: string, b: string) => {
+  if (normalizeTitle(a) === normalizeTitle(b)) {
+    return true
+  }
+  const x = words(a)
+  const y = words(b)
+  const shared = [...x].filter((w) => y.has(w)).length
+  return shared > 0 && shared * 2 >= Math.max(x.size, y.size)
+}
+
+/** The same candidate restated: same anchor and a similar title. */
+export const sameCandidate = (
+  a: { path: string; line: number; title: string },
+  b: { path: string; line: number; title: string },
+) => a.path === b.path && a.line === b.line && similarTitles(a.title, b.title)
+
 /**
  * Accepted candidates in stable severity order, and rejections in pool order. Checks apply in
- * order: invalid, duplicate of an accepted candidate (same path and title, or same anchor),
- * reported in an earlier review, minor under the chill profile. Paths are already normalized.
+ * order: invalid, duplicate of an accepted candidate (same anchor and a similar title), reported
+ * in an earlier review, minor under the chill profile. Paths are already normalized.
  */
 export const selectCandidates = (
   screened: ReadonlyArray<{ candidate: Candidate; invalid: string | undefined }>,
@@ -95,22 +122,18 @@ export const selectCandidates = (
 ) => {
   const rejected: ReviewResult['rejected'] = []
   const accepted: Array<Candidate> = []
-  const seen = new Set<string>()
   const earlier = new Set(previous.map((f) => titleKey(f.path, f.title)))
   for (const { candidate: c, invalid } of screened) {
     const key = titleKey(c.path, c.title)
-    const anchor = `${c.path}:${c.line}`
     if (invalid) {
       rejected.push({ title: c.title, reason: `Set aside because ${invalid}` })
-    } else if (seen.has(key) || seen.has(anchor)) {
+    } else if (accepted.some((a) => sameCandidate(a, c))) {
       rejected.push({ title: c.title, reason: 'Duplicate of another possible issue' })
     } else if (earlier.has(key)) {
       rejected.push({ title: c.title, reason: 'Already reported in an earlier review' })
     } else if (chill && c.severity === 'minor') {
       rejected.push({ title: c.title, reason: 'Minor issue left out by the chill review profile' })
     } else {
-      seen.add(key)
-      seen.add(anchor)
       accepted.push(c)
     }
   }

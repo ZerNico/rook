@@ -57,7 +57,7 @@ export const INVESTIGATION_SHARE = 0.65
 /** Upper bound on what is held back for verification, as a share of each hard limit. */
 export const VERIFICATION_SHARE = 0.35
 /** Candidates verification is planned for before any are known. */
-export const EXPECTED_CANDIDATES = 2
+export const EXPECTED_CANDIDATES = 5
 /** One bounded tool round plus a verdict. */
 export const VERIFY_REQUESTS = 2
 export const VERIFY_TOOL_CALLS = 3

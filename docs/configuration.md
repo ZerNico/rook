@@ -66,7 +66,7 @@ Each limit applies to one pass, including retries and verification within that p
 | `maxRequests` | `ROOK_REVIEW_MAX_REQUESTS` | 1 to 240 | 60 to 240 requests |
 | `maxToolCalls` | `ROOK_REVIEW_MAX_TOOL_CALLS` | 1 to 400 | 80 to 400 calls |
 | `maxTokens` | `ROOK_REVIEW_MAX_TOKENS` | 1000 to 4000000 | 600,000 to 4,000,000 tokens |
-| `maxFindings` | `ROOK_REVIEW_MAX_FINDINGS` | 1 to 20 | 10 findings |
+| `maxFindings` | `ROOK_REVIEW_MAX_FINDINGS` | 1 to 30 | 15 findings |
 | `maxFiles` | `ROOK_REVIEW_MAX_FILES` | 1 to 500 | 400 files |
 
 Only untouched adaptive values [scale with the change](large-reviews.md#adaptive-scheduling), including on automatic reviews. Settings shows the ceilings. Select **Custom** to set a fixed value. To clear a saved override, select **Automatic** for an adaptive limit or **Default** for a fixed one, then **Save changes**. Repository policy and any remaining series limits can reduce the allowance.

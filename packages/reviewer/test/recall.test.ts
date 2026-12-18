@@ -2,7 +2,10 @@
 // asked for, how much it may propose and verify, and what the verifier sees.
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatRequest } from '../../../evals/scripted-provider'
+import { limitRanges } from '@rook/core'
 import { reviewWith, runEffect, verifyClaims } from '../src/index'
+import { defaultBudget } from '../src/policy'
+import { EXPECTED_CANDIDATES } from '../src/schedule'
 import {
   ASSESS_PART,
   ASSESSMENT_RULE,
@@ -190,5 +193,74 @@ describe('investigator framing', () => {
     for (const req of structured) {
       expect(propertiesOf(req)[0]).toBe('candidates')
     }
+  })
+})
+
+describe('capacity', () => {
+  it('plans and verifies more candidates by default', () => {
+    expect(defaultBudget.maxVerifications).toBe(20)
+    expect(defaultBudget.maxFindings).toBe(15)
+    expect(EXPECTED_CANDIDATES).toBe(5)
+    expect(limitRanges.maxFindings).toEqual([1, 30])
+  })
+
+  it('verifies eight candidates and keeps two different issues on one line', async () => {
+    // Eight added lines, each with its own issue, and a second issue on the first line.
+    const head = Array.from({ length: 8 }, (_, i) => `export const v${i} = compute(${i})`).join(
+      '\n',
+    )
+    const repo = makeRepo({
+      base: { 'src/values.ts': 'export const v = 1\n' },
+      changes: [{ 'src/values.ts': `${head}\n` }],
+    })
+    const issues = [
+      ...Array.from({ length: 8 }, (_, i) =>
+        candidate({
+          path: 'src/values.ts',
+          line: i + 1,
+          title: `Issue number ${i} breaks value ${i}`,
+          evidence: [`src/values.ts:${i + 1} computes v${i}`],
+        }),
+      ),
+      candidate({
+        path: 'src/values.ts',
+        line: 1,
+        title: 'Overflow when compute receives a negative index',
+        evidence: ['src/values.ts:1 computes v0'],
+      }),
+      // The same issue restated on the same line is still a duplicate.
+      candidate({
+        path: 'src/values.ts',
+        line: 1,
+        title: 'Issue number 0 breaks value 0 again',
+        evidence: ['src/values.ts:1 computes v0'],
+      }),
+    ]
+    const provider = await startScriptedProvider(
+      planned({ final: { summary: 'Values.', walkthrough: [], candidates: issues } }),
+    )
+    cleanup.push(() => provider.close(), repo.cleanup)
+    const result = await runEffect(
+      reviewWith({
+        cwd: repo.dir,
+        base: 'main',
+        head: 'feature',
+        model: { baseUrl: provider.baseUrl, model: 'scripted' },
+      }),
+    )
+    expect(result.findings).toHaveLength(9)
+    expect(
+      result.findings
+        .filter((f) => f.line === 1)
+        .map((f) => f.title)
+        .sort(),
+    ).toEqual(['Issue number 0 breaks value 0', 'Overflow when compute receives a negative index'])
+    expect(result.rejected).toEqual([
+      {
+        title: 'Issue number 0 breaks value 0 again',
+        reason: 'Duplicate of another possible issue',
+      },
+    ])
+    expect(result.complete).toBe(true)
   })
 })

@@ -11,6 +11,7 @@ import {
   FINAL_OUTPUT,
   INITIAL_GROWTH,
   INVESTIGATION_SHARE,
+  EXPECTED_CANDIDATES,
   ROUND_OUTPUT,
   affordablePrompt,
   sizePass,
@@ -490,13 +491,14 @@ describe('size-aware defaults', () => {
   })
   it('reclaims spare investigation room without stealing existing verification reserves', () => {
     const limits = { ...defaultBudget, ...standardPass }
-    const initial = investigationCeiling(limits, 0, 50_000)
+    const initial = investigationCeiling(limits, 0, 20_000)
     const hard = hardCeiling(limits, 0)
-    const available = adaptivePool(initial, hard, limits, 0, 50_000)
+    const available = adaptivePool(initial, hard, limits, 0, 20_000)
     expect(available.tokens).toBeGreaterThan(initial.tokens)
-    expect(available.deadline).toBeGreaterThan(initial.deadline)
-    const protectedPool = adaptivePool(initial, hard, limits, 5, 50_000)
-    const reserve = verificationReserve(limits, 5, 50_000)
+    // Five expected candidates already hold the whole verification share of the clock.
+    expect(available.deadline).toBe(initial.deadline)
+    const protectedPool = adaptivePool(initial, hard, limits, 5, 20_000)
+    const reserve = verificationReserve(limits, 10, 20_000)
     expect(protectedPool.tokens + reserve.tokens).toBeLessThanOrEqual(hard.tokens)
     expect(protectedPool.deadline + reserve.ms).toBeLessThanOrEqual(hard.deadline)
   })
@@ -514,17 +516,20 @@ describe('size-aware defaults', () => {
     const initial = investigationCeiling(limits, 0, 50_000)
     const hard = hardCeiling(limits, 0)
     expect(initial.requests).toBe(65)
+    // The measured rate expects 4 more, the floor holds EXPECTED_CANDIDATES.
     const late = lateCandidates(3, 34, 43)
-    expect(late).toBe(4)
+    expect(late).toBe(EXPECTED_CANDIDATES)
     const pool = adaptivePool(initial, hard, limits, 3, 50_000, late)
     const reserve = verificationReserve(limits, 3 + late, 50_000)
-    expect(pool.requests).toBe(Math.floor(100 * ADAPTIVE_SHARE))
+    expect(pool.requests).toBe(Math.min(Math.floor(100 * ADAPTIVE_SHARE), 100 - reserve.requests))
+    expect(pool.requests).toBeGreaterThan(initial.requests)
     expect(pool.requests + reserve.requests).toBeLessThanOrEqual(hard.requests)
     expect(pool.toolCalls).toBeGreaterThan(initial.toolCalls)
     expect(pool.toolCalls + reserve.toolCalls).toBeLessThanOrEqual(hard.toolCalls)
     expect(pool.tokens + reserve.tokens).toBeLessThanOrEqual(hard.tokens)
     // A quiet start still holds the expected reserve; a high measured rate holds more.
-    expect(lateCandidates(0, 10, 60)).toBe(2)
+    expect(lateCandidates(0, 10, 60)).toBe(EXPECTED_CANDIDATES)
+    expect(lateCandidates(4, 2, 8)).toBe(16)
     const small = { ...limits, maxRequests: 20, maxToolCalls: 40 }
     const smallHard = hardCeiling(small, 0)
     const smallInitial = investigationCeiling(small, 0, 50_000)

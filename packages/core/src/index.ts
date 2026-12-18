@@ -72,7 +72,7 @@ export const limitRanges = {
   wallSeconds: [10, 3600],
   maxRequests: [1, 240],
   maxToolCalls: [1, 400],
-  maxFindings: [1, 20],
+  maxFindings: [1, 30],
   maxFiles: [1, 500],
   maxTokens: [1000, 4_000_000],
 } as const satisfies Record<keyof ReviewLimits, readonly [number, number]>
