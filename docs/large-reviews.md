@@ -20,7 +20,7 @@ Rook skips only the uninterrupted stretch of checked lines at the start of each 
 
 The worker stores a compact range/offset cursor with the result in SQLite, not chat history. Production restart recovery can retry an interrupted pass. Rook does not checkpoint every request. Legacy runs have no cursor. Duplicate requests cannot queue parallel continuations of the same pass. When a later pass runs out of tool rounds without completing any more changes, the last valid checkpoint remains available for an explicit retry. A failed or stalled attempt never schedules a paid retry.
 
-On continuations and large first passes the planner also accounts for the reply limit. With 4,096 output tokens it targets at most 16 file entries and roughly 24,576 tokens of diff per group. It plans up to two batches of reads before an explicit assessment, or one when a second would crowd out the answer. A single remaining file that fits as a whole plans up to six batches. A valid assessment may still leave entries unchecked. No credit is granted for those entries.
+On continuations and large first passes the planner also accounts for the reply limit. With 4,096 output tokens it targets at most 16 file entries and roughly 24,576 tokens of diff per group. It plans up to two batches of reads before an explicit assessment, or one when a second would crowd out the answer. A group with at least 60 added lines of logic, not counting docs, tests, data and lock files, plans three batches instead. Its share of the budget still limits how many of them run. A single remaining file that fits as a whole plans up to six batches. A valid assessment may still leave entries unchecked. No credit is granted for those entries.
 
 ### Rounds past the plan
 

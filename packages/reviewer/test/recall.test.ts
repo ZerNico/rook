@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatRequest } from '../../../evals/scripted-provider'
 import { limitRanges } from '@rook/core'
 import { reviewWith, runEffect, verifyClaims } from '../src/index'
+import { newLogicLines, SUBSTANTIAL_LOGIC } from '../src/assemble'
 import { defaultBudget } from '../src/policy'
 import { EXPECTED_CANDIDATES } from '../src/schedule'
 import {
@@ -17,7 +18,7 @@ import {
   budgetSection,
   roundsNote,
 } from '../src/prompts'
-import { candidate, makeRepo, planned, startScriptedProvider, textOf } from './helpers'
+import { candidate, entriesOf, makeRepo, planned, startScriptedProvider, textOf } from './helpers'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -262,5 +263,94 @@ describe('capacity', () => {
       },
     ])
     expect(result.complete).toBe(true)
+  })
+})
+
+const diffOf = (path: string, added: number) => ({
+  path,
+  status: 'modified' as const,
+  added: new Set<number>(),
+  bytes: 0,
+  hunks: [
+    {
+      header: '@@',
+      lines: [
+        ...Array.from({ length: added }, (_, i) => ({ kind: 'add' as const, text: `x${i}` })),
+        { kind: 'add' as const, text: '   ' },
+        { kind: 'del' as const, text: 'old' },
+      ],
+    },
+  ],
+})
+
+const source = (i: number) =>
+  Array.from({ length: 97 }, (_, j) => `export const v${j} = compute(${i}, ${j})`).join('\n')
+const text = (i: number) =>
+  Array.from({ length: 97 }, (_, j) => `Line ${j} of note ${i} explains the setting.`).join('\n')
+
+describe('reading rounds', () => {
+  it('counts added lines of logic outside docs, tests, data and lock files', () => {
+    expect(newLogicLines([diffOf('src/a.ts', 30), diffOf('lib/b.go', 31)])).toBe(61)
+    expect(
+      newLogicLines([
+        diffOf('docs/guide.md', 90),
+        diffOf('src/a.test.ts', 90),
+        diffOf('tests/test_a.py', 90),
+        diffOf('pnpm-lock.yaml', 90),
+        diffOf('config/app.json', 90),
+      ]),
+    ).toBe(0)
+    expect(SUBSTANTIAL_LOGIC).toBe(60)
+  })
+
+  it('plans three read rounds for groups with new logic and fewer for mechanical ones', async () => {
+    const repo = makeRepo({
+      base: { 'README.md': 'x\n' },
+      changes: [
+        Object.fromEntries([
+          ...Array.from({ length: 80 }, (_, i) => [
+            `src/area${i % 4}/mod_${i}.ts`,
+            `${source(i)}\n`,
+          ]),
+          ...Array.from({ length: 80 }, (_, i) => [
+            `notes/part${i % 4}/note_${i}.md`,
+            `${text(i)}\n`,
+          ]),
+        ]),
+      ],
+    })
+    const requests: Array<ChatRequest> = []
+    const script = planned({})
+    const provider = await startScriptedProvider((req) => {
+      requests.push(req)
+      return script(req)
+    })
+    cleanup.push(() => provider.close(), repo.cleanup)
+    await runEffect(
+      reviewWith({
+        cwd: repo.dir,
+        base: 'main',
+        head: 'feature',
+        model: { baseUrl: provider.baseUrl, model: 'scripted', contextWindowTokens: 1_000_000 },
+      }),
+    )
+    const code: Array<number> = []
+    const notes: Array<number> = []
+    for (const req of requests) {
+      const first = textOf(req.messages.find((m) => m.role === 'user') ?? { role: 'user' })
+      const rounds = /At most (\d+) tool round/.exec(first)
+      const paths = entriesOf(req).map(([, path]) => path)
+      if (rounds && req.messages.length === 2 && paths.length > 0) {
+        if (paths.every((p) => p.endsWith('.ts'))) {
+          code.push(Number(rounds[1]))
+        } else if (paths.every((p) => p.endsWith('.md'))) {
+          notes.push(Number(rounds[1]))
+        }
+      }
+    }
+    expect(code.length).toBeGreaterThan(0)
+    expect(notes.length).toBeGreaterThan(0)
+    expect(Math.max(...code)).toBe(3)
+    expect(Math.max(...notes)).toBeLessThanOrEqual(2)
   })
 })

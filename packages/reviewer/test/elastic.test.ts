@@ -164,14 +164,21 @@ describe('rounds past the plan', () => {
         .flatMap((m) => m.tool_calls ?? [])
         .filter((c) => c.function.arguments.includes(slow))
       expect(new Set(slowReads.map((c) => c.function.arguments)).size).toBe(reads)
-      // Its group was planned with an explicit assessment and was granted rounds past the plan.
+      // Its group has a lot of new logic, so it was planned with three read rounds and an
+      // explicit assessment. Reads past those three come from rounds granted past the plan.
       const assessments = provider.requests.filter(
         (r) => wantsAssessment(r) && entriesOf(r).some(([, path]) => path === slow),
       )
-      expect(assessments.length).toBeGreaterThan(1)
-      expect(
-        assessments.some((r) => r.messages.some((m) => textOf(m).includes('more tool round'))),
-      ).toBe(true)
+      const extended = assessments.some((r) =>
+        r.messages.some((m) => textOf(m).includes('more tool round')),
+      )
+      if (reads > 3) {
+        expect(assessments.length).toBeGreaterThan(1)
+        expect(extended).toBe(true)
+      } else {
+        expect(assessments).toHaveLength(1)
+        expect(extended).toBe(false)
+      }
       // It did not need a second conversation.
       expect(
         provider.requests.some((r) =>

@@ -19,11 +19,13 @@ import { AiError, Chat } from 'effect/ai'
 import type { LanguageModel, Response } from 'effect/ai'
 import {
   STOP_TEXT,
+  SUBSTANTIAL_LOGIC,
   changedLinesOf,
   completion,
   coverageOf,
   fileProgress,
   followUpSummary,
+  newLogicLines,
   plural,
   sameCandidate,
   selectCandidates,
@@ -1406,7 +1408,10 @@ const inference = (
       // A single remaining file no longer competes with other groups. It may
       // have been deferred specifically because two batches were insufficient.
       const focusedTail = options.resume && part.whole && part.files.length === 1
-      let batchLimit = focusedTail ? 6 : tightInventory ? 2 : 1
+      // A group with a lot of new logic needs more reads to walk it than a small or mechanical
+      // one. Its rounds still come out of its share of the pool, never out of the reserves.
+      const substantial = !part.whole && newLogicLines(part.files) >= SUBSTANTIAL_LOGIC
+      let batchLimit = focusedTail ? 6 : tightInventory ? (substantial ? 3 : 2) : 1
       if (multi) {
         // If every completed group finished cleanly, use otherwise stranded slots
         // for the next group. Never spend the reserve of an existing candidate.
@@ -1525,7 +1530,7 @@ const inference = (
           fairTokens < 2 * minimum.round + minimum.final + 2 * e.growth
         if (!part.whole && maxTurns > 0 && singleBatch) {
           assessmentFiles = part.files.length
-          batchLimit = 1
+          batchLimit = substantial ? 3 : 1
         }
         const costs = assessmentFiles ? costsOf(e, promptTokens, assessmentTokens) : minimum
         ceiling = lower(

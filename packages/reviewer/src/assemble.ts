@@ -73,6 +73,27 @@ export function fileProgress(files: ReadonlyArray<FileDiff>) {
   }
 }
 
+/** Paths whose changes are mostly text, data, tests or generated output rather than logic. */
+const MECHANICAL =
+  /(?:^|\/)(?:docs?|tests?|__tests__|spec|fixtures?|testdata|vendor|generated)\/|\.(?:md|mdx|rst|txt|json|jsonc|lock|snap|svg|csv|ya?ml|toml|ini|xml|html?)$|(?:^|[./_-])(?:test|spec)\.[a-z]+$|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.sum|Cargo\.lock)$/i
+
+/** Added lines of logic in a group: non-blank added lines outside mechanical paths. */
+export const newLogicLines = (files: ReadonlyArray<FileDiff>) =>
+  files.reduce(
+    (n, f) =>
+      MECHANICAL.test(f.path)
+        ? n
+        : n +
+          f.hunks.reduce(
+            (m, h) => m + h.lines.filter((l) => l.kind === 'add' && l.text.trim() !== '').length,
+            0,
+          ),
+    0,
+  )
+
+/** A group with at least this many added lines of logic plans three read rounds, not one or two. */
+export const SUBSTANTIAL_LOGIC = 60
+
 const SEVERITY_RANK = { critical: 0, major: 1, minor: 2 } as const
 
 const normalizeTitle = (t: string) =>
