@@ -75,18 +75,36 @@ export const salvageCandidates = (text: string): Array<Candidate> => {
   return out
 }
 
-/** Whether an answer ends before its JSON does: empty, or cut inside a value. */
+/**
+ * Whether an answer ends before its JSON does: empty, inside a string, or with an object or array
+ * still open. That is what a reply looks like when it ran into the length limit. An answer that
+ * closes everything it opened and still does not parse, such as one with a trailing comma, has a
+ * syntax error. It needs a format repair, not more room.
+ */
 export const looksCut = (text: string) => {
-  const t = text.trim()
+  const t = text.trim().replace(/^```(?:json)?\s*/i, '')
   if (t === '') {
     return true
   }
-  try {
-    JSON.parse(t.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
-    return false
-  } catch {
-    return true
+  let depth = 0
+  let quoted = false
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i]
+    if (quoted) {
+      if (ch === '\\') {
+        i++
+      } else if (ch === '"') {
+        quoted = false
+      }
+    } else if (ch === '"') {
+      quoted = true
+    } else if (ch === '{' || ch === '[') {
+      depth++
+    } else if (ch === '}' || ch === ']') {
+      depth--
+    }
   }
+  return quoted || depth > 0
 }
 
 /** Longest text each field may carry on to verification and into a finding, in characters. */

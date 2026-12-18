@@ -87,6 +87,15 @@ describe('salvaging a cut answer', () => {
     expect(looksCut('{"candidates":[{"path":"a')).toBe(true)
     expect(looksCut('{"candidates":"none"}')).toBe(false)
     expect(looksCut('```json\n{"candidates":[]}\n```')).toBe(false)
+    // A syntax error in an answer that ends where its JSON ends is not a cut.
+    expect(looksCut('{"candidates":[],}')).toBe(false)
+    expect(looksCut('{"candidates":[{"path":"a"},],"summary":"x"}')).toBe(false)
+    expect(looksCut('{"summary": "x" "notes": []}')).toBe(false)
+    expect(looksCut('The change looks fine to me.')).toBe(false)
+    // Cut between two values, inside an escape, or before a fence closes.
+    expect(looksCut('{"candidates":[],"summary":"x"')).toBe(true)
+    expect(looksCut('{"summary":"a \\')).toBe(true)
+    expect(looksCut('```json\n{"candidates":[')).toBe(true)
   })
 })
 
@@ -467,6 +476,52 @@ describe('a cut or invalid final answer', () => {
 
 const followUps = (requests: ReadonlyArray<ChatRequest>) =>
   requests.filter((r) => lastUser(r).includes('yours is full'))
+
+/** A complete answer that does not parse: a comma before the closing brace. */
+const trailingComma = (candidates: ReadonlyArray<Issue>) => `${answer(candidates).slice(0, -1)},}`
+
+describe('a complete answer with a syntax error', () => {
+  it('gets one format repair at the same limit, not a larger limit or smaller groups', async () => {
+    const verdicts = planned({})
+    let finals = 0
+    const { provider, result, progress, stops } = await run(
+      (req, i) => {
+        if (isVerifier(req) || !req.response_format) {
+          return verdicts(req, i)
+        }
+        return { content: finals++ === 0 ? trailingComma([issue(0)]) : answer([issue(0)]) }
+      },
+      {},
+      largeRepo(),
+    )
+    expect(new Set(provider.requests.map((r) => r.max_tokens))).toEqual(new Set([4096]))
+    expect(progress.filter((m) => /cut at its length limit|Split group/.test(m))).toEqual([])
+    expect(provider.requests.filter((r) => !isVerifier(r))).toHaveLength(3)
+    expect(result.findings.map((f) => f.line)).toEqual([1])
+    expect(result.complete).toBe(true)
+    expect(stops).toEqual([])
+  })
+
+  it('stays a format problem when the repair has the same error', async () => {
+    const later = planned({ final: { summary: 'Values.', walkthrough: [], candidates: [] } })
+    let finals = 0
+    const { provider, progress, stops } = await run(
+      (req, i) => {
+        if (isVerifier(req) || !req.response_format) {
+          return later(req, i)
+        }
+        // Two answers with a trailing comma, then the second look answers properly.
+        return finals++ < 2 ? { content: trailingComma([]) } : later(req, i)
+      },
+      {},
+      largeRepo(),
+    )
+    expect(new Set(provider.requests.map((r) => r.max_tokens))).toEqual(new Set([4096]))
+    expect(progress.filter((m) => /cut at its length limit|Split group/.test(m))).toEqual([])
+    expect(stops).toContain('investigation:invalid-output')
+    expect(provider.requests.length).toBeLessThanOrEqual(6)
+  })
+})
 
 describe('a full answer', () => {
   it('gets one follow-up for the candidates it had no room for', async () => {
