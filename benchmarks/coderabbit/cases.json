@@ -1,0 +1,2295 @@
+{
+  "version": 1,
+  "collected": "2026-12-17",
+  "cases": [
+    {
+      "id": "proxmox-csi-701",
+      "repo": "sergelogvinov/proxmox-csi-plugin",
+      "pr": 701,
+      "title": "refactor: move pvc rebind into its own module",
+      "language": "Go",
+      "license": "Apache-2.0",
+      "base": "4d7ff322a96bc2699efb5747cb90d5bb0cacef6e",
+      "head": "0f87d3edcd9fd750eb3440e19d3df58779736d3a",
+      "changedFiles": 10,
+      "additions": 1711,
+      "deletions": 416,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4719359940",
+          "path": "cmd/pvecsictl/migrate.go",
+          "start": 189,
+          "end": 189,
+          "category": "error-handling",
+          "issue": "When abort fails to reserve the volume, recovery output omits the volume steps, so a recreated claim can never bind",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359940"
+        },
+        {
+          "id": "4719359946",
+          "path": "cmd/pvecsictl/migrate.go",
+          "start": 194,
+          "end": 195,
+          "category": "error-handling",
+          "issue": "The command still exits with an error after the deferred commit retry succeeds",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359946"
+        },
+        {
+          "id": "4719359952",
+          "path": "cmd/pvecsictl/migrate.go",
+          "start": 204,
+          "end": 204,
+          "category": "error-handling",
+          "issue": "If both post-move commit attempts fail, no destination manifests are printed even though the disk already moved",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359952"
+        },
+        {
+          "id": "4719359963",
+          "path": "cmd/pvecsictl/migrate.go",
+          "start": 449,
+          "end": 449,
+          "category": "logic",
+          "issue": "Recovery only checks the new finalizer name and misreports a claim still held by the legacy finalizer",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359963"
+        },
+        {
+          "id": "4719360029",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 434,
+          "end": 434,
+          "category": "data-integrity",
+          "issue": "A pending claim that already names the volume is taken as proof of a retried commit, so an unrelated claim can be accepted",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360029"
+        },
+        {
+          "id": "4719360036",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 529,
+          "end": 529,
+          "category": "concurrency",
+          "issue": "The volume is deleted without a version precondition, so a concurrent policy change to Delete can destroy the disk",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360036"
+        },
+        {
+          "id": "4719360047",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 572,
+          "end": 572,
+          "category": "concurrency",
+          "issue": "Reservation and policy restore patch the volume by name without checking it is still the retained object",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360047"
+        },
+        {
+          "id": "4719360054",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 623,
+          "end": 623,
+          "category": "logic",
+          "issue": "A replacement volume with the old name is accepted without checking it is reserved for the intended claim",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360054"
+        },
+        {
+          "id": "4719360059",
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "start": 696,
+          "end": 696,
+          "category": "data-integrity",
+          "issue": "Abort recreates a claim from its status size and silently cancels a pending storage expansion",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360059"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4719359971",
+          "path": "docs/pvecsictl.md",
+          "line": 198,
+          "reason": "Documentation wording only",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359971"
+        },
+        {
+          "id": "4719360001",
+          "path": "GLOSSARY.md",
+          "line": 12,
+          "reason": "Glossary wording only",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360001"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "cmd/pvecsictl/migrate.go",
+          "line": 159,
+          "severity": "major",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359928"
+        },
+        {
+          "path": "docs/pvecsictl.md",
+          "line": 202,
+          "severity": "minor",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359995"
+        },
+        {
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "line": 149,
+          "severity": "major",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360009"
+        },
+        {
+          "path": "pkg/tools/kubernetes/rebind/rebind.go",
+          "line": 180,
+          "severity": "minor",
+          "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360018"
+        }
+      ]
+    },
+    {
+      "id": "ragflow-22493",
+      "repo": "infiniflow/ragflow",
+      "pr": 22493,
+      "title": "Batch per-request document and permission lookups in handlers",
+      "language": "Go",
+      "license": "Apache-2.0",
+      "base": "92e93c40deeb9f77e72321a582155802ef61808b",
+      "head": "633f94cc01c8f1672fe7057280261243f27f00e3",
+      "changedFiles": 8,
+      "additions": 801,
+      "deletions": 20,
+      "heldOut": true,
+      "answers": [
+        {
+          "id": "4613880160",
+          "path": "internal/handler/dataset.go",
+          "start": 1023,
+          "end": 1023,
+          "category": "error-handling",
+          "issue": "Batch loading changes which error is returned when several datasets fail, no longer the first in request order",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880160"
+        },
+        {
+          "id": "4613880169",
+          "path": "internal/handler/dataset.go",
+          "start": 1036,
+          "end": 1036,
+          "category": "security",
+          "issue": "Only the first dataset omitted by the permission filter is rechecked, so others can be read without access",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880169"
+        },
+        {
+          "id": "4613880230",
+          "path": "internal/service/document/document_metadata.go",
+          "start": 155,
+          "end": 157,
+          "category": "error-handling",
+          "issue": "One transient metadata lookup failure blanks the metadata of every document in the batch because the error is discarded",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880230"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4613880142",
+          "path": "internal/handler/dataset_permission_batch_test.go",
+          "line": 60,
+          "reason": "Test assertion strength only",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880142"
+        },
+        {
+          "id": "4613880152",
+          "path": "internal/handler/dataset_permission_batch_test.go",
+          "line": 79,
+          "reason": "Test fixture only",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880152"
+        },
+        {
+          "id": "4613880180",
+          "path": "internal/handler/document_metadata_batch_test.go",
+          "line": 144,
+          "reason": "Test assertion strength only",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880180"
+        },
+        {
+          "id": "4613880186",
+          "path": "internal/handler/mcp_retrieval_batch_test.go",
+          "line": 320,
+          "reason": "Benchmark memory in a test file only",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880186"
+        },
+        {
+          "id": "4613880194",
+          "path": "internal/handler/mcp_retrieval.go",
+          "line": 162,
+          "reason": "Duplicate lookups are a performance issue, not a correctness defect",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880194"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "internal/handler/mcp_retrieval.go",
+          "line": 171,
+          "severity": "minor",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880206"
+        },
+        {
+          "path": "internal/service/document/document_metadata.go",
+          "line": 155,
+          "severity": "minor",
+          "link": "https://github.com/infiniflow/ragflow/pull/22493#discussion_r4613880214"
+        }
+      ]
+    },
+    {
+      "id": "meshery-24666",
+      "repo": "meshery/meshery",
+      "pr": 24666,
+      "title": "feat(mesheryctl): add system signup command for Layer5 Cloud account sign-up",
+      "language": "Go",
+      "license": "Apache-2.0",
+      "base": "fc3a06b3b93948b09107474ae7f7e27d705c3125",
+      "head": "a3aabb6f0b46e880ff333f29bcd74b9160769611",
+      "changedFiles": 16,
+      "additions": 3189,
+      "deletions": 21,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4732528485",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "start": 326,
+          "end": 326,
+          "category": "error-handling",
+          "issue": "An accepted create response with an undecodable body skips the advice to check the verification email",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528485"
+        },
+        {
+          "id": "4732528489",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "start": 369,
+          "end": 370,
+          "category": "logic",
+          "issue": "A long Retry-After value is clamped, so the client polls before the server allows it",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528489"
+        },
+        {
+          "id": "4732528491",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "start": 688,
+          "end": 689,
+          "category": "logic",
+          "issue": "When the user keeps waiting after an accepted code, the accepted request is dropped and a different code can be sent later",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528491"
+        },
+        {
+          "id": "4732528494",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "start": 779,
+          "end": 780,
+          "category": "logic",
+          "issue": "A resend refused as already in progress does not apply the required retry delay",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528494"
+        },
+        {
+          "id": "4732528504",
+          "path": "mesheryctl/internal/cli/root/system/signup.go",
+          "start": 74,
+          "end": 74,
+          "category": "logic",
+          "issue": "Flag values are validated before trimming, so an email with surrounding spaces is rejected",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528504"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4732528479",
+          "path": "docs/content/en/guides/mesheryctl/authenticate-with-meshery-via-cli/index.md",
+          "line": 73,
+          "reason": "Documentation only",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528479"
+        },
+        {
+          "id": "4732528481",
+          "path": "mesheryctl/internal/cli/root/system/error.go",
+          "line": 653,
+          "reason": "Generated error reference titles, documentation tooling",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528481"
+        },
+        {
+          "id": "4732528495",
+          "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+          "line": 852,
+          "reason": "User-facing message wording only",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528495"
+        },
+        {
+          "id": "4732528498",
+          "path": "mesheryctl/internal/cli/root/system/signup_test.go",
+          "line": 199,
+          "reason": "Test mock only",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528498"
+        },
+        {
+          "id": "4732528500",
+          "path": "mesheryctl/internal/cli/root/system/signup_test.go",
+          "line": 953,
+          "reason": "Test coverage only",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528500"
+        },
+        {
+          "id": "4732528501",
+          "path": "mesheryctl/internal/cli/root/system/signup_test.go",
+          "line": 1049,
+          "reason": "Test timing only",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528501"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "mesheryctl/internal/cli/root/system/signup.go",
+          "line": 98,
+          "severity": "minor",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528505"
+        },
+        {
+          "path": "mesheryctl/internal/cli/root/system/signup.go",
+          "line": 149,
+          "severity": "minor",
+          "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528509"
+        }
+      ]
+    },
+    {
+      "id": "filebrowser-3445",
+      "repo": "gtsteffaniak/filebrowser",
+      "pr": 3445,
+      "title": "slideshow for image videos",
+      "language": "Go",
+      "license": "Apache-2.0",
+      "base": "58a47def7fa8b59af9184ab7add41dac510434ac",
+      "head": "233ffa5dd869101c072b8aeb344c9be58ad096a5",
+      "changedFiles": 49,
+      "additions": 2242,
+      "deletions": 38,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4683718901",
+          "path": "backend/pkg/indexing/search.go",
+          "start": 153,
+          "end": 153,
+          "category": "logic",
+          "issue": "A search with only a date bound and no name terms returns no results",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718901"
+        },
+        {
+          "id": "4683718912",
+          "path": "backend/pkg/indexing/search.go",
+          "start": 191,
+          "end": 191,
+          "category": "logic",
+          "issue": "A search with only type:file and no terms returns no results",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718912"
+        },
+        {
+          "id": "4683718928",
+          "path": "frontend/src/utils/slideshow.ts",
+          "start": 162,
+          "end": 162,
+          "category": "logic",
+          "issue": "The truncation check misses a search that returns exactly the result limit, so a slide is silently dropped",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718928"
+        },
+        {
+          "id": "4683718938",
+          "path": "frontend/src/views/files/Preview.vue",
+          "start": 15,
+          "end": 16,
+          "category": "logic",
+          "issue": "Inserting the slideshow button into the v-if chain makes the no-preview fallback render next to an image",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718938"
+        },
+        {
+          "id": "4683718973",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 201,
+          "end": 202,
+          "category": "error-handling",
+          "issue": "When token acquisition fails no media renders and no error fires, so the slideshow hangs",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718973"
+        },
+        {
+          "id": "4683718982",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 248,
+          "end": 250,
+          "category": "resource",
+          "issue": "Video element refs are never removed on unmount, so stale elements are kept and acted on",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718982"
+        },
+        {
+          "id": "4683718993",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 382,
+          "end": 385,
+          "category": "logic",
+          "issue": "Resuming a paused slideshow restarts the timer but not the paused video",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718993"
+        },
+        {
+          "id": "4683719002",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 411,
+          "end": 413,
+          "category": "concurrency",
+          "issue": "A pending error-advance timer is not cancelled when the slide changes and skips the next healthy slide",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683719002"
+        },
+        {
+          "id": "4683719013",
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "start": 518,
+          "end": 518,
+          "category": "resource",
+          "issue": "A wake lock request that resolves after pause or unmount is stored and never released",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683719013"
+        }
+      ],
+      "excluded": [],
+      "unaddressed": [
+        {
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "line": 198,
+          "severity": "minor",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683718957"
+        },
+        {
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "line": 552,
+          "severity": "major",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683719028"
+        },
+        {
+          "path": "frontend/src/views/files/Slideshow.vue",
+          "line": 554,
+          "severity": "minor",
+          "link": "https://github.com/gtsteffaniak/filebrowser/pull/3445#discussion_r4683719042"
+        }
+      ]
+    },
+    {
+      "id": "pd-11571",
+      "repo": "tikv/pd",
+      "pr": 11571,
+      "title": "*: upgrade Go to 1.27.3 (#11363)",
+      "language": "Go",
+      "license": "Apache-2.0",
+      "base": "3a3e9c4d7dc4d6fe4a13c105a0fac818fe7e2287",
+      "head": "9c241e91860e772e8aba89a4c439eb6df4e15c47",
+      "changedFiles": 49,
+      "additions": 300,
+      "deletions": 241,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4535799944",
+          "path": ".github/workflows/check.yaml",
+          "start": 15,
+          "end": 15,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers make the CI workflow file invalid",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535799944"
+        },
+        {
+          "id": "4535799958",
+          "path": "client/go.mod",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers make the client module file unparseable",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535799958"
+        },
+        {
+          "id": "4535799970",
+          "path": "Dockerfile",
+          "start": 1,
+          "end": 1,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers break the Dockerfile",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535799970"
+        },
+        {
+          "id": "4535799984",
+          "path": "go.mod",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers make the root module file unparseable",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535799984"
+        },
+        {
+          "id": "4535800026",
+          "path": "scripts/dashboard-version",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers leave two dashboard versions, breaking the scripts that read the file",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535800026"
+        },
+        {
+          "id": "4535800048",
+          "path": "tests/integrations/go.mod",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers break the integration test module file",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535800048"
+        },
+        {
+          "id": "4535800067",
+          "path": "tools/go.mod",
+          "start": 3,
+          "end": 3,
+          "category": "build",
+          "issue": "Unresolved merge conflict markers break the tools module file",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535800067"
+        }
+      ],
+      "excluded": [],
+      "unaddressed": [
+        {
+          "path": "README.md",
+          "line": 19,
+          "severity": "minor",
+          "link": "https://github.com/tikv/pd/pull/11571#discussion_r4535800003"
+        }
+      ]
+    },
+    {
+      "id": "skim-1226",
+      "repo": "skim-rs/skim",
+      "pr": 1226,
+      "title": "perf!: highlight only visible items and swap whole item list atomically",
+      "language": "Rust",
+      "license": "MIT",
+      "base": "2160abbd0510aa50b83a56e1f772c4517e07ad92",
+      "head": "9fcb3d3f917a0de10cc672f92b9addcbb898dcf2",
+      "changedFiles": 60,
+      "additions": 4887,
+      "deletions": 1923,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4728891634",
+          "path": "src/engine/fuzzy.rs",
+          "start": 232,
+          "end": 232,
+          "category": "logic",
+          "issue": "An empty successful match is converted to an end index of one instead of zero",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891634"
+        },
+        {
+          "id": "4728891635",
+          "path": "src/fuzzy_matcher/frizbee.rs",
+          "start": 92,
+          "end": 93,
+          "category": "logic",
+          "issue": "Byte offsets from the matcher are used as character indices, giving wrong ranges for multibyte text",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891635"
+        },
+        {
+          "id": "4728891647",
+          "path": "src/tui/item_list.rs",
+          "start": 226,
+          "end": 226,
+          "category": "logic",
+          "issue": "Sub-line scroll offset is not reset when a new result generation arrives",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891647"
+        },
+        {
+          "id": "4728891649",
+          "path": "src/tui/item_list.rs",
+          "start": 742,
+          "end": 742,
+          "category": "logic",
+          "issue": "Skipped sub-lines are counted as visible rows, so the next item gets no highlight",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891649"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4728891630",
+          "path": "benches/ui_latency.py",
+          "line": 80,
+          "reason": "Benchmark script only",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891630"
+        },
+        {
+          "id": "4728891644",
+          "path": "src/lib_tests.rs",
+          "line": 109,
+          "reason": "Test only",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891644"
+        },
+        {
+          "id": "4728891653",
+          "path": "tests/defaults.rs",
+          "line": 12,
+          "reason": "Test only",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891653"
+        },
+        {
+          "id": "4728891656",
+          "path": "tests/listen.rs",
+          "line": 62,
+          "reason": "Test assertion only",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891656"
+        },
+        {
+          "id": "4728891659",
+          "path": "tests/listen.rs",
+          "line": 80,
+          "reason": "Test only",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891659"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "benches/ui_latency.py",
+          "line": 45,
+          "severity": "minor",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891626"
+        },
+        {
+          "path": "benches/ui_latency.py",
+          "line": 93,
+          "severity": "minor",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891633"
+        },
+        {
+          "path": "src/fuzzy_matcher/frizbee.rs",
+          "line": 94,
+          "severity": "minor",
+          "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891641"
+        }
+      ]
+    },
+    {
+      "id": "tuliprox-1006",
+      "repo": "euzu/tuliprox",
+      "pr": 1006,
+      "title": "Fix/live edge trim burst",
+      "language": "Rust",
+      "license": "MIT",
+      "base": "2999fcfa31472bf6e796bea949ebd038dc86bb2e",
+      "head": "4478abbdb1af51ec6a74218ff8b1a7973276941a",
+      "changedFiles": 29,
+      "additions": 4346,
+      "deletions": 237,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4703082554",
+          "path": "backend/app/src/api/model/streams/live_edge_trim_stream.rs",
+          "start": 68,
+          "end": 68,
+          "category": "logic",
+          "issue": "Sync search only tries start offsets within the first packet, so leading junk longer than a packet defeats detection",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082554"
+        },
+        {
+          "id": "4703082558",
+          "path": "backend/app/src/api/model/streams/live_edge_trim_stream.rs",
+          "start": 197,
+          "end": 200,
+          "category": "logic",
+          "issue": "A probe without a confirmed sync pair is still handed to the TS trimmer and can stall until the deadline",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082558"
+        },
+        {
+          "id": "4703082564",
+          "path": "backend/mpegts/src/splice/aligner.rs",
+          "start": 161,
+          "end": 161,
+          "category": "logic",
+          "issue": "The buffer-floor release is only evaluated on push, so a hold waiting for upstream data is never released",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082564"
+        },
+        {
+          "id": "4703082570",
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "start": 137,
+          "end": 142,
+          "category": "logic",
+          "issue": "Excess lead is read after a PCR discontinuity has already reset the clock, so a burst goes unrecorded",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082570"
+        },
+        {
+          "id": "4703082577",
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "start": 160,
+          "end": 160,
+          "category": "logic",
+          "issue": "A pending keyframe falls back to the completion time once its opening PAT is evicted from history",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082577"
+        },
+        {
+          "id": "4703082581",
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "start": 161,
+          "end": 161,
+          "category": "logic",
+          "issue": "A keyframe whose PAT was already dropped is mapped to offset zero by saturating subtraction",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082581"
+        },
+        {
+          "id": "4703082592",
+          "path": "backend/mpegts/src/splice/live_edge.rs",
+          "start": 411,
+          "end": 412,
+          "category": "logic",
+          "issue": "Each observation overwrites the last sample time, so the settle ring never grows and the hold runs to its maximum",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082592"
+        },
+        {
+          "id": "4703082596",
+          "path": "backend/mpegts/src/splice/pcr_clock.rs",
+          "start": 51,
+          "end": 52,
+          "category": "logic",
+          "issue": "PCR extensions above the valid range are accepted and can push the clock past its modulus and underflow later deltas",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082596"
+        },
+        {
+          "id": "4703082604",
+          "path": "backend/mpegts/src/splice/pcr_clock.rs",
+          "start": 56,
+          "end": 56,
+          "category": "logic",
+          "issue": "A signalled PCR time-base change is treated as a normal advance when the jump is small",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082604"
+        },
+        {
+          "id": "4703082609",
+          "path": "backend/mpegts/src/splice/rap_detector.rs",
+          "start": 68,
+          "end": 69,
+          "category": "logic",
+          "issue": "Any PMT after the PAT qualifies a keyframe, even one for a different program",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082609"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4703082561",
+          "path": "backend/app/src/api/model/streams/live_edge_trim_stream.rs",
+          "line": 372,
+          "reason": "Test only",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082561"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "backend/app/src/api/api_utils/provider_acquire.rs",
+          "line": 1204,
+          "severity": "major",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082549"
+        },
+        {
+          "path": "docs/src/configuration/reverse-proxy.md",
+          "line": 166,
+          "severity": "minor",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082615"
+        },
+        {
+          "path": "frontend/public/assets/i18n/en.json",
+          "line": 858,
+          "severity": "minor",
+          "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082617"
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611",
+      "repo": "rustrak/rustrak",
+      "pr": 611,
+      "title": "feat(plugins): Web Traffic, the first plugin",
+      "language": "Rust",
+      "license": "AGPL-3.0",
+      "base": "af0063d6cbfcefd058d0a8239db1f4fbbbf56c34",
+      "head": "3cd6180e1991344305c28da4ecd99853211679ed",
+      "changedFiles": 45,
+      "additions": 5217,
+      "deletions": 1,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4707734561",
+          "path": "plugins/web-traffic/src/public/script.js",
+          "start": 58,
+          "end": 58,
+          "category": "logic",
+          "issue": "Arrays pass the object check for event data and the collector then rejects the whole beacon",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734561"
+        },
+        {
+          "id": "4707734569",
+          "path": "plugins/web-traffic/src/server/models/page.rs",
+          "start": 78,
+          "end": 78,
+          "category": "logic",
+          "issue": "The region is read from the whole Accept-Language header instead of the first preference, so the country is lost",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734569"
+        },
+        {
+          "id": "4707734576",
+          "path": "plugins/web-traffic/src/server/models/page.rs",
+          "start": 95,
+          "end": 95,
+          "category": "logic",
+          "issue": "The www prefix is stripped before lowercasing, so mixed-case allowed domains reject valid traffic",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734576"
+        },
+        {
+          "id": "4707734584",
+          "path": "plugins/web-traffic/src/server/models/stats.rs",
+          "start": 238,
+          "end": 238,
+          "category": "error-handling",
+          "issue": "A JSON null property value is not handled before deserializing, breaking the stats query",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734584"
+        },
+        {
+          "id": "4707734598",
+          "path": "plugins/web-traffic/src/server/models/stats.rs",
+          "start": 318,
+          "end": 318,
+          "category": "data-integrity",
+          "issue": "An event named t overwrites the timestamp key of its bucket",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734598"
+        },
+        {
+          "id": "4707734608",
+          "path": "plugins/web-traffic/src/ui/components/events-chart.tsx",
+          "start": 35,
+          "end": 35,
+          "category": "error-handling",
+          "issue": "A failed event-series request renders an empty chart instead of an error",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734608"
+        },
+        {
+          "id": "4707734618",
+          "path": "plugins/web-traffic/src/ui/components/top-list.tsx",
+          "start": 73,
+          "end": 73,
+          "category": "error-handling",
+          "issue": "A failed ranking request renders an empty table instead of an error",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734618"
+        },
+        {
+          "id": "4707734629",
+          "path": "plugins/web-traffic/src/ui/routes/project/breakdown/[by]/page.tsx",
+          "start": 176,
+          "end": 176,
+          "category": "logic",
+          "issue": "The hidden search query is still sent for the events section and silently filters it",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734629"
+        },
+        {
+          "id": "4707734639",
+          "path": "plugins/web-traffic/src/ui/routes/project/events/[name]/page.tsx",
+          "start": 73,
+          "end": 73,
+          "category": "error-handling",
+          "issue": "A failed event request is shown as zero events instead of an error",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734639"
+        },
+        {
+          "id": "4707734649",
+          "path": "plugins/web-traffic/src/ui/routes/project/visitors/[visitorId]/page.tsx",
+          "start": 58,
+          "end": 58,
+          "category": "error-handling",
+          "issue": "A failed journey request renders an empty journey instead of an error",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734649"
+        },
+        {
+          "id": "4707734658",
+          "path": "plugins/web-traffic/src/ui/widgets/project-setup.tsx",
+          "start": 43,
+          "end": 43,
+          "category": "error-handling",
+          "issue": "The install snippet is shown with a placeholder key while the project is loading or failed",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734658"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4707734548",
+          "path": "apps/server/tests/integration/web_traffic_test.rs",
+          "line": 640,
+          "reason": "Test assertion only",
+          "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734548"
+        }
+      ],
+      "unaddressed": []
+    },
+    {
+      "id": "gosub-1635",
+      "repo": "gosub-io/gosub-engine",
+      "pr": 1635,
+      "title": "engine: a tab's history serializes and a tab can be restored from one",
+      "language": "Rust",
+      "license": "MIT",
+      "base": "1c250f566473436fdf0e79c66a5bae98db677b34",
+      "head": "33bd6753c2d9bc528c748fcaf71a7bc9b2ecf8fb",
+      "changedFiles": 12,
+      "additions": 1620,
+      "deletions": 57,
+      "heldOut": true,
+      "answers": [
+        {
+          "id": "4736654615",
+          "path": "crates/gosub_engine/src/engine/tab/worker.rs",
+          "start": 673,
+          "end": 674,
+          "category": "logic",
+          "issue": "An explicit scroll to zero does not clear the reset marker, so a stale scroll position is kept",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654615"
+        },
+        {
+          "id": "4736654621",
+          "path": "crates/gosub_engine/src/engine/tab/worker.rs",
+          "start": 1705,
+          "end": 1706,
+          "category": "logic",
+          "issue": "When restoring history fails the displayed document is reloaded instead of the restored entry",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654621"
+        },
+        {
+          "id": "4736654628",
+          "path": "crates/gosub_engine/src/engine/tab/worker.rs",
+          "start": 2485,
+          "end": 2485,
+          "category": "logic",
+          "issue": "The same-document shortcut is taken even when no history entry owns the displayed document",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654628"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4736654589",
+          "path": "crates/gosub_engine/src/bin/isolation-harness.rs",
+          "line": 5329,
+          "reason": "Test harness only",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654589"
+        },
+        {
+          "id": "4736654596",
+          "path": "crates/gosub_engine/src/bin/isolation-harness.rs",
+          "line": 5360,
+          "reason": "Test harness only",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654596"
+        },
+        {
+          "id": "4736654604",
+          "path": "crates/gosub_engine/src/engine/engine.rs",
+          "line": 6185,
+          "reason": "Test only",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654604"
+        },
+        {
+          "id": "4736654613",
+          "path": "crates/gosub_engine/src/engine/engine.rs",
+          "line": 6619,
+          "reason": "Test only",
+          "link": "https://github.com/gosub-io/gosub-engine/pull/1635#discussion_r4736654613"
+        }
+      ],
+      "unaddressed": []
+    },
+    {
+      "id": "temps-2125",
+      "repo": "gotempsh/temps",
+      "pr": 2125,
+      "title": "feat(node-agent): caching edge nodes in other regions, measured against a CDN",
+      "language": "Rust",
+      "license": "Apache-2.0",
+      "base": "3738b9d65c17f69226d899627666dac8baeb0a3e",
+      "head": "32795479330a724e715171068d5a5dab597f97a4",
+      "changedFiles": 42,
+      "additions": 9119,
+      "deletions": 215,
+      "heldOut": true,
+      "answers": [
+        {
+          "id": "4728470629",
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "start": 157,
+          "end": 157,
+          "category": "logic",
+          "issue": "The cache age clock starts after the body finishes, so slow bodies are served past their freshness",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470629"
+        },
+        {
+          "id": "4728470632",
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "start": 465,
+          "end": 465,
+          "category": "resource",
+          "issue": "Queued refreshes hold strong references to evicted bodies, letting memory grow far past the cache bound",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470632"
+        },
+        {
+          "id": "4728470637",
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "start": 705,
+          "end": 706,
+          "category": "concurrency",
+          "issue": "A background refresh can re-insert an entry that the request path already retired",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470637"
+        },
+        {
+          "id": "4728470639",
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "start": 787,
+          "end": 787,
+          "category": "resource",
+          "issue": "The copy budget counts bytes received, not buffer capacity, so buffers can exceed the budget",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470639"
+        },
+        {
+          "id": "4728470643",
+          "path": "crates/temps-node-agent/src/edge_cache/policy.rs",
+          "start": 228,
+          "end": 229,
+          "category": "logic",
+          "issue": "A duplicated max-age directive lets the later value extend the cache lifetime",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470643"
+        },
+        {
+          "id": "4728470647",
+          "path": "crates/temps-node-agent/src/edge_cache/prewarm.rs",
+          "start": 266,
+          "end": 273,
+          "category": "logic",
+          "issue": "A not-live manifest response is recorded as a completed pre-warm and the host is skipped later",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470647"
+        },
+        {
+          "id": "4728470661",
+          "path": "crates/temps-node-agent/src/internal_proxy.rs",
+          "start": 857,
+          "end": 860,
+          "category": "logic",
+          "issue": "Requests with Cache-Control no-cache are answered from cache without validation",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470661"
+        },
+        {
+          "id": "4728470667",
+          "path": "crates/temps-node-agent/src/internal_proxy.rs",
+          "start": 1073,
+          "end": 1074,
+          "category": "logic",
+          "issue": "The stale-if-error deadline is checked before the backend attempt, not after it fails",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470667"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4728470652",
+          "path": "crates/temps-node-agent/src/edge_cache/tests.rs",
+          "line": 897,
+          "reason": "Test only",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470652"
+        },
+        {
+          "id": "4728470672",
+          "path": "docs/adr/119-multi-region-edge-ingress.md",
+          "line": 373,
+          "reason": "Design document only",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470672"
+        },
+        {
+          "id": "4728470674",
+          "path": "tools/edge-bench/README.md",
+          "line": 228,
+          "reason": "Benchmark README only",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470674"
+        },
+        {
+          "id": "4728470681",
+          "path": "tools/edge-bench/real/measure.sh",
+          "line": 149,
+          "reason": "Benchmark script only",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470681"
+        },
+        {
+          "id": "4728470685",
+          "path": "tools/edge-bench/real/test_measure.py",
+          "line": 89,
+          "reason": "Test only",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470685"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "crates/temps-node-agent/src/edge_cache/mod.rs",
+          "line": 500,
+          "severity": "minor",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470635"
+        },
+        {
+          "path": "tools/edge-bench/real/measure.sh",
+          "line": 94,
+          "severity": "major",
+          "link": "https://github.com/gotempsh/temps/pull/2125#discussion_r4728470678"
+        }
+      ]
+    },
+    {
+      "id": "icefall-2131",
+      "repo": "k2-fsa/icefall",
+      "pr": 2131,
+      "title": "zipformer: optional fused GPU kernels for faster training (-25% GPU time, same WER)",
+      "language": "Python",
+      "license": "Apache-2.0",
+      "base": "ed16de9534d79252cac51f1729fdcee5699e9758",
+      "head": "9e37dd6a5cf919790babc19bd25c57a9f68746cd",
+      "changedFiles": 3,
+      "additions": 644,
+      "deletions": 0,
+      "heldOut": true,
+      "answers": [
+        {
+          "id": "4665130420",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 158,
+          "end": 158,
+          "category": "logic",
+          "issue": "A squared intermediate overflows in fp32 and the fast path returns the gradient unchanged",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130420"
+        },
+        {
+          "id": "4665130427",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 219,
+          "end": 219,
+          "category": "crash",
+          "issue": "Triton kernels launch on the current device instead of the input's device",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130427"
+        },
+        {
+          "id": "4665130439",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 321,
+          "end": 321,
+          "category": "logic",
+          "issue": "Gradients are computed in fp16 when autocast saved fp16 probabilities, losing small float32 gradients",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130439"
+        },
+        {
+          "id": "4665130448",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 338,
+          "end": 341,
+          "category": "logic",
+          "issue": "Rank-one inputs are reduced per channel instead of over the whole vector like the reference",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130448"
+        },
+        {
+          "id": "4665130460",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 351,
+          "end": 351,
+          "category": "crash",
+          "issue": "An empty input reaches a division by its row count and raises ZeroDivisionError",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130460"
+        },
+        {
+          "id": "4665130477",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 372,
+          "end": 372,
+          "category": "crash",
+          "issue": "CPU tensors are passed to a GPU-only kernel when the fast activation path is enabled",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130477"
+        },
+        {
+          "id": "4665130485",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 379,
+          "end": 380,
+          "category": "crash",
+          "issue": "The scripting branch calls the reference with the module as an extra first argument",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130485"
+        },
+        {
+          "id": "4665130497",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 407,
+          "end": 407,
+          "category": "error-handling",
+          "issue": "Out-of-memory in the fast backward is raised instead of falling back like the reference",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130497"
+        },
+        {
+          "id": "4665130509",
+          "path": "egs/librispeech/ASR/zipformer/fast_kernels.py",
+          "start": 421,
+          "end": 421,
+          "category": "crash",
+          "issue": "Installing the channels-last patch creates an import cycle that reads a class before it is defined",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130509"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4665130520",
+          "path": "egs/librispeech/ASR/zipformer/test_fast_kernels.py",
+          "line": 12,
+          "reason": "Test only",
+          "link": "https://github.com/k2-fsa/icefall/pull/2131#discussion_r4665130520"
+        }
+      ],
+      "unaddressed": []
+    },
+    {
+      "id": "datamodel-7635",
+      "repo": "datamodel-code-generator/datamodel-code-generator",
+      "pr": 7635,
+      "title": "Select the tests a module-level name reaches, not the whole module",
+      "language": "Python",
+      "license": "MIT",
+      "base": "62eb5191863771d079b352c3f4d2b5c8abd87f33",
+      "head": "5c238d6eeb639865aba063b439bf7c1819419a3f",
+      "changedFiles": 13,
+      "additions": 594,
+      "deletions": 22,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4729259683",
+          "path": "scripts/related_tests.py",
+          "start": 227,
+          "end": 227,
+          "category": "logic",
+          "issue": "Mutations of imported objects are dropped from change tracking, so affected tests are skipped",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259683"
+        },
+        {
+          "id": "4729259685",
+          "path": "scripts/related_tests.py",
+          "start": 274,
+          "end": 274,
+          "category": "logic",
+          "issue": "Blocks that run on import are classified as inert and changes in them are ignored",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259685"
+        },
+        {
+          "id": "4729259688",
+          "path": "scripts/related_tests.py",
+          "start": 309,
+          "end": 309,
+          "category": "logic",
+          "issue": "An explicit None namespace for eval or exec is not treated as dynamic",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259688"
+        },
+        {
+          "id": "4729259694",
+          "path": "scripts/related_tests.py",
+          "start": 372,
+          "end": 372,
+          "category": "logic",
+          "issue": "Arguments of method calls are not collected, so mutations through them are missed",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259694"
+        },
+        {
+          "id": "4729259697",
+          "path": "scripts/related_tests.py",
+          "start": 378,
+          "end": 378,
+          "category": "logic",
+          "issue": "The lazy flag is not part of an import's signature, so switching to a lazy import looks unchanged",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259697"
+        },
+        {
+          "id": "4729259709",
+          "path": "scripts/related_tests.py",
+          "start": 398,
+          "end": 398,
+          "category": "logic",
+          "issue": "An explicitly used fixture import is assumed to have no implicit autouse consumers",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259709"
+        },
+        {
+          "id": "4729259713",
+          "path": "scripts/related_tests.py",
+          "start": 421,
+          "end": 421,
+          "category": "logic",
+          "issue": "Mutation propagation does not follow aliases back to the shared object",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259713"
+        },
+        {
+          "id": "4729259716",
+          "path": "scripts/related_tests.py",
+          "start": 467,
+          "end": 467,
+          "category": "logic",
+          "issue": "Moving an import relative to other statements is not treated as a change",
+          "link": "https://github.com/datamodel-code-generator/datamodel-code-generator/pull/7635#discussion_r4729259716"
+        }
+      ],
+      "excluded": [],
+      "unaddressed": []
+    },
+    {
+      "id": "taranis-1300",
+      "repo": "taranis-ai/taranis-ai",
+      "pr": 1300,
+      "title": "Suggest OpenRouter models in LLM endpoint settings",
+      "language": "Python",
+      "license": "EUPL-1.2",
+      "base": "e4927ee6ef00eee59a07d8a1b958ce11879287f3",
+      "head": "1129be3e110b92196527321ec7e1bac15edcade3",
+      "changedFiles": 13,
+      "additions": 292,
+      "deletions": 13,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4615887058",
+          "path": "src/core/core/service/llm_catalog.py",
+          "start": 24,
+          "end": 24,
+          "category": "resource",
+          "issue": "The catalog fetch has only a read timeout, so a slow upstream can occupy the request indefinitely",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887058"
+        },
+        {
+          "id": "4615887065",
+          "path": "src/core/core/service/llm_catalog.py",
+          "start": 28,
+          "end": 29,
+          "category": "resource",
+          "issue": "Redirect bodies are read before the redirect is rejected and can exceed the size cap",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887065"
+        },
+        {
+          "id": "4615887075",
+          "path": "src/core/core/service/llm_catalog.py",
+          "start": 53,
+          "end": 53,
+          "category": "concurrency",
+          "issue": "A slow failed refresh can overwrite a fresh catalog with an empty entry",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887075"
+        },
+        {
+          "id": "4615887093",
+          "path": "src/core/core/service/llm_catalog.py",
+          "start": 66,
+          "end": 66,
+          "category": "concurrency",
+          "issue": "One response can mix a cached catalog with a failed refresh for the other format",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887093"
+        },
+        {
+          "id": "4615887111",
+          "path": "src/frontend/frontend/views/admin_views/settings_views.py",
+          "start": 132,
+          "end": 132,
+          "category": "logic",
+          "issue": "A blank Decisions URL override does not fall back to the effective provider URL",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887111"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4615887048",
+          "path": "docs/agents/llm-endpoints.md",
+          "line": 9,
+          "reason": "Documentation only",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887048"
+        },
+        {
+          "id": "4615887122",
+          "path": "src/frontend/tests/playwright/test_e2e_admin.py",
+          "line": 1933,
+          "reason": "Test only",
+          "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887122"
+        }
+      ],
+      "unaddressed": []
+    },
+    {
+      "id": "geoai-1049",
+      "repo": "opengeos/geoai",
+      "pr": 1049,
+      "title": "feat: native QGIS Processing Provider and unified task monitor with worker VRAM telemetry",
+      "language": "Python",
+      "license": "MIT",
+      "base": "9d4a37404d10244cd3748f1f4f4be0d70f9ba1a0",
+      "head": "9894dcd2d4063e1ca7213cff8aa81db7c61bd9b0",
+      "changedFiles": 25,
+      "additions": 4334,
+      "deletions": 102,
+      "heldOut": true,
+      "answers": [
+        {
+          "id": "4728874320",
+          "path": "qgis_plugin/geoai/core/geoai_task_subprocess.py",
+          "start": 30,
+          "end": 32,
+          "category": "logic",
+          "issue": "The callback receives the monitor's own metrics dictionary and can mutate it",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874320"
+        },
+        {
+          "id": "4728874324",
+          "path": "qgis_plugin/geoai/core/processing_monitor.py",
+          "start": 285,
+          "end": 293,
+          "category": "concurrency",
+          "issue": "Cancelling a queued task before its callback registers leaves it queued so it can still start",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874324"
+        },
+        {
+          "id": "4728874326",
+          "path": "qgis_plugin/geoai/core/processing_monitor.py",
+          "start": 427,
+          "end": 428,
+          "category": "concurrency",
+          "issue": "A slow GPU probe runs under the monitor lock and blocks the GUI",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874326"
+        },
+        {
+          "id": "4728874329",
+          "path": "qgis_plugin/geoai/core/subprocess_client.py",
+          "start": 322,
+          "end": 324,
+          "category": "concurrency",
+          "issue": "Telemetry reads the current task binding instead of the one active when the request was sent",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874329"
+        },
+        {
+          "id": "4728874337",
+          "path": "qgis_plugin/geoai/dialogs/moondream.py",
+          "start": 756,
+          "end": 756,
+          "category": "error-handling",
+          "issue": "After a cancel the aborted model client is kept and Run is re-enabled, so retries fail",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874337"
+        },
+        {
+          "id": "4728874342",
+          "path": "qgis_plugin/geoai/dialogs/processing_monitor.py",
+          "start": 82,
+          "end": 83,
+          "category": "logic",
+          "issue": "Clearing finished tasks during cancellation skips the cancellation recovery",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874342"
+        },
+        {
+          "id": "4728874348",
+          "path": "qgis_plugin/geoai/dialogs/processing_monitor.py",
+          "start": 146,
+          "end": 146,
+          "category": "resource",
+          "issue": "Bridges keep references to finished workers and their models, so memory grows across runs",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874348"
+        },
+        {
+          "id": "4728874354",
+          "path": "qgis_plugin/geoai/dialogs/samgeo.py",
+          "start": 1909,
+          "end": 1910,
+          "category": "error-handling",
+          "issue": "After an abort the dead session is kept and later requests fail",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874354"
+        },
+        {
+          "id": "4728874360",
+          "path": "qgis_plugin/geoai/dialogs/segmentation.py",
+          "start": 563,
+          "end": 564,
+          "category": "logic",
+          "issue": "Cancellation recovery depends on task history that can be cleared, leaving the train button disabled",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874360"
+        },
+        {
+          "id": "4728874365",
+          "path": "qgis_plugin/geoai/geoai_plugin.py",
+          "start": 118,
+          "end": 119,
+          "category": "logic",
+          "issue": "The provider is stored even when registration is rejected, so later initialisation is skipped",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874365"
+        },
+        {
+          "id": "4728874369",
+          "path": "qgis_plugin/geoai/processing/algorithms.py",
+          "start": 244,
+          "end": 249,
+          "category": "data-integrity",
+          "issue": "The layer subset filter is dropped when parsing the source, so the whole layer is processed",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874369"
+        },
+        {
+          "id": "4728874372",
+          "path": "qgis_plugin/geoai/processing/algorithms.py",
+          "start": 439,
+          "end": 439,
+          "category": "logic",
+          "issue": "Cancellation is detected by a substring in error text, so a path containing it marks a failure as cancelled",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874372"
+        },
+        {
+          "id": "4728874376",
+          "path": "qgis_plugin/geoai/processing/algorithms.py",
+          "start": 1188,
+          "end": 1195,
+          "category": "logic",
+          "issue": "The simplification tolerance is ignored when orthogonalisation is enabled",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874376"
+        },
+        {
+          "id": "4728874377",
+          "path": "qgis_plugin/geoai/processing/algorithms.py",
+          "start": 1323,
+          "end": 1323,
+          "category": "data-integrity",
+          "issue": "The selected GeoPackage layer is not passed to the worker, which may read a different layer",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874377"
+        },
+        {
+          "id": "4728874385",
+          "path": "qgis_plugin/geoai/workers/worker_common.py",
+          "start": 48,
+          "end": 48,
+          "category": "logic",
+          "issue": "The CUDA peak memory counter is never reset per request, so metrics report the process-wide peak",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874385"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4728874389",
+          "path": "qgis_plugin/tests/test_processing_provider.py",
+          "line": 379,
+          "reason": "Test timing only",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874389"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "qgis_plugin/geoai/dialogs/deepforest_panel.py",
+          "line": 1935,
+          "severity": "minor",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874331"
+        },
+        {
+          "path": "qgis_plugin/geoai/workers/geoai_task_worker.py",
+          "line": 174,
+          "severity": "major",
+          "link": "https://github.com/opengeos/geoai/pull/1049#discussion_r4728874380"
+        }
+      ]
+    },
+    {
+      "id": "orval-4642",
+      "repo": "orval-labs/orval",
+      "pr": 4642,
+      "title": "feat(core): support readonly TypeScript models",
+      "language": "TypeScript",
+      "license": "MIT",
+      "base": "37bdce6f7542097d2835ebdc286cde89c050abdb",
+      "head": "8fa38879ff1d281071e116dc643d0d53045b2685",
+      "changedFiles": 44,
+      "additions": 2946,
+      "deletions": 298,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4744185124",
+          "path": "packages/core/src/generators/date-transform.ts",
+          "start": 1420,
+          "end": 1423,
+          "category": "logic",
+          "issue": "A value with a tag that no writable case matches enters the switch and skips the fallback transform",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185124"
+        },
+        {
+          "id": "4744185161",
+          "path": "packages/core/src/schema-graph/read-only.ts",
+          "start": 240,
+          "end": 240,
+          "category": "logic",
+          "issue": "Inherited read-only omissions are not applied to referenced allOf members, so request types still require them",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185161"
+        },
+        {
+          "id": "4744185171",
+          "path": "packages/core/src/schema-graph/read-only.ts",
+          "start": 391,
+          "end": 392,
+          "category": "logic",
+          "issue": "The directional flag check does not visit referenced allOf members",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185171"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4744185184",
+          "path": "packages/core/src/schema-graph/request-projection.test.ts",
+          "line": 420,
+          "reason": "Test assertion only",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185184"
+        },
+        {
+          "id": "4744185207",
+          "path": "packages/orval/src/readonly-arrays.test.ts",
+          "line": 361,
+          "reason": "Test assertion only",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185207"
+        },
+        {
+          "id": "4744185226",
+          "path": "packages/orval/src/readonly-arrays.test.ts",
+          "line": 472,
+          "reason": "Test case only",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185226"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "packages/core/src/getters/array.ts",
+          "line": 48,
+          "severity": "minor",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185145"
+        },
+        {
+          "path": "packages/core/src/schema-graph/request-projection.ts",
+          "line": 103,
+          "severity": "major",
+          "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185198"
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234",
+      "repo": "ever-co/gauzy",
+      "pr": 12234,
+      "title": "feat(utils): formula language and shared condition evaluator (custom-fields-and-forms T3)",
+      "language": "TypeScript",
+      "license": "AGPL-3.0",
+      "base": "6eeae4d1d89fe1cc4f2edc33e6ad747539ff7900",
+      "head": "bd4141d4492b1895c5a213ba54780e456ae15503",
+      "changedFiles": 32,
+      "additions": 10985,
+      "deletions": 1923,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4729534243",
+          "path": "packages/utils/src/lib/formula/calendar.ts",
+          "start": 234,
+          "end": 234,
+          "category": "logic",
+          "issue": "Timestamps with fewer than three fractional digits rely on engine-specific Date.parse behaviour",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534243"
+        },
+        {
+          "id": "4729534248",
+          "path": "packages/utils/src/lib/formula/calendar.ts",
+          "start": 240,
+          "end": 240,
+          "category": "logic",
+          "issue": "The calendar range is checked before applying the UTC offset, so out-of-range instants pass",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534248"
+        },
+        {
+          "id": "4729534255",
+          "path": "packages/utils/src/lib/formula/condition-evaluator.ts",
+          "start": 647,
+          "end": 648,
+          "category": "logic",
+          "issue": "A cached refusal hides the syntax error from a later caller that asks for the reason",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534255"
+        },
+        {
+          "id": "4729534259",
+          "path": "packages/utils/src/lib/formula/evaluator.ts",
+          "start": 345,
+          "end": 345,
+          "category": "error-handling",
+          "issue": "An exception thrown by a registered function escapes evaluation instead of becoming a result error",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534259"
+        },
+        {
+          "id": "4729534263",
+          "path": "packages/utils/src/lib/formula/evaluator.ts",
+          "start": 455,
+          "end": 455,
+          "category": "logic",
+          "issue": "An options map can replace built-in functions at evaluation time",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534263"
+        },
+        {
+          "id": "4729534274",
+          "path": "packages/utils/src/lib/formula/formula-operators.ts",
+          "start": 230,
+          "end": 230,
+          "category": "logic",
+          "issue": "Large date differences are subtracted as numbers and lose precision before conversion to BigInt",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534274"
+        },
+        {
+          "id": "4729534277",
+          "path": "packages/utils/src/lib/formula/functions.ts",
+          "start": 157,
+          "end": 157,
+          "category": "logic",
+          "issue": "Unchecked built-in calls coerce wrong argument kinds instead of rejecting them",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534277"
+        },
+        {
+          "id": "4729534280",
+          "path": "packages/utils/src/lib/formula/functions.ts",
+          "start": 716,
+          "end": 716,
+          "category": "resource",
+          "issue": "List scans in contains are not charged to the evaluation budget",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534280"
+        },
+        {
+          "id": "4729534282",
+          "path": "packages/utils/src/lib/formula/functions.ts",
+          "start": 754,
+          "end": 755,
+          "category": "logic",
+          "issue": "Unchecked contains calls accept lists with unsupported element types",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534282"
+        },
+        {
+          "id": "4729534283",
+          "path": "packages/utils/src/lib/formula/parser.ts",
+          "start": 396,
+          "end": 396,
+          "category": "logic",
+          "issue": "Group spans drop the closing parenthesis, so error ranges are wrong",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534283"
+        },
+        {
+          "id": "4729534285",
+          "path": "packages/utils/src/lib/formula/stored-values.ts",
+          "start": 79,
+          "end": 79,
+          "category": "logic",
+          "issue": "A native Date is accepted as a record object, so field reads return empty instead of an error",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534285"
+        },
+        {
+          "id": "4729534287",
+          "path": "packages/utils/src/lib/formula/stored-values.ts",
+          "start": 106,
+          "end": 106,
+          "category": "logic",
+          "issue": "Native Date inputs are not checked against the supported calendar range",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534287"
+        },
+        {
+          "id": "4729534289",
+          "path": "packages/utils/src/lib/formula/stored-values.ts",
+          "start": 216,
+          "end": 216,
+          "category": "resource",
+          "issue": "List conversion can read more slots than it charged for",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534289"
+        },
+        {
+          "id": "4729534291",
+          "path": "packages/utils/src/lib/formula/stored-values.ts",
+          "start": 224,
+          "end": 224,
+          "category": "logic",
+          "issue": "Inherited slots of sparse arrays are read as stored list items",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534291"
+        },
+        {
+          "id": "4729534302",
+          "path": "packages/utils/src/lib/formula/type-checker.ts",
+          "start": 548,
+          "end": 548,
+          "category": "logic",
+          "issue": "Caller-provided function signatures can redefine built-ins in the type checker",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534302"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4729534249",
+          "path": "packages/utils/src/lib/formula/condition-evaluator.spec.ts",
+          "line": 204,
+          "reason": "Test only",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534249"
+        },
+        {
+          "id": "4729534258",
+          "path": "packages/utils/src/lib/formula/evaluator.spec.ts",
+          "line": 362,
+          "reason": "Test only",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534258"
+        },
+        {
+          "id": "4729534276",
+          "path": "packages/utils/src/lib/formula/formula.conformance.spec.ts",
+          "line": 600,
+          "reason": "Test fixture only",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534276"
+        },
+        {
+          "id": "4729534279",
+          "path": "packages/utils/src/lib/formula/functions.ts",
+          "line": 336,
+          "reason": "Diagnostic message wording only",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534279"
+        },
+        {
+          "id": "4729534294",
+          "path": "packages/utils/src/lib/formula/type-checker.ts",
+          "line": 193,
+          "reason": "Performance only",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534294"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "packages/utils/src/lib/formula/condition-evaluator.ts",
+          "line": 254,
+          "severity": "major",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534250"
+        },
+        {
+          "path": "packages/utils/src/lib/formula/condition-evaluator.ts",
+          "line": 569,
+          "severity": "major",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534253"
+        },
+        {
+          "path": "packages/utils/src/lib/formula/formula-operators.ts",
+          "line": 185,
+          "severity": "minor",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534267"
+        },
+        {
+          "path": "packages/utils/src/lib/formula/type-checker.spec.ts",
+          "line": 247,
+          "severity": "minor",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534292"
+        },
+        {
+          "path": "packages/utils/src/lib/formula/type-checker.ts",
+          "line": 254,
+          "severity": "minor",
+          "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534297"
+        }
+      ]
+    },
+    {
+      "id": "browserless-1052",
+      "repo": "microlinkhq/browserless",
+      "pr": 1052,
+      "title": "feat(capture): add the frames mode, stepped on a virtual clock",
+      "language": "JavaScript",
+      "license": "MIT",
+      "base": "6c8c9ebd2ecf08a0c39ed9f8785b44c95fb37a65",
+      "head": "6f3c36f0164ee5a1f1aa2769fdae74f929861c76",
+      "changedFiles": 8,
+      "additions": 330,
+      "deletions": 11,
+      "heldOut": true,
+      "answers": [
+        {
+          "id": "4713759533",
+          "path": "packages/capture/src/frames/index.js",
+          "start": 55,
+          "end": 55,
+          "category": "logic",
+          "issue": "The frozen clock is not advanced while waiting for navigation readiness, so a timer-created selector never appears",
+          "link": "https://github.com/microlinkhq/browserless/pull/1052#discussion_r4713759533"
+        },
+        {
+          "id": "4713759539",
+          "path": "packages/capture/src/frames/index.js",
+          "start": 58,
+          "end": 58,
+          "category": "error-handling",
+          "issue": "A rejection of the encoder promise before frame capture starts is unhandled and can crash the process",
+          "link": "https://github.com/microlinkhq/browserless/pull/1052#discussion_r4713759539"
+        },
+        {
+          "id": "4713759544",
+          "path": "packages/capture/src/frames/index.js",
+          "start": 69,
+          "end": 69,
+          "category": "logic",
+          "issue": "Cancellation during the last frame is not checked, so the capture reports success",
+          "link": "https://github.com/microlinkhq/browserless/pull/1052#discussion_r4713759544"
+        }
+      ],
+      "excluded": [],
+      "unaddressed": []
+    },
+    {
+      "id": "bootstrap-vue-next-3390",
+      "repo": "bootstrap-vue-next/bootstrap-vue-next",
+      "pr": 3390,
+      "title": "docs: view as markdown",
+      "language": "TypeScript",
+      "license": "MIT",
+      "base": "4402bb44d0d659eb5fd6af2dc92690deef4d2d64",
+      "head": "6e3a8e9266620dbfe9c3a4880043b7519f25e6f3",
+      "changedFiles": 12,
+      "additions": 515,
+      "deletions": 50,
+      "heldOut": true,
+      "answers": [
+        {
+          "id": "4723991715",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 311,
+          "end": 311,
+          "category": "logic",
+          "issue": "Self-closing link tags are paired with a later closing tag and produce the wrong link",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991715"
+        },
+        {
+          "id": "4723991723",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 313,
+          "end": 313,
+          "category": "logic",
+          "issue": "Tag boundaries ignore quoted attributes, so a > inside an attribute truncates the tag",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991723"
+        },
+        {
+          "id": "4723991729",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 315,
+          "end": 315,
+          "category": "logic",
+          "issue": "Code spans with longer backtick delimiters are only partly protected",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991729"
+        },
+        {
+          "id": "4723991740",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 321,
+          "end": 321,
+          "category": "logic",
+          "issue": "Links with titles are not rewritten with the site base",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991740"
+        },
+        {
+          "id": "4723991744",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 430,
+          "end": 430,
+          "category": "logic",
+          "issue": "Newlines inside deprecated-feature bodies are collapsed, breaking lists and paragraphs",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991744"
+        },
+        {
+          "id": "4723991751",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 480,
+          "end": 480,
+          "category": "logic",
+          "issue": "Paired components that contain a fenced code block are not recognised",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991751"
+        },
+        {
+          "id": "4723991759",
+          "path": "apps/docs/src/utils/llmsSnippetResolution.ts",
+          "start": 530,
+          "end": 530,
+          "category": "logic",
+          "issue": "Restored fenced content is trimmed, breaking the verbatim contract",
+          "link": "https://github.com/bootstrap-vue-next/bootstrap-vue-next/pull/3390#discussion_r4723991759"
+        }
+      ],
+      "excluded": [],
+      "unaddressed": []
+    },
+    {
+      "id": "webpack-23443",
+      "repo": "webpack/webpack",
+      "pr": 23443,
+      "title": "feat(xml): close most remaining svgo gaps in the SVG minifier",
+      "language": "JavaScript",
+      "license": "MIT",
+      "base": "4c32f4d64bdbd5dacb522392f6367238ae618c6a",
+      "head": "321a0a1e8081be0af5463416464927439550eba3",
+      "changedFiles": 34,
+      "additions": 1473,
+      "deletions": 187,
+      "heldOut": false,
+      "answers": [
+        {
+          "id": "4614691665",
+          "path": "lib/html/syntax-parser.js",
+          "start": 15525,
+          "end": 15527,
+          "category": "logic",
+          "issue": "An overflowing path argument is consumed before bailing out, changing the rest of the path",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691665"
+        },
+        {
+          "id": "4614691798",
+          "path": "lib/html/syntax-parser.js",
+          "start": 19989,
+          "end": 19995,
+          "category": "logic",
+          "issue": "Non-scaling strokes are compared in user space, so overlapping paths are merged",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691798"
+        },
+        {
+          "id": "4614691844",
+          "path": "lib/html/syntax-parser.js",
+          "start": 20679,
+          "end": 20680,
+          "category": "logic",
+          "issue": "Repeated commas are accepted and reserialized, changing how an invalid path renders",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691844"
+        },
+        {
+          "id": "4614691867",
+          "path": "lib/html/syntax-parser.js",
+          "start": 20835,
+          "end": 20835,
+          "category": "logic",
+          "issue": "Arc radii are transformed before being scaled up to their effective size, turning arcs into lines",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691867"
+        },
+        {
+          "id": "4614691900",
+          "path": "lib/html/syntax-parser.js",
+          "start": 20931,
+          "end": 20940,
+          "category": "logic",
+          "issue": "Smooth quadratic commands are emitted while the writer tracks a control point it did not write",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691900"
+        },
+        {
+          "id": "4614691934",
+          "path": "lib/html/syntax-parser.js",
+          "start": 21112,
+          "end": 21112,
+          "category": "logic",
+          "issue": "Paths inside a subtree referenced by use are not protected from transform baking and path closing",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691934"
+        },
+        {
+          "id": "4614691943",
+          "path": "lib/html/syntax-parser.js",
+          "start": 21133,
+          "end": 21137,
+          "category": "logic",
+          "issue": "An empty stroke attribute is treated as no stroke, so an inherited stroke loses its closing segment",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691943"
+        },
+        {
+          "id": "4614691953",
+          "path": "lib/html/syntax-parser.js",
+          "start": 21191,
+          "end": 21209,
+          "category": "logic",
+          "issue": "Inherited paint-server fills or strokes are not checked before baking a transform",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691953"
+        },
+        {
+          "id": "4614691966",
+          "path": "lib/html/syntax-parser.js",
+          "start": 21207,
+          "end": 21207,
+          "category": "logic",
+          "issue": "Transforms are baked from already rounded path data",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691966"
+        },
+        {
+          "id": "4614691998",
+          "path": "lib/html/syntax-parser.js",
+          "start": 22848,
+          "end": 22853,
+          "category": "logic",
+          "issue": "DTD-fixed path values are rewritten by the printer",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691998"
+        },
+        {
+          "id": "4614692019",
+          "path": "lib/html/syntax-parser.js",
+          "start": 24867,
+          "end": 24867,
+          "category": "logic",
+          "issue": "Transform baking is gated on the number-shortening option, so it never runs when that option is off",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614692019"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4614691641",
+          "path": ".changeset/286-svg-close-paths.md",
+          "line": 2,
+          "reason": "Changeset file only",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691641"
+        },
+        {
+          "id": "4614691822",
+          "path": "lib/html/syntax-parser.js",
+          "line": 20319,
+          "reason": "Performance only",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691822"
+        },
+        {
+          "id": "4614691918",
+          "path": "lib/html/syntax-parser.js",
+          "line": 21070,
+          "reason": "Performance only",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691918"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "lib/html/syntax-parser.js",
+          "line": 16167,
+          "severity": "major",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691680"
+        },
+        {
+          "path": "lib/html/syntax-parser.js",
+          "line": 16326,
+          "severity": "major",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691783"
+        },
+        {
+          "path": "lib/html/syntax-parser.js",
+          "line": 21278,
+          "severity": "minor",
+          "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691983"
+        }
+      ]
+    },
+    {
+      "id": "open-pencil-2195",
+      "repo": "open-pencil/open-pencil",
+      "pr": 2195,
+      "title": "feat(ai): set Cloud AI up on sign-in, and recommend a model for each role per provider",
+      "language": "TypeScript",
+      "license": "MIT",
+      "base": "9b136732ace970c44eaf46a4d3bced54c0bad45e",
+      "head": "aff0e1524c1f30620ada44347e13d8584bcdac7b",
+      "changedFiles": 33,
+      "additions": 827,
+      "deletions": 143,
+      "heldOut": true,
+      "answers": [
+        {
+          "id": "4614625898",
+          "path": "packages/cloud/src/contract/services.ts",
+          "start": 111,
+          "end": 111,
+          "category": "logic",
+          "issue": "Role model references are not validated against the catalog models",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625898"
+        },
+        {
+          "id": "4614625908",
+          "path": "packages/cloud/src/services/config.ts",
+          "start": 75,
+          "end": 75,
+          "category": "logic",
+          "issue": "Unknown keys in the roles table are silently dropped instead of rejected",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625908"
+        },
+        {
+          "id": "4614625922",
+          "path": "packages/core/src/ai/providers.ts",
+          "start": 179,
+          "end": 180,
+          "category": "logic",
+          "issue": "Retired models are still listed in the picker",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625922"
+        },
+        {
+          "id": "4614625963",
+          "path": "src/app/ai/models/settings/onboarding/plan.ts",
+          "start": 329,
+          "end": 329,
+          "category": "logic",
+          "issue": "Fast tasks are left disabled when a custom server model is the fallback",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625963"
+        },
+        {
+          "id": "4614625976",
+          "path": "src/app/ai/providers/openpencil/catalog.ts",
+          "start": 8,
+          "end": 8,
+          "category": "logic",
+          "issue": "The catalog context window is not saved, so chat compaction has no threshold",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625976"
+        },
+        {
+          "id": "4614625984",
+          "path": "src/app/ai/providers/openpencil/setup.ts",
+          "start": 37,
+          "end": 37,
+          "category": "logic",
+          "issue": "An explicit None assignment for fast tasks is overwritten during setup",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625984"
+        },
+        {
+          "id": "4614625997",
+          "path": "src/app/ai/providers/openpencil/setup.ts",
+          "start": 98,
+          "end": 100,
+          "category": "concurrency",
+          "issue": "An in-flight setup can still write settings or schedule a timer after the watcher stops",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625997"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "4614625886",
+          "path": "packages/cloud/src/contract/services.ts",
+          "line": 94,
+          "reason": "Doc comment only",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625886"
+        },
+        {
+          "id": "4614626014",
+          "path": "tests/app/ai/models/settings/onboarding/plan.test.ts",
+          "line": 276,
+          "reason": "Test only",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614626014"
+        },
+        {
+          "id": "4614626025",
+          "path": "tests/app/ai/providers/openpencil/setup.test.ts",
+          "line": 150,
+          "reason": "Test only",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614626025"
+        }
+      ],
+      "unaddressed": [
+        {
+          "path": "packages/core/src/ai/providers.ts",
+          "line": 214,
+          "severity": "minor",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625936"
+        },
+        {
+          "path": "packages/docs/user-guide/models-and-providers.md",
+          "line": 16,
+          "severity": "minor",
+          "link": "https://github.com/open-pencil/open-pencil/pull/2195#discussion_r4614625952"
+        }
+      ]
+    }
+  ]
+}

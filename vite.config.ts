@@ -36,5 +36,5 @@ export default defineConfig({
       'pnpm-lock.yaml',
     ],
   },
-  test: { include: ['{apps,packages,evals}/**/*.test.{ts,tsx}'], testTimeout: 15_000 },
+  test: { include: ['{apps,packages,evals,benchmarks}/**/*.test.{ts,tsx}'], testTimeout: 15_000 },
 })

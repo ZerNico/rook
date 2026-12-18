@@ -1,15 +1,12 @@
 // Manual only. No PR text, future changes or reviewer labels enter the model's view.
 // Fetch pinned public commits with Git; never check out, import or execute the code.
-import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { reviewWith, runEffect } from '../packages/reviewer/src/index'
-import { readLimits } from '../apps/cli/src/limits'
 import { classifyError } from '../evals/score'
 import { prepare } from '../packages/reviewer/src/snapshot'
 import { parseUnifiedDiff } from '../packages/github/src/diff'
 import type { ModelConfig } from '../packages/reviewer/src/index'
+import { loadModelConfig, redact } from './model-config'
+import { isFetchError, withPublicCommits } from './public-git'
 
 const revisions = [
   {
@@ -51,44 +48,7 @@ const revisions = [
 ] as const
 
 async function run(rev: (typeof revisions)[number], model?: ModelConfig) {
-  const cwd = await mkdtemp(join(tmpdir(), 'public-commit-'))
-  // Fetch is deliberately unauthenticated. No shared objects, config, credential helpers or hooks.
-  const git = (...args: Array<string>) =>
-    execFileSync(
-      'git',
-      [
-        '-c',
-        'core.hooksPath=/dev/null',
-        '-c',
-        'http.followRedirects=false',
-        '-c',
-        'fetch.fsckObjects=true',
-        ...args,
-      ],
-      {
-        cwd,
-        timeout: 120_000,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          PATH: process.env.PATH,
-          HOME: cwd,
-          GIT_CONFIG_GLOBAL: '/dev/null',
-          GIT_CONFIG_NOSYSTEM: '1',
-          GIT_TERMINAL_PROMPT: '0',
-          GIT_ALLOW_PROTOCOL: 'https',
-        },
-      },
-    )
-  try {
-    git('init', '--bare', '--template=', '-q')
-    git(
-      'fetch',
-      '--no-tags',
-      '--no-recurse-submodules',
-      '--depth=24',
-      `https://github.com/${rev.repo}.git`,
-      rev.head,
-    )
+  return withPublicCommits({ repo: rev.repo, commits: [rev.head], depth: 24 }, async (cwd) => {
     const context = await runEffect(prepare({ cwd, base: rev.base, head: rev.head }))
     if (
       context.mergeBase !== rev.base ||
@@ -168,9 +128,7 @@ async function run(rev: (typeof revisions)[number], model?: ModelConfig) {
         failureScenario,
       })),
     }
-  } finally {
-    await rm(cwd, { recursive: true, force: true })
-  }
+  })
 }
 
 async function main() {
@@ -179,34 +137,12 @@ async function main() {
     throw new Error('Usage: public.ts [--live] [audio | subtitles | drawer]')
   }
   const ids = args.filter((a) => a !== '--live')
-  let model: ModelConfig | undefined
-  if (args.includes('--live')) {
-    const {
-      ROOK_MODEL_BASE_URL: baseUrl,
-      ROOK_MODEL: name,
-      ROOK_MODEL_API_KEY_FILE: keyFile,
-    } = process.env
-    if (!baseUrl || !name || !keyFile || !baseUrl.startsWith('https://')) {
-      throw new Error('Set ROOK_MODEL_BASE_URL (HTTPS), ROOK_MODEL and ROOK_MODEL_API_KEY_FILE')
-    }
-    const key = (await readFile(keyFile, 'utf8')).trim()
-    if (!key) {
-      throw new Error('Empty key')
-    }
-    model = { baseUrl, model: name, apiKey: key, ...readLimits() }
-  }
+  const model = args.includes('--live') ? await loadModelConfig(undefined) : undefined
   for (const rev of revisions.filter((r) => !ids.length || ids.includes(r.id))) {
     try {
-      let line = JSON.stringify(await run(rev, model))
-      if (model?.apiKey) {
-        line = line.replaceAll(model.apiKey, '[redacted]').replaceAll(model.baseUrl, '[private]')
-      }
-      process.stdout.write(`${line}\n`)
+      process.stdout.write(`${redact(JSON.stringify(await run(rev, model)), model)}\n`)
     } catch (error) {
-      const action =
-        error instanceof Error && error.message.startsWith('Command failed: git')
-          ? 'Git fetch'
-          : 'Review or preparation'
+      const action = isFetchError(error) ? 'Git fetch' : 'Review or preparation'
       const reason =
         error instanceof Error && /context_length_exceeded|context window/i.test(error.message)
           ? 'context limit'
