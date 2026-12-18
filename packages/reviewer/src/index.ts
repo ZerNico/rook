@@ -12,8 +12,13 @@ export {
   review,
   reviewWith,
   verifyClaims,
+  investigateSlice,
+  SLICE_ALLOWANCE,
   type ClaimAllowance,
   type ClaimVerdict,
+  type CodeSlice,
+  type SliceAllowance,
+  type SliceInvestigation,
   type ReviewInput,
   type ReviewOptions,
 } from './review'

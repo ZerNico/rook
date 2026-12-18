@@ -111,7 +111,7 @@ const numbered = (text: string, line: number) => {
 }
 
 /** Excerpts for the judge, read from the pinned head. Missing files give no excerpt. */
-const excerptsFor = (
+export const excerptsFor = (
   cwd: string,
   head: string,
   sections: ReadonlyMap<string, string>,
@@ -457,7 +457,9 @@ async function descriptions(cases: ReadonlyArray<BenchmarkCase>, outFile: string
   await writeFile(outFile, `${JSON.stringify({ version: 1, descriptions: out }, null, 1)}\n`)
 }
 
-const readDescriptions = async (file: string | undefined): Promise<Record<string, string>> => {
+export const readDescriptions = async (
+  file: string | undefined,
+): Promise<Record<string, string>> => {
   if (!file) {
     return {}
   }

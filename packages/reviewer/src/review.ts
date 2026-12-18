@@ -149,6 +149,7 @@ import {
 } from './schedule'
 import type { AdaptiveKey, Ceiling, RoundCosts } from './schedule'
 import { seedFor } from './seed'
+import { sliceFile } from './slice'
 import type { Seed } from './seed'
 import { admitLearnings, makeReader, prepare } from './snapshot'
 import type { Reader, Snapshot } from './snapshot'
@@ -3338,6 +3339,24 @@ export interface ClaimVerdict {
 }
 
 /**
+ * Tokens of one benchmark conversation. With a request that reported no usage the exact totals
+ * are unknown: keep the reported part and add the estimate the scheduler charged for the rest.
+ */
+const chargedTokens = (run: RunState) => {
+  const usage = usageOf(run)
+  const known = usage.reported ?? {
+    inputTokens: usage.inputTokens ?? 0,
+    outputTokens: usage.outputTokens ?? 0,
+  }
+  const estimated = Math.max(0, run.tokensSeen - known.inputTokens - known.outputTokens)
+  return {
+    inputTokens: known.inputTokens + estimated,
+    outputTokens: known.outputTokens,
+    ...(estimated ? { estimatedTokens: estimated } : null),
+  }
+}
+
+/**
  * Manual benchmark only: send given claims straight to the verifier a review uses, each in a fresh
  * conversation with the same excerpts, diff and outline and a fixed allowance. No investigation and
  * no findings. Lets a benchmark measure how the verifier treats known defects and known non-defects.
@@ -3407,19 +3426,7 @@ export const verifyClaims = (
           byDeadline(hard.deadline, 'time limit reached during verification'),
         ),
       )
-      const usage = usageOf(run)
-      // With a request that reported no usage the exact totals are unknown. Keep the reported
-      // part and add the estimate the scheduler charged for the rest.
-      const known = usage.reported ?? {
-        inputTokens: usage.inputTokens ?? 0,
-        outputTokens: usage.outputTokens ?? 0,
-      }
-      const estimated = Math.max(0, run.tokensSeen - known.inputTokens - known.outputTokens)
-      const tokens = {
-        inputTokens: known.inputTokens + estimated,
-        outputTokens: known.outputTokens,
-        ...(estimated ? { estimatedTokens: estimated } : null),
-      }
+      const tokens = chargedTokens(run)
       if (outcome._tag === 'Failure') {
         out.push({
           verdict: 'error',
@@ -3441,4 +3448,160 @@ export const verifyClaims = (
       }
     }
     return out
+  }).pipe(Effect.mapError((error) => new Error(describeError(error, input.model.apiKey))))
+
+/** A head line range of one changed file. */
+export interface CodeSlice {
+  path: string
+  /** Lines at the head, inclusive. */
+  start: number
+  end: number
+}
+
+/** What one slice investigation may use. */
+export interface SliceAllowance {
+  maxTokens: number
+  maxRequests: number
+  maxToolCalls: number
+  wallSeconds: number
+  maxTurns: number
+}
+
+/** About what one group of an ordinary review gets: a third of a standard pass's investigation. */
+export const SLICE_ALLOWANCE: SliceAllowance = {
+  maxTokens: Math.round((standardPass.maxTokens * INVESTIGATION_SHARE) / PART_SHARES),
+  maxRequests: Math.round((standardPass.maxRequests * INVESTIGATION_SHARE) / PART_SHARES),
+  maxToolCalls: Math.round((standardPass.maxToolCalls * INVESTIGATION_SHARE) / PART_SHARES),
+  wallSeconds: 300,
+  maxTurns: 16,
+}
+
+export interface SliceInvestigation {
+  /** Proposed candidates that passed the screening a review applies before verification. */
+  candidates: Array<Candidate>
+  /** Proposed candidates the screening set aside, with the reason. */
+  setAside: ReviewResult['rejected']
+  /** What ended the tool rounds or the answer early, when a limit did. */
+  stopped?: ReviewStopCode
+  /** The conversation failed. Candidates read from its unusable replies are still returned. */
+  error?: string
+  /** Compact descriptions of the reads that returned code. */
+  reads: Array<string>
+  requests: number
+  toolCalls: number
+  /** Reported input tokens, plus `estimatedTokens` when a request reported no usage. */
+  inputTokens: number
+  outputTokens: number
+  estimatedTokens?: number
+  /** Wall time of the conversation, without the Git preparation. */
+  ms: number
+}
+
+/**
+ * Manual benchmark only: one investigation conversation about one slice of a changed file, as a
+ * review runs it for one group. Same preparation, settings from the trusted base, access rules,
+ * prompts, tools, answer handling and candidate screening. No verification and no findings. Lets a
+ * benchmark measure what the investigator proposes for a known place in minutes.
+ */
+export const investigateSlice = (
+  input: Pick<ReviewInput, 'cwd' | 'base' | 'head' | 'model' | 'title' | 'description'>,
+  slice: CodeSlice,
+  allowance: SliceAllowance = SLICE_ALLOWANCE,
+): Effect.Effect<SliceInvestigation, Error> =>
+  Effect.gen(function* () {
+    checkModelConfig(input.model)
+    const snap = yield* prepare({ cwd: input.cwd, base: input.base, head: input.head })
+    // As in a review: with broken repository settings Rook cannot tell which files are excluded,
+    // so nothing is read for the model and nothing is sent.
+    if (snap.policy.errors.length > 0) {
+      return yield* Effect.fail(
+        new ReviewFailure(
+          `The repository review settings have errors, so Rook did not start. ${snap.policy.errors.map(sentence).join(' ')}`,
+        ),
+      )
+    }
+    const reader = makeReader(snap)
+    const path = reader.normalize(slice.path)
+    // Only files the review itself would show: excluded and skipped ones are not in the snapshot.
+    const file = snap.files.find((f) => f.path === path)
+    const part = file ? sliceFile(file, slice.start, slice.end) : undefined
+    if (!part) {
+      return yield* Effect.fail(
+        new ReviewFailure(
+          `${path}:${slice.start}-${slice.end} holds no changed line of a reviewed file`,
+        ),
+      )
+    }
+    const budget: Budget = { ...defaultBudget, ...allowance }
+    const run = makeRun(budget)
+    const ctx = makeContextBudget(modelLimits(input.model), replyCeiling(input.model))
+    const e: Engine = {
+      reader,
+      run,
+      ctx,
+      apiKey: input.model.apiKey,
+      calibration: 1,
+      requestMs: 0,
+      timed: 0,
+      growth: INITIAL_GROWTH,
+    }
+    const about: PullText = {
+      title: input.title,
+      description: fitDescription(
+        prDescription(input.description),
+        Math.floor(ctx.initialTarget * DESCRIPTION_SHARE),
+      ),
+    }
+    const outline = changeOutline(
+      snap,
+      tokensToBytes(Math.min(1024, Math.floor(ctx.initialTarget * 0.1))),
+    )
+    const prompt = groupPrompt(
+      snap,
+      about,
+      { index: 1, total: 1, files: [part], inventory: renderInventory([part], []) },
+      linkedOutline(importLinks(snap.files), [part], outline),
+    )
+    const startedAt = Date.now()
+    const hard = hardCeiling(budget, startedAt)
+    const talk = makeTalk(
+      hard,
+      allowance.maxTurns,
+      'investigating',
+      INVESTIGATION_TOKENS + estimateText(FINAL_INVESTIGATION_STOPPED),
+    )
+    const outcome = yield* Effect.result(
+      investigation(e, prompt, talk, hard).pipe(
+        withModel(input.model),
+        byDeadline(hard.deadline, 'time limit reached during investigation'),
+      ),
+    )
+    // A failed conversation can still have finished candidates in a reply Rook could not use.
+    const proposed =
+      outcome._tag === 'Success' ? outcome.success.final.candidates : (talk.salvaged ?? [])
+    const screened: Array<{ candidate: Candidate; invalid: string | undefined }> = []
+    for (const raw of proposed) {
+      const bound = boundCandidate(raw)
+      const candidate = { ...bound, path: reader.normalize(bound.path) }
+      screened.push({ candidate, invalid: yield* validate(snap, reader, candidate) })
+    }
+    const { accepted, rejected } = selectCandidates(
+      screened,
+      [],
+      snap.policy.settings.findLast((s) => s.key === 'profile')?.value === 'quiet',
+    )
+    const stopped = outcome._tag === 'Success' ? outcome.success.stopped : codeOf(outcome.failure)
+    return {
+      candidates: accepted,
+      setAside: rejected,
+      ...(stopped ? { stopped } : null),
+      ...(outcome._tag === 'Failure'
+        ? { error: describeError(outcome.failure, input.model.apiKey) }
+        : null),
+      reads: [...talk.scope.reads],
+      requests: run.requests,
+      toolCalls: run.toolCalls,
+      ...chargedTokens(run),
+      ms: Date.now() - startedAt,
+    } satisfies SliceInvestigation
   }).pipe(Effect.mapError((error) => new Error(describeError(error, input.model.apiKey))))

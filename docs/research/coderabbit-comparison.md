@@ -328,3 +328,5 @@ pnpm exec vpx ./benchmarks/coderabbit/oracle.ts --config <file> --out <oracle.js
 `descriptions` reads each pull request description through the GitHub CLI, as it read when CodeRabbit reviewed. The oracle sends only development answer-key items and decoys to the verifier and never reads held-out cases. Keep the machine awake for the whole run. A review that sleeps through part of it stops on its time limit.
 
 A rerun of `review` skips cases already in the raw file. The offline tests use synthetic repositories, a scripted provider and stub judges.
+
+The [slice benchmark](slice-benchmark.md) checks only what the investigator proposes for each development item and takes a few minutes.

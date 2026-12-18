@@ -1,0 +1,1674 @@
+{
+  "schema": 1,
+  "generated": "2026-12-18",
+  "allowance": {
+    "maxTokens": 60000,
+    "maxRequests": 6,
+    "maxToolCalls": 12,
+    "wallSeconds": 300,
+    "maxTurns": 1
+  },
+  "descriptions": false,
+  "wallMs": 348070,
+  "tokens": {
+    "investigation": 1958960,
+    "judge": 437429
+  },
+  "judge": {
+    "asked": 119,
+    "cached": 0,
+    "unparsed": 0
+  },
+  "slices": [
+    {
+      "id": "datamodel-7635:1",
+      "case": "datamodel-7635",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 3,
+      "toolCalls": 2,
+      "tokens": 51664,
+      "ms": 60788,
+      "items": [
+        {
+          "id": "4729259683",
+          "group": "found",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4729259685",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4729259688",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4729259694",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4729259697",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "datamodel-7635:2",
+      "case": "datamodel-7635",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 3,
+      "toolCalls": 2,
+      "tokens": 51659,
+      "ms": 90919,
+      "items": [
+        {
+          "id": "4729259709",
+          "group": "found",
+          "proposed": false,
+          "nearby": 0
+        },
+        {
+          "id": "4729259713",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        },
+        {
+          "id": "4729259716",
+          "group": "found",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "filebrowser-3445:1",
+      "case": "filebrowser-3445",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 16186,
+      "ms": 12264,
+      "items": [
+        {
+          "id": "4683718901",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "filebrowser-3445:2",
+      "case": "filebrowser-3445",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 17818,
+      "ms": 11663,
+      "items": [
+        {
+          "id": "4683718912",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "filebrowser-3445:3",
+      "case": "filebrowser-3445",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 5,
+      "tokens": 21930,
+      "ms": 21352,
+      "items": [
+        {
+          "id": "4683718928",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "filebrowser-3445:4",
+      "case": "filebrowser-3445",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 15418,
+      "ms": 15155,
+      "items": [
+        {
+          "id": "4683718938",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "filebrowser-3445:5",
+      "case": "filebrowser-3445",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 4,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 31848,
+      "ms": 39088,
+      "items": [
+        {
+          "id": "4683718973",
+          "group": "found",
+          "proposed": true,
+          "nearby": 4
+        },
+        {
+          "id": "4683718982",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 4
+        }
+      ]
+    },
+    {
+      "id": "filebrowser-3445:6",
+      "case": "filebrowser-3445",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 5,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 25853,
+      "ms": 36541,
+      "items": [
+        {
+          "id": "4683718993",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 5
+        },
+        {
+          "id": "4683719002",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 5
+        },
+        {
+          "id": "4683719013",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 5
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:1",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 25268,
+      "ms": 34901,
+      "items": [
+        {
+          "id": "4729534243",
+          "group": "found",
+          "proposed": false,
+          "nearby": 2
+        },
+        {
+          "id": "4729534248",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:2",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 6,
+      "tokens": 33452,
+      "ms": 29559,
+      "items": [
+        {
+          "id": "4729534255",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:3",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 6,
+      "tokens": 27983,
+      "ms": 27115,
+      "items": [
+        {
+          "id": "4729534259",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        },
+        {
+          "id": "4729534263",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:4",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 24383,
+      "ms": 26448,
+      "items": [
+        {
+          "id": "4729534274",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:5",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 5,
+      "tokens": 25628,
+      "ms": 20100,
+      "items": [
+        {
+          "id": "4729534277",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:6",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 5,
+      "tokens": 31994,
+      "ms": 25852,
+      "items": [
+        {
+          "id": "4729534280",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4729534282",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:7",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 28936,
+      "ms": 15263,
+      "items": [
+        {
+          "id": "4729534283",
+          "group": "found",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:8",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 5,
+      "tokens": 24545,
+      "ms": 22333,
+      "items": [
+        {
+          "id": "4729534285",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4729534287",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 1
+        },
+        {
+          "id": "4729534289",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4729534291",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:9",
+      "case": "gauzy-12234",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 25262,
+      "ms": 15604,
+      "items": [
+        {
+          "id": "4729534302",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "meshery-24666:1",
+      "case": "meshery-24666",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 39620,
+      "ms": 24533,
+      "items": [
+        {
+          "id": "4732528485",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        },
+        {
+          "id": "4732528489",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "meshery-24666:2",
+      "case": "meshery-24666",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 46686,
+      "ms": 31240,
+      "items": [
+        {
+          "id": "4732528491",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4732528494",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "meshery-24666:3",
+      "case": "meshery-24666",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 33708,
+      "ms": 23443,
+      "items": [
+        {
+          "id": "4732528504",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "orval-4642:1",
+      "case": "orval-4642",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 18145,
+      "ms": 20932,
+      "items": [
+        {
+          "id": "4744185124",
+          "group": "found",
+          "proposed": false,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "orval-4642:2",
+      "case": "orval-4642",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 27937,
+      "ms": 39098,
+      "items": [
+        {
+          "id": "4744185161",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "orval-4642:3",
+      "case": "orval-4642",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 23245,
+      "ms": 17373,
+      "items": [
+        {
+          "id": "4744185171",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "pd-11571:1",
+      "case": "pd-11571",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 22080,
+      "ms": 10338,
+      "items": [
+        {
+          "id": "4535799944",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "pd-11571:2",
+      "case": "pd-11571",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 21644,
+      "ms": 11017,
+      "items": [
+        {
+          "id": "4535799958",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "pd-11571:3",
+      "case": "pd-11571",
+      "kind": "labeled",
+      "state": "done",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 1,
+      "toolCalls": 0,
+      "tokens": 10678,
+      "ms": 6454,
+      "items": [
+        {
+          "id": "4535799970",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "pd-11571:4",
+      "case": "pd-11571",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 21743,
+      "ms": 10457,
+      "items": [
+        {
+          "id": "4535799984",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "pd-11571:5",
+      "case": "pd-11571",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 22946,
+      "ms": 9147,
+      "items": [
+        {
+          "id": "4535800026",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "pd-11571:6",
+      "case": "pd-11571",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 1,
+      "tokens": 21215,
+      "ms": 9382,
+      "items": [
+        {
+          "id": "4535800048",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "pd-11571:7",
+      "case": "pd-11571",
+      "kind": "labeled",
+      "state": "done",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 1,
+      "toolCalls": 0,
+      "tokens": 10654,
+      "ms": 6518,
+      "items": [
+        {
+          "id": "4535800067",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "proxmox-csi-701:1",
+      "case": "proxmox-csi-701",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 22814,
+      "ms": 26454,
+      "items": [
+        {
+          "id": "4719359940",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4719359946",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4719359952",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "proxmox-csi-701:2",
+      "case": "proxmox-csi-701",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 26945,
+      "ms": 21987,
+      "items": [
+        {
+          "id": "4719359963",
+          "group": "found",
+          "proposed": true,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "proxmox-csi-701:3",
+      "case": "proxmox-csi-701",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 3,
+      "toolCalls": 3,
+      "tokens": 53447,
+      "ms": 82242,
+      "items": [
+        {
+          "id": "4719360029",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4719360036",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4719360047",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "proxmox-csi-701:4",
+      "case": "proxmox-csi-701",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 3,
+      "toolCalls": 2,
+      "tokens": 51456,
+      "ms": 79266,
+      "items": [
+        {
+          "id": "4719360054",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4719360059",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:1",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 23570,
+      "ms": 33958,
+      "items": [
+        {
+          "id": "4707734561",
+          "group": "found",
+          "proposed": true,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:2",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 26015,
+      "ms": 29235,
+      "items": [
+        {
+          "id": "4707734569",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 1
+        },
+        {
+          "id": "4707734576",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:3",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 32097,
+      "ms": 25323,
+      "items": [
+        {
+          "id": "4707734584",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        },
+        {
+          "id": "4707734598",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:4",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 19776,
+      "ms": 16290,
+      "items": [
+        {
+          "id": "4707734608",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:5",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 5,
+      "tokens": 24463,
+      "ms": 17316,
+      "items": [
+        {
+          "id": "4707734618",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:6",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 3,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 27745,
+      "ms": 31773,
+      "items": [
+        {
+          "id": "4707734629",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 3
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:7",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 7,
+      "tokens": 26263,
+      "ms": 25762,
+      "items": [
+        {
+          "id": "4707734639",
+          "group": "found",
+          "proposed": true,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:8",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 23764,
+      "ms": 25413,
+      "items": [
+        {
+          "id": "4707734649",
+          "group": "found",
+          "proposed": true,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "rustrak-611:9",
+      "case": "rustrak-611",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 19340,
+      "ms": 12043,
+      "items": [
+        {
+          "id": "4707734658",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "skim-1226:1",
+      "case": "skim-1226",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 20793,
+      "ms": 12634,
+      "items": [
+        {
+          "id": "4728891634",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "skim-1226:2",
+      "case": "skim-1226",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 20526,
+      "ms": 7757,
+      "items": [
+        {
+          "id": "4728891635",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "skim-1226:3",
+      "case": "skim-1226",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 5,
+      "tokens": 29767,
+      "ms": 27192,
+      "items": [
+        {
+          "id": "4728891647",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "skim-1226:4",
+      "case": "skim-1226",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 5,
+      "tokens": 37007,
+      "ms": 29614,
+      "items": [
+        {
+          "id": "4728891649",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "taranis-1300:1",
+      "case": "taranis-1300",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 3,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 19323,
+      "ms": 31227,
+      "items": [
+        {
+          "id": "4615887058",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 3
+        },
+        {
+          "id": "4615887065",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 3
+        },
+        {
+          "id": "4615887075",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 3
+        },
+        {
+          "id": "4615887093",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 3
+        }
+      ]
+    },
+    {
+      "id": "taranis-1300:2",
+      "case": "taranis-1300",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 6,
+      "tokens": 19772,
+      "ms": 22654,
+      "items": [
+        {
+          "id": "4615887111",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "tuliprox-1006:1",
+      "case": "tuliprox-1006",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 28640,
+      "ms": 52774,
+      "items": [
+        {
+          "id": "4703082554",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 2
+        },
+        {
+          "id": "4703082558",
+          "group": "found",
+          "proposed": true,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "tuliprox-1006:2",
+      "case": "tuliprox-1006",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 6,
+      "tokens": 24513,
+      "ms": 17956,
+      "items": [
+        {
+          "id": "4703082564",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "tuliprox-1006:3",
+      "case": "tuliprox-1006",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 29075,
+      "ms": 37044,
+      "items": [
+        {
+          "id": "4703082570",
+          "group": "found",
+          "proposed": true,
+          "nearby": 2
+        },
+        {
+          "id": "4703082577",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 2
+        },
+        {
+          "id": "4703082581",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "tuliprox-1006:4",
+      "case": "tuliprox-1006",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 28385,
+      "ms": 23150,
+      "items": [
+        {
+          "id": "4703082592",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "tuliprox-1006:5",
+      "case": "tuliprox-1006",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 2,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 16927,
+      "ms": 30584,
+      "items": [
+        {
+          "id": "4703082596",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 2
+        },
+        {
+          "id": "4703082604",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 2
+        }
+      ]
+    },
+    {
+      "id": "tuliprox-1006:6",
+      "case": "tuliprox-1006",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 21748,
+      "ms": 25162,
+      "items": [
+        {
+          "id": "4703082609",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "webpack-23443:1",
+      "case": "webpack-23443",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 1,
+      "tokens": 30961,
+      "ms": 24098,
+      "items": [
+        {
+          "id": "4614691665",
+          "group": "missed",
+          "proposed": true,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "webpack-23443:2",
+      "case": "webpack-23443",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 31653,
+      "ms": 19414,
+      "items": [
+        {
+          "id": "4614691798",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "webpack-23443:3",
+      "case": "webpack-23443",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "invalid-output",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 44258,
+      "ms": 71535,
+      "items": [
+        {
+          "id": "4614691844",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        },
+        {
+          "id": "4614691867",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "webpack-23443:4",
+      "case": "webpack-23443",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "invalid-output",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 42470,
+      "ms": 73448,
+      "items": [
+        {
+          "id": "4614691900",
+          "group": "found",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "webpack-23443:5",
+      "case": "webpack-23443",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 3,
+      "toolCalls": 4,
+      "tokens": 61530,
+      "ms": 82160,
+      "items": [
+        {
+          "id": "4614691934",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4614691943",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        },
+        {
+          "id": "4614691953",
+          "group": "found",
+          "proposed": true,
+          "nearby": 1
+        },
+        {
+          "id": "4614691966",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "webpack-23443:6",
+      "case": "webpack-23443",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 31980,
+      "ms": 13287,
+      "items": [
+        {
+          "id": "4614691998",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 0
+        }
+      ]
+    },
+    {
+      "id": "webpack-23443:7",
+      "case": "webpack-23443",
+      "kind": "labeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 32283,
+      "ms": 19939,
+      "items": [
+        {
+          "id": "4614692019",
+          "group": "missed",
+          "proposed": false,
+          "nearby": 1
+        }
+      ]
+    },
+    {
+      "id": "gauzy-12234:u1",
+      "case": "gauzy-12234",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 14917,
+      "ms": 9703,
+      "items": []
+    },
+    {
+      "id": "meshery-24666:u1",
+      "case": "meshery-24666",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 29626,
+      "ms": 13689,
+      "items": []
+    },
+    {
+      "id": "orval-4642:u1",
+      "case": "orval-4642",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 4,
+      "tokens": 17674,
+      "ms": 13113,
+      "items": []
+    },
+    {
+      "id": "pd-11571:u1",
+      "case": "pd-11571",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 2,
+      "tokens": 24552,
+      "ms": 12400,
+      "items": []
+    },
+    {
+      "id": "proxmox-csi-701:u1",
+      "case": "proxmox-csi-701",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 6,
+      "tokens": 12967,
+      "ms": 14266,
+      "items": []
+    },
+    {
+      "id": "rustrak-611:u1",
+      "case": "rustrak-611",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 7,
+      "tokens": 22150,
+      "ms": 13692,
+      "items": []
+    },
+    {
+      "id": "skim-1226:u1",
+      "case": "skim-1226",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 6,
+      "tokens": 21086,
+      "ms": 12843,
+      "items": []
+    },
+    {
+      "id": "taranis-1300:u1",
+      "case": "taranis-1300",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 16190,
+      "ms": 18002,
+      "items": []
+    },
+    {
+      "id": "tuliprox-1006:u1",
+      "case": "tuliprox-1006",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 0,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 5,
+      "tokens": 16713,
+      "ms": 12413,
+      "items": []
+    },
+    {
+      "id": "webpack-23443:u1",
+      "case": "webpack-23443",
+      "kind": "unlabeled",
+      "state": "done",
+      "stopped": "turns",
+      "candidates": 1,
+      "setAside": 0,
+      "requests": 2,
+      "toolCalls": 3,
+      "tokens": 33651,
+      "ms": 23714,
+      "items": []
+    }
+  ]
+}
