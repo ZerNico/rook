@@ -388,8 +388,10 @@ interface Talk {
    */
   grow?: (stop: ReviewStopCode) => boolean
   /**
-   * Candidates finished in a reply that was cut and then taken back out of the conversation to
-   * ask again with a larger limit. The new reply may leave them out, so they join the answer.
+   * Candidates Rook could read in a reply it could not use: one that was cut and taken back out
+   * of the conversation to ask again with a larger limit, or an answer that was cut off or not
+   * valid JSON. A later reply may leave them out, so they join the answer. When the conversation
+   * fails instead, whoever started it still finds them here.
    */
   salvaged?: Array<Candidate>
 }
@@ -864,6 +866,9 @@ const askReview = <A extends { candidates: ReadonlyArray<Candidate> }>(
           kept.push(c)
         }
       }
+      // Also for the caller: a failure below, such as a context overflow on the repair request,
+      // must not take them along.
+      talk.salvaged = joinCandidates(talk.salvaged ?? [], kept)
     }
     keep(ask.cut ?? '')
     const outcome = yield* Effect.result(
@@ -1944,6 +1949,11 @@ const inference = (
           byMovingDeadline(() => investigationHardDeadline, 'The review ran past its time limit'),
         ),
       )
+      // A conversation that failed can still have finished candidates in an answer Rook could
+      // not use. They go to verification on their own. The group is not credited for them.
+      if (outcome._tag === 'Failure') {
+        orphans.push(...joinCandidates(orphans, talk.salvaged ?? []).slice(orphans.length))
+      }
       // The replies for this group ran into the length limit, and the limit cannot grow further.
       // Review the group again in smaller ones: less to reason about in one reply, and a
       // shorter request leaves more of the window for it.
@@ -2095,7 +2105,7 @@ const inference = (
         deadline: () => investigationHardDeadline,
         grow: (code) => progressing() && grow(code),
         perCandidateTokens,
-        carried: orphans.length,
+        orphans,
         assessmentTokens,
         about,
         outline,
@@ -2653,8 +2663,8 @@ const recoverGaps = (
     /** Grow the pass when the limit named by the code stopped a second look that still helps. */
     grow?: (code: ReviewStopCode) => boolean
     perCandidateTokens: number
-    /** Candidates kept from groups that were split, besides those in `done`. */
-    carried: number
+    /** Candidates kept from conversations that were split or failed, besides those in `done`. */
+    orphans: Array<Candidate>
     assessmentTokens: number
     about: PullText
     outline: string
@@ -2683,7 +2693,8 @@ const recoverGaps = (
     const seedBytes = Math.min(SEED_BYTES, tokensToBytes(Math.floor(ctx.initialTarget * 0.1)))
     let consecutiveErrors = 0
     for (const [index, batch] of batches.entries()) {
-      const candidates = opts.carried + done.reduce((sum, d) => sum + d.final.candidates.length, 0)
+      const candidates =
+        opts.orphans.length + done.reduce((sum, d) => sum + d.final.candidates.length, 0)
       const reserve = verificationReserve(run.budget, candidates + 1, perCandidateTokens)
       const ceilingNow = () =>
         lower(reserveUnder(hard, reserve), {
@@ -2841,6 +2852,9 @@ const recoverGaps = (
         ),
       )
       if (outcome._tag === 'Failure') {
+        opts.orphans.push(
+          ...joinCandidates(opts.orphans, talk.salvaged ?? []).slice(opts.orphans.length),
+        )
         const code = codeOf(outcome.failure)
         noteStop(run, code)
         run.progress({

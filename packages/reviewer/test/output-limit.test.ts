@@ -699,6 +699,40 @@ describe('a group whose replies stay cut', () => {
   })
 })
 
+const firstUser = (req: ChatRequest) =>
+  textOf(req.messages.find((m) => m.role === 'user') ?? { role: 'user' })
+
+describe('candidates of a conversation that did not finish', () => {
+  it('survive a context overflow on the repair request', async () => {
+    const none = planned({ final: { summary: 'Values.', walkthrough: [], candidates: [] } })
+    const { result, progress } = await run(
+      (req, i) => {
+        if (isVerifier(req) || !whole(req)) {
+          return none(req, i)
+        }
+        if (!req.response_format) {
+          return { content: 'done' }
+        }
+        // The answer is cut after two candidates, and the provider rejects the repair request.
+        return lastUser(req).includes('Your previous answer could not be used')
+          ? {
+              status: 400,
+              body: { error: { message: 'This request exceeds the maximum context length' } },
+            }
+          : { content: cutAfterTwo(), cut: true }
+      },
+      { maxOutputTokens: 4096 },
+      largeRepo(),
+    )
+    expect(progress).toContainEqual(
+      expect.stringContaining('because the provider said the request was too large'),
+    )
+    // The smaller groups found nothing. The two candidates still reach verification.
+    expect(result.findings.map((f) => f.line).sort((a, b) => a - b)).toEqual([1, 2])
+    expect(result.complete).toBe(true)
+  })
+})
+
 describe('answer limit wording', () => {
   it('tells the investigator how many candidates one answer holds', () => {
     for (const text of [INVESTIGATOR_SYSTEM, FINAL_INVESTIGATION]) {
