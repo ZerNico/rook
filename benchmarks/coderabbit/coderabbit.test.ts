@@ -8,6 +8,8 @@ import type { ScriptedProvider } from '../../evals/scripted-provider'
 import { parseConfigFile } from '../model-config'
 import type { AnswerItem, BenchmarkCase } from './dataset'
 import { categories, dataset, HELD_OUT_COUNT, problems, SPLIT_SEED, splitIds } from './dataset'
+import { anchorLine, claimOf, decoys, summarizeOracle } from './oracle'
+import type { OracleRow } from './oracle'
 import { makeJudge } from './judge'
 import { diffSections, hunkRanges, nearbyDiff, nextCeiling, reviewCase, TOKEN_STOP } from './run'
 import type { CaseRun, Judge, RookFinding } from './score'
@@ -482,5 +484,58 @@ describe('end to end on a synthetic repository', () => {
     await expect(judge.match(matchPrompt(answer(), finding(), undefined, false))).rejects.toThrow(
       /^Judge request failed with status 500$/,
     )
+  })
+})
+
+const row = (kind: OracleRow['kind'], verdict: OracleRow['verdict']): OracleRow => ({
+  case: 'c',
+  id: 'i',
+  kind,
+  group: 'logic',
+  verdict,
+  reason: '',
+  inputTokens: 10,
+  outputTokens: 1,
+})
+
+describe('verifier oracle', () => {
+  it('uses only development cases and never an answer-key location as a decoy', () => {
+    expect(decoys.length).toBeGreaterThanOrEqual(30)
+    for (const d of decoys) {
+      const c = dataset.find((x) => x.id === d.case)
+      expect(c?.heldOut).toBe(false)
+      expect(c?.answers.some((a) => a.id === d.id)).toBe(false)
+      expect(d.claim.length).toBeLessThanOrEqual(160)
+      expect(d.link.startsWith(`https://github.com/${c?.repo}/pull/`)).toBe(true)
+    }
+  })
+
+  it('anchors on the last added line in range, else a nearby one', () => {
+    expect(anchorLine(new Set([3, 5, 9]), 4, 6)).toBe(5)
+    expect(anchorLine(new Set([12]), 4, 8)).toBe(12)
+    expect(anchorLine(new Set([1]), 8, 8)).toBe(undefined)
+    expect(claimOf('a.ts', 5, 4, 6, 'x', 'minor').evidence).toEqual([
+      'a.ts:4-6 is the code this claim is about',
+    ])
+    expect(claimOf('a.ts', 9, 9, 9, 'x', 'minor').evidence).toEqual([
+      'a.ts:9 is the code this claim is about',
+    ])
+  })
+
+  it('counts rejected defects and confirmed decoys over anchorable claims', () => {
+    const s = summarizeOracle([
+      row('answer', 'confirmed'),
+      row('answer', 'rejected'),
+      row('answer', 'insufficient'),
+      row('answer', 'not-anchorable'),
+      row('decoy', 'confirmed'),
+      row('decoy', 'rejected'),
+    ])
+    expect(s.answers.claims).toBe(3)
+    expect(s.answers.notAnchorable).toBe(1)
+    expect(s.falseRejectRate).toBe(0.333)
+    expect(s.notConfirmedRate).toBe(0.667)
+    expect(s.falseConfirmRate).toBe(0.5)
+    expect(s.tokens).toBe(66)
   })
 })

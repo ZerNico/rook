@@ -2796,3 +2796,98 @@ export const reviewWith = (
   })
 
 export const review = (input: ReviewInput): Effect.Effect<ReviewResult, Error> => reviewWith(input)
+
+/** What one claim needs from `verifyClaims`: the allowance a single verification may use. */
+export interface ClaimAllowance {
+  maxTokens: number
+  maxRequests: number
+  maxToolCalls: number
+  wallSeconds: number
+  maxTurns: number
+}
+
+export interface ClaimVerdict {
+  verdict: Verdict['verdict'] | 'skipped' | 'error'
+  reason: string
+  inputTokens: number
+  outputTokens: number
+}
+
+/**
+ * Manual benchmark only: send given claims straight to the verifier a review uses, each in a fresh
+ * conversation with the same excerpts, diff and outline and a fixed allowance. No investigation and
+ * no findings. Lets a benchmark measure how the verifier treats known defects and known non-defects.
+ */
+export const verifyClaims = (
+  input: Pick<ReviewInput, 'cwd' | 'base' | 'head' | 'model'>,
+  claims: ReadonlyArray<Candidate>,
+  allowance: ClaimAllowance,
+): Effect.Effect<Array<ClaimVerdict>, Error> =>
+  Effect.gen(function* () {
+    checkModelConfig(input.model)
+    const snap = yield* prepare({ cwd: input.cwd, base: input.base, head: input.head })
+    const reader = makeReader(snap)
+    const ctx = makeContextBudget(modelLimits(input.model))
+    const outline = changeOutline(snap, tokensToBytes(Math.min(1024, ctx.initialTarget * 0.1)))
+    const diffBytes = Math.min(12_000, tokensToBytes(Math.floor(ctx.initialTarget * 0.25)))
+    const excerptBytes = Math.min(6000, tokensToBytes(Math.floor(ctx.initialTarget * 0.15)))
+    const out: Array<ClaimVerdict> = []
+    for (const raw of claims) {
+      const c = { ...raw, path: reader.normalize(raw.path) }
+      const budget: Budget = { ...defaultBudget, ...allowance }
+      const run = makeRun(budget)
+      setStage(run, 'verification')
+      const e: Engine = {
+        reader,
+        run,
+        ctx,
+        apiKey: input.model.apiKey,
+        calibration: 1,
+        requestMs: 0,
+        timed: 0,
+        growth: INITIAL_GROWTH,
+      }
+      const hard = hardCeiling(budget, Date.now())
+      const excerpts = yield* excerptsFor(snap, reader, c, c.evidence, excerptBytes)
+      const prompt = verifierPrompt(
+        c,
+        reader.diffAround(c.path, c.line, diffBytes),
+        outline,
+        excerpts.text,
+      )
+      const promptTokens = estimateText(VERIFIER_SYSTEM) + estimateText(prompt)
+      const tightTokens =
+        Math.ceil(promptTokens + VERDICT_TOKENS + estimateText(FINAL_VERDICT_TIGHT)) +
+        Math.min(ctx.limits.maxOutputTokens, ROUND_OUTPUT)
+      const outcome = yield* Effect.result(
+        verify(
+          e,
+          c,
+          prompt,
+          promptTokens,
+          hard,
+          tightTokens,
+          excerpts.complete,
+          allowance.maxTurns,
+        ).pipe(
+          withModel(input.model),
+          byDeadline(hard.deadline, 'time limit reached during verification'),
+        ),
+      )
+      const usage = usageOf(run)
+      const tokens = { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 }
+      if (outcome._tag === 'Failure') {
+        out.push({
+          verdict: 'error',
+          reason: describeError(outcome.failure, input.model.apiKey),
+          ...tokens,
+        })
+      } else if (outcome.success.kind === 'skipped') {
+        out.push({ verdict: 'skipped', reason: outcome.success.reason, ...tokens })
+      } else {
+        const v = outcome.success.verdict
+        out.push({ verdict: v.verdict, reason: v.reason.trim().slice(0, 600), ...tokens })
+      }
+    }
+    return out
+  }).pipe(Effect.mapError((error) => new Error(describeError(error, input.model.apiKey))))

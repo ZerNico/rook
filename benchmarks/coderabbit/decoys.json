@@ -1,0 +1,284 @@
+{
+  "note": "Decoys for the verifier oracle: addressed or open CodeRabbit comments on development cases that the labelling rules do not count as defects in shipped code. Paraphrased.",
+  "decoys": [
+    {
+      "case": "proxmox-csi-701",
+      "id": "4719359971",
+      "path": "docs/pvecsictl.md",
+      "line": 198,
+      "kind": "docs",
+      "claim": "The guide says a pre-move failure always recreates the claim, but a failed abort write leaves it held",
+      "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359971"
+    },
+    {
+      "case": "proxmox-csi-701",
+      "id": "4719360001",
+      "path": "GLOSSARY.md",
+      "line": 12,
+      "kind": "docs",
+      "claim": "The glossary calls a held claim quiesced, although pods can still use it",
+      "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719360001"
+    },
+    {
+      "case": "proxmox-csi-701",
+      "id": "4719359995",
+      "path": "docs/pvecsictl.md",
+      "line": 202,
+      "kind": "docs",
+      "claim": "The guide does not say that a failed commit leaves the claim terminating and prints no manifests",
+      "link": "https://github.com/sergelogvinov/proxmox-csi-plugin/pull/701#discussion_r4719359995"
+    },
+    {
+      "case": "meshery-24666",
+      "id": "4732528479",
+      "path": "docs/content/en/guides/mesheryctl/authenticate-with-meshery-via-cli/index.md",
+      "line": 73,
+      "kind": "docs",
+      "claim": "The signup guide leaves out that the selected provider must support the signup API",
+      "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528479"
+    },
+    {
+      "case": "meshery-24666",
+      "id": "4732528481",
+      "path": "mesheryctl/internal/cli/root/system/error.go",
+      "line": 653,
+      "kind": "docs",
+      "claim": "Error titles built with Sprintf come out empty in the generated error reference",
+      "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528481"
+    },
+    {
+      "case": "meshery-24666",
+      "id": "4732528495",
+      "path": "mesheryctl/internal/cli/root/system/signup_flow.go",
+      "line": 852,
+      "kind": "wording",
+      "claim": "After account creation, a failed verify tells the user to sign up again, which the provider refuses",
+      "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528495"
+    },
+    {
+      "case": "meshery-24666",
+      "id": "4732528498",
+      "path": "mesheryctl/internal/cli/root/system/signup_test.go",
+      "line": 199,
+      "kind": "tests",
+      "claim": "The test mock matches routes by suffix, so a request with another signup id still verifies",
+      "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528498"
+    },
+    {
+      "case": "meshery-24666",
+      "id": "4732528500",
+      "path": "mesheryctl/internal/cli/root/system/signup_test.go",
+      "line": 953,
+      "kind": "tests",
+      "claim": "The tests call RunE directly and skip flag validation, so a broken exit status would not be caught",
+      "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528500"
+    },
+    {
+      "case": "meshery-24666",
+      "id": "4732528501",
+      "path": "mesheryctl/internal/cli/root/system/signup_test.go",
+      "line": 1049,
+      "kind": "tests",
+      "claim": "The cancellation test cancels before the flow starts, so it never exercises a create transport failure",
+      "link": "https://github.com/meshery/meshery/pull/24666#discussion_r4732528501"
+    },
+    {
+      "case": "skim-1226",
+      "id": "4728891630",
+      "path": "benches/ui_latency.py",
+      "line": 80,
+      "kind": "benchmark",
+      "claim": "A missing input file fails inside the feeder thread and the benchmark reports an empty workload",
+      "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891630"
+    },
+    {
+      "case": "skim-1226",
+      "id": "4728891644",
+      "path": "src/lib_tests.rs",
+      "line": 109,
+      "kind": "tests",
+      "claim": "The allocator test fails when a purge delay override is set in the environment",
+      "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891644"
+    },
+    {
+      "case": "skim-1226",
+      "id": "4728891653",
+      "path": "tests/defaults.rs",
+      "line": 12,
+      "kind": "tests",
+      "claim": "The fixture waits for the earlier batch, so the test does not reproduce the in-flight overlap",
+      "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891653"
+    },
+    {
+      "case": "skim-1226",
+      "id": "4728891656",
+      "path": "tests/listen.rs",
+      "line": 62,
+      "kind": "tests",
+      "claim": "The test does not check the focused row, so it passes even if the down action does nothing",
+      "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891656"
+    },
+    {
+      "case": "skim-1226",
+      "id": "4728891659",
+      "path": "tests/listen.rs",
+      "line": 80,
+      "kind": "tests",
+      "claim": "The test does not check the abort exit status, so a crash with empty output also passes",
+      "link": "https://github.com/skim-rs/skim/pull/1226#discussion_r4728891659"
+    },
+    {
+      "case": "tuliprox-1006",
+      "id": "4703082561",
+      "path": "backend/app/src/api/model/streams/live_edge_trim_stream.rs",
+      "line": 372,
+      "kind": "tests",
+      "claim": "The burst test does not poll the adapter while it fills the channel, so it can pass at the hold deadline",
+      "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082561"
+    },
+    {
+      "case": "tuliprox-1006",
+      "id": "4703082615",
+      "path": "docs/src/configuration/reverse-proxy.md",
+      "line": 166,
+      "kind": "docs",
+      "claim": "The docs call the burst seconds a maximum, but keyframe alignment can exceed it",
+      "link": "https://github.com/euzu/tuliprox/pull/1006#discussion_r4703082615"
+    },
+    {
+      "case": "rustrak-611",
+      "id": "4707734548",
+      "path": "apps/server/tests/integration/web_traffic_test.rs",
+      "line": 640,
+      "kind": "tests",
+      "claim": "The test accepts 401, 500 and 404 responses, so it passes when authorized users are refused",
+      "link": "https://github.com/rustrak/rustrak/pull/611#discussion_r4707734548"
+    },
+    {
+      "case": "taranis-1300",
+      "id": "4615887048",
+      "path": "docs/agents/llm-endpoints.md",
+      "line": 9,
+      "kind": "docs",
+      "claim": "The docs say model fields accept any id, which reads as a save guarantee despite batch validation",
+      "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887048"
+    },
+    {
+      "case": "taranis-1300",
+      "id": "4615887122",
+      "path": "src/frontend/tests/playwright/test_e2e_admin.py",
+      "line": 1933,
+      "kind": "tests",
+      "claim": "The test waits for any suggestions request, so an earlier request can satisfy the wait",
+      "link": "https://github.com/taranis-ai/taranis-ai/pull/1300#discussion_r4615887122"
+    },
+    {
+      "case": "orval-4642",
+      "id": "4744185184",
+      "path": "packages/core/src/schema-graph/request-projection.test.ts",
+      "line": 420,
+      "kind": "tests",
+      "claim": "The assertion also passes if the writable discriminator is typed as a plain string",
+      "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185184"
+    },
+    {
+      "case": "orval-4642",
+      "id": "4744185207",
+      "path": "packages/orval/src/readonly-arrays.test.ts",
+      "line": 361,
+      "kind": "tests",
+      "claim": "The expected type error happens for the wrong reason if native Headers are returned",
+      "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185207"
+    },
+    {
+      "case": "orval-4642",
+      "id": "4744185226",
+      "path": "packages/orval/src/readonly-arrays.test.ts",
+      "line": 472,
+      "kind": "tests",
+      "claim": "Both test rows mark kind as read only, so the parent annotation is never tested on its own",
+      "link": "https://github.com/orval-labs/orval/pull/4642#discussion_r4744185226"
+    },
+    {
+      "case": "gauzy-12234",
+      "id": "4729534249",
+      "path": "packages/utils/src/lib/formula/condition-evaluator.spec.ts",
+      "line": 204,
+      "kind": "tests",
+      "claim": "The browser dependency check misses side-effect imports such as an import of node:fs",
+      "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534249"
+    },
+    {
+      "case": "gauzy-12234",
+      "id": "4729534258",
+      "path": "packages/utils/src/lib/formula/evaluator.spec.ts",
+      "line": 362,
+      "kind": "tests",
+      "claim": "The unit test has a wall-clock limit that can fail on a slow CI worker",
+      "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534258"
+    },
+    {
+      "case": "gauzy-12234",
+      "id": "4729534276",
+      "path": "packages/utils/src/lib/formula/formula.conformance.spec.ts",
+      "line": 600,
+      "kind": "tests",
+      "claim": "The fixture formula compares padded text that the rule rows trim, so the two disagree",
+      "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534276"
+    },
+    {
+      "case": "gauzy-12234",
+      "id": "4729534279",
+      "path": "packages/utils/src/lib/formula/functions.ts",
+      "line": 336,
+      "kind": "wording",
+      "claim": "The min and max error message leaves out date-time lists as valid inputs",
+      "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534279"
+    },
+    {
+      "case": "gauzy-12234",
+      "id": "4729534294",
+      "path": "packages/utils/src/lib/formula/type-checker.ts",
+      "line": 193,
+      "kind": "performance",
+      "claim": "Building every path prefix for valid paths makes prefix construction quadratic",
+      "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534294"
+    },
+    {
+      "case": "gauzy-12234",
+      "id": "4729534292",
+      "path": "packages/utils/src/lib/formula/type-checker.spec.ts",
+      "line": 247,
+      "kind": "wording",
+      "claim": "The arity message says 1 values instead of 1 value",
+      "link": "https://github.com/ever-co/gauzy/pull/12234#discussion_r4729534292"
+    },
+    {
+      "case": "webpack-23443",
+      "id": "4614691641",
+      "path": ".changeset/286-svg-close-paths.md",
+      "line": 2,
+      "kind": "docs",
+      "claim": "The pull request adds two changesets for related work instead of one at the highest level",
+      "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691641"
+    },
+    {
+      "case": "webpack-23443",
+      "id": "4614691822",
+      "path": "lib/html/syntax-parser.js",
+      "line": 20319,
+      "kind": "performance",
+      "claim": "Straight path merging compares each new path with every merged box, which is quadratic",
+      "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691822"
+    },
+    {
+      "case": "webpack-23443",
+      "id": "4614691918",
+      "path": "lib/html/syntax-parser.js",
+      "line": 21070,
+      "kind": "performance",
+      "claim": "Each close command splices the unread path, which makes path cleanup quadratic",
+      "link": "https://github.com/webpack/webpack/pull/23443#discussion_r4614691918"
+    }
+  ]
+}

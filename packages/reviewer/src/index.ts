@@ -8,7 +8,15 @@ import { describeError } from './model'
 import { explainPolicyLines } from './policy'
 import { loadPolicy, prepare } from './snapshot'
 
-export { review, reviewWith, type ReviewInput, type ReviewOptions } from './review'
+export {
+  review,
+  reviewWith,
+  verifyClaims,
+  type ClaimAllowance,
+  type ClaimVerdict,
+  type ReviewInput,
+  type ReviewOptions,
+} from './review'
 export {
   answerFinding,
   ANSWER_BUDGET,

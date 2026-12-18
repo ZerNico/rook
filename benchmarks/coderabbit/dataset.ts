@@ -109,7 +109,7 @@ export const problems = (cases: ReadonlyArray<BenchmarkCase>) => {
   const out: Array<string> = []
   const ids = new Set<string>()
   const held = splitIds(
-    cases.filter((c) => !c.fresh).map((c) => c.id),
+    cases.flatMap((c) => (c.fresh ? [] : [c.id])),
     SPLIT_SEED,
     HELD_OUT_COUNT,
   )
