@@ -104,6 +104,48 @@ describe('verifier oracle entry point', () => {
   })
 })
 
+describe('verifier oracle safeguards', () => {
+  const claims = [
+    { ...candidate({ line: 6, evidence: ['src/users.ts:6 returns null'] }), severity: 'major' },
+  ] as const
+  const allowance = {
+    maxTokens: 50_000,
+    maxRequests: 6,
+    maxToolCalls: 6,
+    wallSeconds: 60,
+    maxTurns: 2,
+  }
+
+  it('sends nothing when the repository review settings have errors', async () => {
+    const provider = await startScriptedProvider(planned({}))
+    // A path filter that is not a list: Rook cannot tell which files the repository excludes.
+    const repo = makeRepo({
+      base: {
+        'src/users.ts': USERS_BASE,
+        'src/greeting.ts': GREETING,
+        '.coderabbit.yaml': 'reviews:\n  path_filters: "!src/**"\n',
+      },
+      changes: [{ 'src/users.ts': USERS_HEAD }],
+    })
+    cleanup.push(() => provider.close(), repo.cleanup)
+    await expect(
+      runEffect(
+        verifyClaims(
+          {
+            cwd: repo.dir,
+            base: 'main',
+            head: 'feature',
+            model: { baseUrl: provider.baseUrl, model: 'scripted' },
+          },
+          claims,
+          allowance,
+        ),
+      ),
+    ).rejects.toThrow(/review settings have errors.*path_filters must be a list/)
+    expect(provider.requests).toHaveLength(0)
+  })
+})
+
 const propertiesOf = (req: ChatRequest) => {
   const schema = req.response_format?.json_schema?.schema
   const props =

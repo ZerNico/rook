@@ -3293,6 +3293,15 @@ export const verifyClaims = (
   Effect.gen(function* () {
     checkModelConfig(input.model)
     const snap = yield* prepare({ cwd: input.cwd, base: input.base, head: input.head })
+    // As in a review: with broken repository settings Rook cannot tell which files are excluded,
+    // so nothing is read for the model and nothing is sent.
+    if (snap.policy.errors.length > 0) {
+      return yield* Effect.fail(
+        new ReviewFailure(
+          `The repository review settings have errors, so Rook did not start. ${snap.policy.errors.map(sentence).join(' ')}`,
+        ),
+      )
+    }
     const reader = makeReader(snap)
     const ctx = makeContextBudget(modelLimits(input.model), replyCeiling(input.model))
     const outline = changeOutline(snap, tokensToBytes(Math.min(1024, ctx.initialTarget * 0.1)))
