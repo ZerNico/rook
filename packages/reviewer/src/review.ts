@@ -386,6 +386,11 @@ interface Talk {
    * Asked only for a conversation whose last round found new code and that the pool cannot pay.
    */
   grow?: (stop: ReviewStopCode) => boolean
+  /**
+   * Candidates finished in a reply that was cut and then taken back out of the conversation to
+   * ask again with a larger limit. The new reply may leave them out, so they join the answer.
+   */
+  salvaged?: Array<Candidate>
 }
 
 export const makeTalk = (
@@ -573,6 +578,11 @@ export const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: Rou
         // The reply ran into its limit, often because the model spent it on reasoning. With room
         // to grow the limit, take the cut reply back out of the history and ask again.
         if (growReplyLimit(e, talk.phase, before + TOOL_TOKENS)) {
+          // The cut reply can be the start of the final answer. Keep what it finished.
+          talk.salvaged = joinCandidates(
+            talk.salvaged ?? [],
+            salvageCandidates(result.success.text),
+          )
           yield* Ref.set(chat.history, fitted)
           talk.scope.seen.clear()
           turn--
@@ -754,6 +764,15 @@ export const structured = <A>(
       ),
     )
   })
+
+/**
+ * `first`, then every candidate of `more` that restates none of `first`. Candidates restated
+ * within one answer are left alone: selection sets those aside by name.
+ */
+const joinCandidates = (first: ReadonlyArray<Candidate>, more: ReadonlyArray<Candidate>) => [
+  ...first,
+  ...more.filter((c) => !first.some((k) => sameCandidate(k, c))),
+]
 
 /**
  * Two answers of one conversation: later text wins, earlier candidates are kept and a restated
@@ -971,7 +990,10 @@ const investigation = (
             cut: stopped === 'output' ? text : undefined,
           })
       const rest = asked.lost ? [] : yield* restOf(e, chat, talk, repair, asked.value.candidates)
-      const final = { ...asked.value, candidates: [...asked.value.candidates, ...rest] }
+      const final = {
+        ...asked.value,
+        candidates: joinCandidates(talk.salvaged ?? [], [...asked.value.candidates, ...rest]),
+      }
       return { final, stopped: asked.lost ?? stopped, cut: asked.cut } satisfies Investigated
     }
     let answer = yield* investigate(e, chat, talk, { limit: rounds })
@@ -994,7 +1016,10 @@ const investigation = (
             cut: answer.stopped === 'output' ? answer.text : undefined,
           })
       const rest = asked.lost ? [] : yield* restOf(e, chat, talk, repair, asked.value.candidates)
-      const final = { ...asked.value, candidates: [...asked.value.candidates, ...rest] }
+      const final = {
+        ...asked.value,
+        candidates: joinCandidates(talk.salvaged ?? [], [...asked.value.candidates, ...rest]),
+      }
       const answered: Investigation = mergeAnswers(merged, final)
       merged = answered
       const open = (cause: ReviewStopCode): Investigated => ({

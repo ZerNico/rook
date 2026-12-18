@@ -253,18 +253,22 @@ const run = async (
   script: Script,
   model: Record<string, number> = {},
   repo: ReturnType<typeof makeRepo> = valuesRepo(),
+  options: Parameters<typeof reviewWith>[1] = {},
 ) => {
   const provider = await startScriptedProvider(script)
   cleanup.push(() => provider.close(), repo.cleanup)
   const progress: Array<string> = []
   const result = await runEffect(
-    reviewWith({
-      cwd: repo.dir,
-      base: 'main',
-      head: 'feature',
-      model: { baseUrl: provider.baseUrl, model: 'scripted', ...model },
-      onProgress: (p) => progress.push(p.message),
-    }),
+    reviewWith(
+      {
+        cwd: repo.dir,
+        base: 'main',
+        head: 'feature',
+        model: { baseUrl: provider.baseUrl, model: 'scripted', ...model },
+        onProgress: (p) => progress.push(p.message),
+      },
+      options,
+    ),
   )
   const stops = (result.diagnostics?.stops ?? []).map((s) => `${s.stage}:${s.code}`)
   return { provider, result, progress, stops }
@@ -351,6 +355,41 @@ const cutAfterTwo = () => {
   const text = answer([issue(0), issue(1), issue(2)])
   return text.slice(0, text.indexOf('"title":"Issue number 2') + 22)
 }
+
+describe('a final answer cut during the tool rounds', () => {
+  it('keeps its finished candidates when the larger retry leaves them out', async () => {
+    const verdicts = planned({})
+    let investigatorReplies = 0
+    const { provider, result } = await run((req, i) => {
+      if (isVerifier(req)) {
+        return verdicts(req, i)
+      }
+      // The model answers with its final JSON right away. The first reply is cut inside the
+      // third candidate. The retry with the larger limit comes back complete, and empty.
+      return investigatorReplies++ === 0
+        ? { content: cutAfterTwo(), cut: true }
+        : { content: answer([]) }
+    })
+    expect(provider.requests.slice(0, 2).map((r) => r.max_tokens)).toEqual([4096, 16_384])
+    expect(result.findings.map((f) => f.line).sort((a, b) => a - b)).toEqual([1, 2])
+    expect(result.complete).toBe(true)
+  })
+
+  it('counts a candidate once when the retry states it again', async () => {
+    const verdicts = planned({})
+    let investigatorReplies = 0
+    const { result } = await run((req, i) => {
+      if (isVerifier(req)) {
+        return verdicts(req, i)
+      }
+      return investigatorReplies++ === 0
+        ? { content: cutAfterTwo(), cut: true }
+        : { content: answer([issue(1), issue(2)]) }
+    })
+    expect(result.findings.map((f) => f.line).sort((a, b) => a - b)).toEqual([1, 2, 3])
+    expect(result.rejected).toEqual([])
+  })
+})
 
 describe('a cut or invalid final answer', () => {
   it('keeps the finished candidates and asks only for the rest', async () => {
