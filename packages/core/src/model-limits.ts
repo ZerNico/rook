@@ -19,6 +19,33 @@ export const defaultMaxOutputTokens = 4096
 export const outputReserveFor = (window: number) =>
   Math.min(defaultMaxOutputTokens, Math.floor(window / 8))
 
+/** The most one reply may use, however much the provider allows. */
+export const maxReplyTokens = 16_384
+
+/**
+ * How far a reply limit may go past the reserve. An operator's value is exact. Without one, the
+ * reserve may grow to `reserve` tokens (a quarter of the window at most) and a single request with
+ * room in the window may ask for up to `request` tokens. Neither passes `maxReplyTokens` or a
+ * maximum the provider reported. `probe` says nobody stated the provider's maximum, so a larger
+ * limit than the default reserve is a try that the provider may refuse.
+ */
+export function replyCeilingFor(
+  limits: ModelLimits,
+  detected: ModelLimits = {},
+  resolved = resolveModelLimits(limits, detected),
+) {
+  const output = resolved.maxOutputTokens
+  if (limits.maxOutputTokens !== undefined) {
+    return { reserve: output, request: output, probe: false } as const
+  }
+  const most = Math.min(detected.maxOutputTokens ?? Infinity, maxReplyTokens)
+  return {
+    reserve: Math.max(output, Math.min(most, Math.floor(resolved.contextWindowTokens / 4))),
+    request: Math.max(output, Math.min(most, resolved.contextWindowTokens - 4096)),
+    probe: detected.maxOutputTokens === undefined,
+  } as const
+}
+
 export function modelLimitsError(limits: ModelLimits): string | undefined {
   for (const k of ['contextWindowTokens', 'maxInputTokens', 'maxOutputTokens'] as const) {
     const value = limits[k]
@@ -42,8 +69,17 @@ export function resolveModelLimits(limits: ModelLimits, detected: ModelLimits = 
     limits.contextWindowTokens ?? detected.contextWindowTokens ?? defaultContextWindowTokens,
     detected.contextWindowTokens ?? Infinity,
   )
+  // A provider that states its output maximum gets a reserve that grows with the window. Without
+  // that statement a larger limit could be refused, so the default stays small.
+  const reserve =
+    detected.maxOutputTokens === undefined
+      ? outputReserveFor(contextWindowTokens)
+      : Math.max(
+          outputReserveFor(contextWindowTokens),
+          Math.min(maxReplyTokens, Math.floor(contextWindowTokens / 8)),
+        )
   const maxOutputTokens = Math.min(
-    limits.maxOutputTokens ?? outputReserveFor(contextWindowTokens),
+    limits.maxOutputTokens ?? reserve,
     detected.maxOutputTokens ?? Infinity,
     contextWindowTokens - 4096,
   )

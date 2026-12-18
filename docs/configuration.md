@@ -87,7 +87,7 @@ A token limit is a stop threshold, not a billing guarantee. The final request ma
 
 **Providers → Edit → Model limits** controls one request, not the whole review. **Test** can discover limits from the configured endpoint's `/models` response. Rook doesn't contact a third-party catalog or infer limits from a model name. Changing the endpoint or model clears stale limits. Manual settings can lower a detected ceiling, not raise it.
 
-Without a reported or configured context window, Rook assumes 32,768 tokens. It reserves one eighth of the window for output, up to 4,096 tokens, unless overridden. Input cannot exceed the remaining window. A small window means smaller batches, not a lower per-pass allowance. See [model profile handling](../apps/server/README.md#model-profiles) for API details.
+Without a reported or configured context window, Rook assumes 32,768 tokens. It reserves one eighth of the window for output, up to 4,096 tokens, unless overridden. When the endpoint reports an output maximum, the reserve is one eighth of the window up to 16,384 tokens and up to that maximum. Input cannot exceed the remaining window. Set the output limit yourself for a model that reasons before it answers and needs more. Without a set or reported limit, Rook [raises the reply limit on its own](large-reviews.md#operating-limits) after a reply is cut. A small window means smaller batches, not a lower per-pass allowance. See [model profile handling](../apps/server/README.md#model-profiles) for API details.
 
 ## CLI and build variables
 

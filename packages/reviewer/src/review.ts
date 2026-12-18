@@ -13,7 +13,7 @@ import type {
   ReviewResult,
   ReviewStopCode,
 } from '@rook/core'
-import { checkReplacement } from '@rook/core'
+import { checkReplacement, outputReserveFor } from '@rook/core'
 import { Effect, Option, Ref, Schema } from 'effect'
 import { AiError, Chat } from 'effect/ai'
 import type { LanguageModel, Response } from 'effect/ai'
@@ -37,17 +37,22 @@ import {
 import {
   BYTES_PER_TOKEN,
   ContextOverflow,
+  acceptReply,
   compactAll,
   ensureFit,
   estimatePrompt,
   estimateSchema,
   estimateText,
   estimateToolkit,
+  growReply,
   isContextOverflow,
   isNamed,
   makeContextBudget,
+  refuseReply,
+  replyLimit,
   tokensToBytes,
 } from './context'
+import { boundCandidate, looksCut, salvageCandidates } from './candidates'
 import { checkpointOf } from './checkpoint'
 import { patchFor } from './git'
 import type { ReviewCheckpoint } from './checkpoint'
@@ -57,7 +62,15 @@ import type { Issue, ReviewMemory } from './memory'
 import { renderInventory } from './diff'
 import type { AddressedProof, AddressedProofs, Baseline } from './follow-up'
 import { excerptsFor, isLocated, parseLocation } from './excerpts'
-import { checkModelConfig, describeError, modelLimits, normalizeBaseUrl, withModel } from './model'
+import {
+  checkModelConfig,
+  describeError,
+  modelLimits,
+  normalizeBaseUrl,
+  replyCeiling,
+  withModel,
+  withReplyLimit,
+} from './model'
 import { importLinks, planRelated, relationshipHints, linkedOutline } from './relationships'
 import { boundaryLinks, contractContext } from './reconcile'
 import { recoveryBatches, mergeRecovery } from './recovery'
@@ -71,7 +84,11 @@ import type { Candidate, EntryNeed, PullText } from './prompts'
 import { dispositionsOf } from './disposition'
 import {
   ASSESS_PART,
+  CANDIDATES_PER_ANSWER,
+  MORE_CANDIDATES,
+  MoreCandidates,
   PartAssessment,
+  compactRetry,
   FINAL_INVESTIGATION,
   FINAL_INVESTIGATION_STOPPED,
   FINAL_VERDICT,
@@ -190,10 +207,15 @@ export class ReviewFailure extends Error {
     /** Why the work stopped, when it was a limit or an invalid answer rather than a provider error. */
     readonly code?: ReviewStopCode,
     readonly malformedResponse = false,
+    /** The unusable answer ended before its JSON did: it ran into the reply length limit. */
+    readonly cut = false,
   ) {
     super(message)
   }
 }
+
+const flagOf = (error: unknown, key: 'malformedResponse' | 'cut') =>
+  isNamed(error, 'ReviewFailure') && Object.getOwnPropertyDescriptor(error, key)?.value === true
 
 const badToolArguments = (error: unknown) =>
   AiError.isAiError(error) && error.reason._tag === 'ToolParameterValidationError'
@@ -237,6 +259,7 @@ export interface Engine {
 export const TOOL_TOKENS = estimateToolkit(ReviewTools)
 const INVESTIGATION_TOKENS = estimateSchema(Investigation)
 const ASSESSMENT_TOKENS = estimateSchema(PartAssessment)
+const MORE_TOKENS = estimateSchema(MoreCandidates)
 const VERDICT_TOKENS = estimateSchema(Verdict)
 
 export const usageNow = (run: RunState) => ({
@@ -265,35 +288,67 @@ const observe = (
   }
 }
 
+/** The provider answered, even though Rook could not use what the model wrote. */
+const modelAnswered = (error: unknown) =>
+  AiError.isAiError(error) &&
+  (error.reason._tag === 'StructuredOutputError' ||
+    error.reason._tag === 'ToolParameterValidationError')
+
 /** Every provider attempt consumes a request. Only responses report billable
- * tokens and inform the estimates used to schedule later parts. */
+ * tokens and inform the estimates used to schedule later parts. Each request carries the current
+ * reply limit. The first one after that limit grew past what anyone stated for the provider is a
+ * try: if the provider fails it, the old limit comes back for good and the request is sent again. */
 const attemptRequest = <A extends { usage: Response.Usage }, E, R>(
   e: Engine,
   estimatedInput: number,
   request: Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
-    const started = Date.now()
-    const result = yield* Effect.result(request)
-    if (result._tag === 'Success') {
-      recordUsage(e.run, result.success.usage)
-      observe(e, started, estimatedInput, result.success.usage)
-    } else {
-      // A failed attempt can still be billed. Never report an understated
-      // total as exact after recovery or a structured retry.
-      recordUsage(e.run, undefined)
+    for (;;) {
+      const started = Date.now()
+      const limit = replyLimit(e.ctx, e.calibration * estimatedInput)
+      const result = yield* Effect.result(request.pipe(withReplyLimit(limit)))
+      if (result._tag === 'Success') {
+        recordUsage(e.run, result.success.usage)
+        observe(e, started, estimatedInput, result.success.usage)
+      } else {
+        // A failed attempt can still be billed. Never report an understated
+        // total as exact after recovery or a structured retry.
+        recordUsage(e.run, undefined)
+      }
+      // A provider can omit usage on a failed or successful call. Charge the
+      // scheduler conservatively for hidden cost, never add estimates to the DTO.
+      const usage = result._tag === 'Success' ? result.success.usage : undefined
+      if (usage?.inputTokens.total === undefined) {
+        e.run.tokensSeen += Math.ceil(e.calibration * estimatedInput)
+      }
+      if (usage?.outputTokens.total === undefined) {
+        e.run.tokensSeen += limit
+      }
+      if (result._tag === 'Success' || modelAnswered(result.failure)) {
+        acceptReply(e.ctx, limit)
+      } else if (refuseReply(e.ctx, limit) && canRequest(e.run)) {
+        continue
+      }
+      return result
     }
-    // A provider can omit usage on a failed or successful call. Charge the
-    // scheduler conservatively for hidden cost, never add estimates to the DTO.
-    const usage = result._tag === 'Success' ? result.success.usage : undefined
-    if (usage?.inputTokens.total === undefined) {
-      e.run.tokensSeen += Math.ceil(e.calibration * estimatedInput)
-    }
-    if (usage?.outputTokens.total === undefined) {
-      e.run.tokensSeen += e.ctx.limits.maxOutputTokens
-    }
-    return result
   })
+
+/**
+ * After a reply to a request of `estimatedInput` tokens was cut: raise its reply limit when that
+ * may still grow, and say so. Returns whether asking again gets a larger limit.
+ */
+const growReplyLimit = (e: Engine, phase: Talk['phase'], estimatedInput: number) => {
+  const input = e.calibration * estimatedInput
+  if (!growReply(e.ctx, input)) {
+    return false
+  }
+  e.run.progress({
+    phase,
+    message: `A model reply was cut at its length limit, so the next one may use up to ${replyLimit(e.ctx, input)} tokens`,
+  })
+  return true
+}
 
 /** Projected cost of one more tool round on this history and of the answer after it. */
 const costsOf = (e: Engine, historyTokens: number, finalTokens: number): RoundCosts => {
@@ -486,10 +541,19 @@ export const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: Rou
           ),
         )
       }
-      note = undefined
       if (result.success.finishReason === 'length') {
-        return end(turn, 'output')
+        // The reply ran into its limit, often because the model spent it on reasoning. With room
+        // to grow the limit, take the cut reply back out of the history and ask again.
+        if (growReplyLimit(e, talk.phase, before + TOOL_TOKENS)) {
+          yield* Ref.set(chat.history, fitted)
+          talk.scope.seen.clear()
+          turn--
+          continue
+        }
+        // Keep what the cut reply holds: it can be the start of the final answer.
+        return end(turn, 'output', result.success.text)
       }
+      note = undefined
       if (result.success.toolCalls.length === 0) {
         return end(turn, undefined, result.success.text)
       }
@@ -563,13 +627,22 @@ export const structured = <A>(
     LanguageModel.LanguageModel
   >,
   recovery = false,
+  /**
+   * Called with the text of every answer that could not be used. It may keep what the text still
+   * holds, and what it returns is the prompt of the repair attempt in place of the default one.
+   */
+  onInvalid?: (responseText: string) => string,
 ): Effect.Effect<A, ReviewFailure | ContextOverflow, LanguageModel.LanguageModel> =>
   Effect.gen(function* () {
     const { run, ctx } = e
     let lastError: unknown
     let retried = false
     let stop: ReviewStopCode | undefined
-    for (let attempt = 0; attempt < (recovery ? 1 : 2); attempt++) {
+    let repairText: string | undefined
+    let cut = false
+    // A single-attempt answer gets a second one only after its reply limit grew.
+    let attempts = recovery ? 1 : 2
+    for (let attempt = 0; attempt < attempts; attempt++) {
       stop = hardStop(run)
       if (stop) {
         break
@@ -577,7 +650,8 @@ export const structured = <A>(
       const text =
         attempt === 0
           ? prompt
-          : `Your previous answer was not valid for the schema. ${prompt} Return only valid, compact JSON. Escape quotes and newlines in strings. No fences or prose.${objectName === 'review' ? ' Set walkthrough to [] on this retry to leave room for the assessment and evidence.' : ''}`
+          : (repairText ??
+            `Your previous answer was not valid for the schema. It may have been cut off by the reply length limit. ${prompt} Return only valid, compact JSON. Escape quotes and newlines in strings. No fences or prose.`)
       if (!(yield* ensureFit(ctx, chat, schemaTokens + estimateText(text)))) {
         return yield* Effect.fail(
           new ContextOverflow(`The ${objectName} request does not fit the context window`),
@@ -622,6 +696,18 @@ export const structured = <A>(
       if (!AiError.isAiError(lastError) || lastError.reason._tag !== 'StructuredOutputError') {
         return yield* Effect.fail(new ReviewFailure(describeError(lastError, e.apiKey), 'provider'))
       }
+      const answered = lastError.reason.responseText
+      repairText = onInvalid?.(answered)
+      cut = looksCut(answered)
+      // An empty or unfinished answer ran into the reply limit. Give the next attempt more room
+      // when the limit may still grow.
+      if (
+        cut &&
+        growReplyLimit(e, run.stage === 'verification' ? 'verifying' : 'investigating', input) &&
+        attempts === 1
+      ) {
+        attempts = 2
+      }
     }
     if (lastError !== undefined) {
       return yield* Effect.fail(
@@ -629,6 +715,7 @@ export const structured = <A>(
           `The model did not return a valid ${objectName}: ${describeError(lastError, e.apiKey)}`,
           'invalid-output',
           true,
+          cut,
         ),
       )
     }
@@ -679,7 +766,140 @@ interface Investigated {
   blocked?: Set<number>
   /** Compact descriptions of the reads that returned code. */
   reads?: Array<string>
+  /** The answer was lost to the reply length limit, not to a malformed reply. */
+  cut?: boolean
 }
+
+/**
+ * Whether a conversation got nowhere because its replies ran into the length limit: a tool round
+ * or the answer was cut and no entry was checked. Such a group is worth reviewing in smaller ones.
+ */
+const cutShort = (o: Investigated) =>
+  (o.stopped === 'output' || o.cause === 'output' || o.cut === true) && (o.checked?.size ?? 0) === 0
+
+/** What a review answer request needs besides the conversation. */
+interface ReviewAsk<A> {
+  /** Estimated input tokens of the schema. */
+  tokens: number
+  prompt: string
+  request: (
+    text: string,
+  ) => Effect.Effect<
+    { value: A; usage: Response.Usage },
+    AiError.AiError,
+    LanguageModel.LanguageModel
+  >
+  /** The answer with no content, used when only salvaged candidates are left. */
+  empty: A
+  /** A reply the length limit cut during the tool rounds. It can be the start of the answer. */
+  cut?: string | undefined
+}
+
+/**
+ * Ask for the review answer of a conversation. An answer that was cut off or is not valid JSON
+ * keeps the candidates it finished: the one repair attempt names them and asks only for the rest,
+ * and when that fails too they are returned with the stop that ended the answer, so the group is
+ * looked at again and nothing it found is lost. Without any kept candidate the failure stands.
+ */
+const askReview = <A extends { candidates: ReadonlyArray<Candidate> }>(
+  e: Engine,
+  chat: Chat.Chat,
+  talk: Talk,
+  repair: Ceiling,
+  ask: ReviewAsk<A>,
+) =>
+  Effect.gen(function* () {
+    const kept: Array<Candidate> = []
+    const keep = (text: string) => {
+      for (const c of salvageCandidates(text)) {
+        if (!kept.some((k) => sameCandidate(k, c))) {
+          kept.push(c)
+        }
+      }
+    }
+    keep(ask.cut ?? '')
+    const outcome = yield* Effect.result(
+      structured(
+        e,
+        chat,
+        ask.tokens,
+        kept.length ? compactRetry(ask.prompt, kept) : ask.prompt,
+        'review',
+        repair,
+        ask.request,
+        talk.recovery,
+        (text) => {
+          keep(text)
+          return compactRetry(ask.prompt, kept)
+        },
+      ),
+    )
+    if (outcome._tag === 'Success') {
+      const value = outcome.success
+      const added = value.candidates.filter((c) => !kept.some((k) => sameCandidate(k, c)))
+      return { value: { ...value, candidates: [...kept, ...added] }, lost: undefined, cut: false }
+    }
+    if (kept.length === 0 || !isNamed(outcome.failure, 'ReviewFailure')) {
+      return yield* Effect.fail(outcome.failure)
+    }
+    return {
+      value: { ...ask.empty, candidates: kept },
+      lost: codeOf(outcome.failure),
+      cut: flagOf(outcome.failure, 'cut'),
+    }
+  })
+
+/**
+ * The candidates a full answer had no room for. One answer holds at most CANDIDATES_PER_ANSWER,
+ * so an answer with that many gets one follow-up request for the rest. The follow-up is optional
+ * work: it spends only what the shared pool can spare after every later group and the
+ * verification of every known candidate keep their minimum, and when it fails the first answer
+ * stands.
+ */
+const restOf = (
+  e: Engine,
+  chat: Chat.Chat,
+  talk: Talk,
+  repair: Ceiling,
+  listed: ReadonlyArray<Candidate>,
+): Effect.Effect<Array<Candidate>, never, LanguageModel.LanguageModel> =>
+  Effect.gen(function* () {
+    if (listed.length < CANDIDATES_PER_ANSWER) {
+      return []
+    }
+    const spare = lower(talk.grant ? talk.grant(listed.length) : talk.ceiling, repair)
+    const kept: Array<Candidate> = []
+    const outcome = yield* Effect.result(
+      structured(
+        e,
+        chat,
+        MORE_TOKENS,
+        MORE_CANDIDATES,
+        'review',
+        spare,
+        (t) => chat.generateObject({ prompt: t, schema: MoreCandidates, objectName: 'review' }),
+        true,
+        (text) => {
+          kept.push(...salvageCandidates(text))
+          return MORE_CANDIDATES
+        },
+      ),
+    )
+    const more = outcome._tag === 'Success' ? outcome.success.candidates : kept
+    const rest: Array<Candidate> = []
+    for (const c of more) {
+      if (
+        rest.length < CANDIDATES_PER_ANSWER &&
+        ![...listed, ...rest].some((k) => sameCandidate(k, c))
+      ) {
+        rest.push(c)
+      }
+    }
+    return rest
+  })
+
+const NO_REVIEW: Investigation = { candidates: [], summary: '', walkthrough: [] }
+const NO_ASSESSMENT: PartAssessment = { ...NO_REVIEW, files: [] }
 
 /**
  * One investigation in a fresh conversation: bounded tool turns, then the result. A reply that
@@ -712,19 +932,19 @@ const investigation = (
     if (!assessmentFiles) {
       const { stopped, text } = yield* investigate(e, chat, talk)
       const direct = directAnswer(decodeInvestigation, text)
-      const final =
-        direct ??
-        (yield* structured(
-          e,
-          chat,
-          INVESTIGATION_TOKENS,
-          stopped ? FINAL_INVESTIGATION_STOPPED : FINAL_INVESTIGATION,
-          'review',
-          repair,
-          (t) => chat.generateObject({ prompt: t, schema: Investigation, objectName: 'review' }),
-          talk.recovery,
-        ))
-      return { final, stopped } satisfies Investigated
+      const asked = direct
+        ? { value: direct, lost: undefined, cut: false }
+        : yield* askReview(e, chat, talk, repair, {
+            tokens: INVESTIGATION_TOKENS,
+            prompt: stopped ? FINAL_INVESTIGATION_STOPPED : FINAL_INVESTIGATION,
+            request: (t) =>
+              chat.generateObject({ prompt: t, schema: Investigation, objectName: 'review' }),
+            empty: NO_REVIEW,
+            cut: stopped === 'output' ? text : undefined,
+          })
+      const rest = asked.lost ? [] : yield* restOf(e, chat, talk, repair, asked.value.candidates)
+      const final = { ...asked.value, candidates: [...asked.value.candidates, ...rest] }
+      return { final, stopped: asked.lost ?? stopped, cut: asked.cut } satisfies Investigated
     }
     let answer = yield* investigate(e, chat, talk, { limit: rounds })
     const checked = new Set<number>()
@@ -734,35 +954,23 @@ const investigation = (
     for (;;) {
       // A structured fallback or a direct answer without tools must meet the
       // exact same explicit coverage contract as one after a batch of reads.
-      const final =
-        directAnswer(decodeAssessment, answer.text) ??
-        (yield* structured(
-          e,
-          chat,
-          ASSESSMENT_TOKENS,
-          ASSESS_PART,
-          'review',
-          repair,
-          (t) => chat.generateObject({ prompt: t, schema: PartAssessment, objectName: 'review' }),
-          talk.recovery,
-        ))
-      merged = mergeAnswers(merged, final)
-      // Validate IDs against our inventory, never against model-generated paths. Every entry
-      // needs exactly one disposition; anything else is not a usable assessment.
-      const d = dispositionsOf(final.files, assessmentFiles)
-      if (!d) {
-        return { final: merged, stopped: 'invalid-output', checked } satisfies Investigated
-      }
-      for (const id of d.checked) {
-        checked.add(id)
-      }
-      needs = new Map([...d.needs].filter(([id]) => !checked.has(id)))
-      blocked = new Set([...d.blocked].filter((id) => !checked.has(id)))
-      if (checked.size === assessmentFiles) {
-        return { final: merged, stopped: undefined } satisfies Investigated
-      }
+      const direct = directAnswer(decodeAssessment, answer.text)
+      const asked = direct
+        ? { value: direct, lost: undefined, cut: false }
+        : yield* askReview(e, chat, talk, repair, {
+            tokens: ASSESSMENT_TOKENS,
+            prompt: ASSESS_PART,
+            request: (t) =>
+              chat.generateObject({ prompt: t, schema: PartAssessment, objectName: 'review' }),
+            empty: NO_ASSESSMENT,
+            cut: answer.stopped === 'output' ? answer.text : undefined,
+          })
+      const rest = asked.lost ? [] : yield* restOf(e, chat, talk, repair, asked.value.candidates)
+      const final = { ...asked.value, candidates: [...asked.value.candidates, ...rest] }
+      const answered: Investigation = mergeAnswers(merged, final)
+      merged = answered
       const open = (cause: ReviewStopCode): Investigated => ({
-        final: merged ?? final,
+        final: answered,
         stopped: 'needs-context',
         checked,
         cause,
@@ -770,6 +978,30 @@ const investigation = (
         blocked,
         reads: [...talk.scope.reads],
       })
+      // Only candidates are left of an answer Rook could not read. A budget stop keeps the
+      // entries open. An unusable answer credits nothing.
+      if (asked.lost && asked.lost !== 'invalid-output') {
+        return open(asked.lost)
+      }
+      // Validate IDs against our inventory, never against model-generated paths. Every entry
+      // needs exactly one disposition; anything else is not a usable assessment.
+      const d = asked.lost ? undefined : dispositionsOf(final.files, assessmentFiles)
+      if (!d) {
+        return {
+          final: answered,
+          stopped: 'invalid-output',
+          checked,
+          cut: asked.cut,
+        } satisfies Investigated
+      }
+      for (const id of d.checked) {
+        checked.add(id)
+      }
+      needs = new Map([...d.needs].filter(([id]) => !checked.has(id)))
+      blocked = new Set([...d.blocked].filter((id) => !checked.has(id)))
+      if (checked.size === assessmentFiles) {
+        return { final: answered, stopped: undefined } satisfies Investigated
+      }
       // More rounds cannot help an entry whose dependencies cannot be read.
       if (needs.size === 0) {
         return open('context-unavailable')
@@ -787,7 +1019,7 @@ const investigation = (
       }
       const history = yield* Ref.get(chat.history)
       const costs = costsOf(e, estimatePrompt(history), talk.finalTokens)
-      const wider = talk.grant(merged.candidates.length)
+      const wider = talk.grant(answered.candidates.length)
       const stop = roundStop(wider, usageNow(e.run), costs, answer.turns, talk.maxTurns)
       if (stop) {
         return open(stop)
@@ -805,7 +1037,7 @@ const investigation = (
         limit: answer.turns + more,
         note: extensionNote(more),
         extended: true,
-        candidates: merged.candidates.length,
+        candidates: answered.candidates.length,
       })
     }
   })
@@ -1057,6 +1289,8 @@ interface Part extends ReviewGroup {
 type PartFailure = LostGroup<Part>
 
 const MAX_SPLIT_DEPTH = 4
+/** Groups split in one review because the model's replies for them were cut at the length limit. */
+const MAX_CUT_SPLITS = 6
 /** Re-splits of a part that reported usage made unaffordable mid-run. */
 const MAX_BUDGET_SPLITS = 3
 /** Smallest inventory worth a part of its own, in estimated tokens. */
@@ -1131,7 +1365,7 @@ const inference = (
       })
     }
     const budget = run.budget
-    const ctx = makeContextBudget(modelLimits(input.model))
+    const ctx = makeContextBudget(modelLimits(input.model), replyCeiling(input.model))
     const e: Engine = {
       reader,
       run,
@@ -1243,7 +1477,12 @@ const inference = (
     // Apply the same reply-aware sizing on the first pass and continuations:
     // aim for 256 reply tokens per file, and at most six input tokens of changes
     // per output token. These only split work; they never increase a hard limit.
-    const reply = ctx.limits.maxOutputTokens
+    // Group sizes follow the operator's own reply limit or the default reserve. A larger reserve
+    // taken from what the provider reports gives a reply more room without making groups larger.
+    const reply =
+      input.model.maxOutputTokens === undefined
+        ? Math.min(ctx.limits.maxOutputTokens, outputReserveFor(ctx.limits.contextWindowTokens))
+        : ctx.limits.maxOutputTokens
     const tightInventory =
       options.resume !== undefined ||
       2 * estimateText(snap.inventory) >
@@ -1346,6 +1585,10 @@ const inference = (
     const progressFiles = fileProgress(snap.files)
     let completedInvestigations = 0
     let budgetSplits = 0
+    let cutSplits = 0
+    // Candidates of a conversation whose group was split afterwards. They are verified like any
+    // other, unless a smaller group reports the same one again.
+    const orphans: Array<Candidate> = []
     // Only learn from the first request of a part. An overflow after a large
     // tool read says nothing about whether the original inventory was too big.
     let rejectedBytes = Infinity
@@ -1370,7 +1613,8 @@ const inference = (
     const grant = (part: Part) => {
       let offered: Ceiling | undefined
       const ceiling: Grant = (candidates) => {
-        const known = done.reduce((n, d) => n + d.final.candidates.length, 0) + candidates
+        const known =
+          orphans.length + done.reduce((n, d) => n + d.final.candidates.length, 0) + candidates
         const pool = adaptivePool(
           investigationPool,
           hard,
@@ -1446,7 +1690,7 @@ const inference = (
       }
       const u = usageNow(run)
       const promptTokens = promptOf(part)
-      const found = done.reduce((n, d) => n + d.final.candidates.length, 0)
+      const found = orphans.length + done.reduce((n, d) => n + d.final.candidates.length, 0)
       let ceiling = investigationPool
       // End large batches and continuations with a deliberate
       // file assessment rather than waiting until the tool budget is exhausted.
@@ -1629,8 +1873,48 @@ const inference = (
           byDeadline(investigationHardDeadline, 'The review ran past its time limit'),
         ),
       )
+      // The replies for this group ran into the length limit, and the limit cannot grow further.
+      // Review the group again in smaller ones: less to reason about in one reply, and a
+      // shorter request leaves more of the window for it.
+      if (
+        (outcome._tag === 'Success' ? cutShort(outcome.success) : flagOf(outcome.failure, 'cut')) &&
+        part.depth < MAX_SPLIT_DEPTH &&
+        cutSplits < MAX_CUT_SPLITS &&
+        // Halves of a small group would not be worth a conversation each.
+        part.bytes >= 2 * tokensToBytes(MIN_PART_TOKENS)
+      ) {
+        const target = Math.min(partBytes, Math.floor(part.bytes / 2))
+        const pieces = toParts(
+          planGroups(part.files, Math.max(1, target), entryCap),
+          part.depth + 1,
+        )
+        if (pieces.length > 1) {
+          cutSplits++
+          if (outcome._tag === 'Success') {
+            orphans.push(...outcome.success.final.candidates)
+          }
+          queue.unshift(...pieces)
+          planned += pieces.length - 1
+          multi = true
+          run.progress({
+            phase: 'investigating',
+            message: `Split group ${index} into ${pieces.length} smaller groups because the model’s replies were cut at the length limit`,
+            files: progressFiles.count(),
+            completed: completedInvestigations,
+            total: planned,
+          })
+          continue
+        }
+      }
       if (outcome._tag === 'Success') {
         modelErrors = 0
+        // A smaller group that reports one of those candidates again replaces it.
+        for (const c of outcome.success.final.candidates) {
+          const at = orphans.findIndex((k) => sameCandidate(k, c))
+          if (at >= 0) {
+            orphans.splice(at, 1)
+          }
+        }
         done.push({ part, ...outcome.success })
         progressFiles.credit({ part, ...outcome.success })
         if (outcome.success.stopped) {
@@ -1684,8 +1968,7 @@ const inference = (
         const code = codeOf(outcome.failure)
         const retry = badToolArguments(outcome.failure)
           ? 'tool'
-          : isNamed(outcome.failure, 'ReviewFailure') &&
-              Object.getOwnPropertyDescriptor(outcome.failure, 'malformedResponse')?.value === true
+          : flagOf(outcome.failure, 'malformedResponse')
             ? 'response'
             : undefined
         fail({
@@ -1741,6 +2024,7 @@ const inference = (
         deadline: () => investigationHardDeadline,
         grow: (code) => progressing() && grow(code),
         perCandidateTokens,
+        carried: orphans.length,
         assessmentTokens,
         about,
         outline,
@@ -1765,7 +2049,8 @@ const inference = (
       )
     }
 
-    const pool = done.flatMap((d) => d.final.candidates)
+    // Whatever length the model wrote, a candidate goes on within fixed bounds.
+    const pool = [...orphans, ...done.flatMap((d) => d.final.candidates)].map(boundCandidate)
     const fromParts = pool.length
     let contractSnap = snap
     const boundaries = boundaryLinks(snap, links)
@@ -1865,7 +2150,7 @@ const inference = (
           } else {
             noteStop(run, outcome.success.stopped)
           }
-          pool.push(...outcome.success.final.candidates)
+          pool.push(...outcome.success.final.candidates.map(boundCandidate))
         } else {
           noteStop(run, codeOf(outcome.failure))
         }
@@ -2297,6 +2582,8 @@ const recoverGaps = (
     /** Grow the pass when the limit named by the code stopped a second look that still helps. */
     grow?: (code: ReviewStopCode) => boolean
     perCandidateTokens: number
+    /** Candidates kept from groups that were split, besides those in `done`. */
+    carried: number
     assessmentTokens: number
     about: PullText
     outline: string
@@ -2325,7 +2612,7 @@ const recoverGaps = (
     const seedBytes = Math.min(SEED_BYTES, tokensToBytes(Math.floor(ctx.initialTarget * 0.1)))
     let consecutiveErrors = 0
     for (const [index, batch] of batches.entries()) {
-      const candidates = done.reduce((sum, d) => sum + d.final.candidates.length, 0)
+      const candidates = opts.carried + done.reduce((sum, d) => sum + d.final.candidates.length, 0)
       const reserve = verificationReserve(run.budget, candidates + 1, perCandidateTokens)
       const ceilingNow = () =>
         lower(reserveUnder(hard, reserve), {
@@ -2908,7 +3195,7 @@ export const verifyClaims = (
     checkModelConfig(input.model)
     const snap = yield* prepare({ cwd: input.cwd, base: input.base, head: input.head })
     const reader = makeReader(snap)
-    const ctx = makeContextBudget(modelLimits(input.model))
+    const ctx = makeContextBudget(modelLimits(input.model), replyCeiling(input.model))
     const outline = changeOutline(snap, tokensToBytes(Math.min(1024, ctx.initialTarget * 0.1)))
     const diffBytes = Math.min(12_000, tokensToBytes(Math.floor(ctx.initialTarget * 0.25)))
     const excerptBytes = Math.min(6000, tokensToBytes(Math.floor(ctx.initialTarget * 0.15)))

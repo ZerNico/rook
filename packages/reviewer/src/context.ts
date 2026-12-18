@@ -70,6 +70,30 @@ export interface Limits {
   maxOutputTokens: number
 }
 
+/** How far a reply limit may go past the reserve. See `replyCeilingFor` in @rook/core. */
+export interface ReplyCeiling {
+  /** The most the reserve may grow to. */
+  reserve: number
+  /** The most one request with room in the window may ask for. */
+  request: number
+  /** Nobody stated the provider's maximum, so a larger limit is a try it may refuse. */
+  probe: boolean
+}
+
+/** Reply limits past the reserve for one review. */
+export interface ReplyRoom {
+  /** The most the reserve may grow to after a cut reply. */
+  reserve: number
+  /** The most one request may ask for. */
+  request: number
+  /** The largest limit the provider has answered. A request above it is a try. */
+  proven: number
+  /** Requests may ask for more than the reserve when the window has room. */
+  open: boolean
+  /** The limits the review started with, to return to when the provider refuses a larger reply. */
+  base: Limits
+}
+
 export interface ContextBudget {
   limits: Limits
   /** Estimated input tokens one request may use, after the output reserve and safety margin. */
@@ -80,9 +104,16 @@ export interface ContextBudget {
   /** Context-overflow recoveries across the whole review (compaction retries and splits). */
   retries: number
   maxRetries: number
+  reply: ReplyRoom
 }
 
-export const makeContextBudget = (limits: Limits): ContextBudget => {
+const inputLimitOf = (limits: Limits, safety: number) =>
+  Math.max(
+    0,
+    Math.min(limits.maxInputTokens, limits.contextWindowTokens - limits.maxOutputTokens) - safety,
+  )
+
+export const makeContextBudget = (limits: Limits, reply?: ReplyCeiling): ContextBudget => {
   // A gateway may enforce a much smaller request cap than the underlying model.
   const usableWindow = Math.min(
     limits.contextWindowTokens,
@@ -91,18 +122,94 @@ export const makeContextBudget = (limits: Limits): ContextBudget => {
   // An independent gateway input cap must not be eaten by the safety
   // margin of a much larger output allowance.
   const safety = Math.max(512, Math.ceil(Math.min(usableWindow, limits.maxInputTokens * 2) * 0.05))
-  const inputLimit = Math.max(
-    0,
-    Math.min(limits.maxInputTokens, limits.contextWindowTokens - limits.maxOutputTokens) - safety,
-  )
+  const inputLimit = inputLimitOf(limits, safety)
+  const output = limits.maxOutputTokens
+  const request = Math.max(output, reply?.request ?? 0)
+  // Without a stated maximum only the starting limit is known to work.
+  const probe = reply?.probe ?? false
   return {
-    limits,
+    limits: { ...limits },
     inputLimit,
     initialTarget: Math.min(inputLimit, Math.floor(usableWindow * INITIAL_SHARE)),
     safety,
     retries: 0,
     maxRetries: 12,
+    reply: {
+      reserve: Math.max(output, reply?.reserve ?? 0),
+      request,
+      proven: probe ? output : request,
+      open: !probe && request > output,
+      base: { ...limits },
+    },
   }
+}
+
+/**
+ * The reply limit to send with one request of `inputTokens` estimated input: the reserve, or
+ * what the window leaves beside the request when that is more and replies may use it. Estimates
+ * can be low, so a second safety margin stays free.
+ */
+export const replyLimit = (ctx: ContextBudget, inputTokens: number) => {
+  const reserve = ctx.limits.maxOutputTokens
+  if (!ctx.reply.open) {
+    return reserve
+  }
+  const room = ctx.limits.contextWindowTokens - 2 * ctx.safety - Math.ceil(inputTokens)
+  return Math.max(reserve, Math.min(ctx.reply.request, room))
+}
+
+/**
+ * After a reply to a request of `inputTokens` estimated input was cut at its limit: let replies
+ * use the free room in the window, and when that gives this request no more, double the reserve
+ * up to its ceiling. A larger reserve lowers the input limit by the same amount, so the next
+ * request compacts older tool output sooner. An initial prompt always still fits: it takes at
+ * most INITIAL_SHARE of the window and the reserve never more than a quarter. Returns whether
+ * the same request would now get a larger limit. Figures the planner took earlier do not change.
+ */
+export const growReply = (ctx: ContextBudget, inputTokens: number) => {
+  const before = replyLimit(ctx, inputTokens)
+  ctx.reply.open = ctx.reply.request > ctx.limits.maxOutputTokens
+  if (replyLimit(ctx, inputTokens) > before) {
+    return true
+  }
+  const next = Math.min(ctx.reply.reserve, ctx.limits.maxOutputTokens * 2)
+  if (next <= before) {
+    return false
+  }
+  const limits = {
+    ...ctx.limits,
+    maxOutputTokens: next,
+    maxInputTokens: Math.min(ctx.limits.maxInputTokens, ctx.limits.contextWindowTokens - next),
+  }
+  ctx.limits = limits
+  ctx.inputLimit = inputLimitOf(limits, ctx.safety)
+  ctx.initialTarget = Math.min(ctx.initialTarget, ctx.inputLimit)
+  return true
+}
+
+/** The provider answered a request sent with this reply limit. */
+export const acceptReply = (ctx: ContextBudget, limit: number) => {
+  ctx.reply.proven = Math.max(ctx.reply.proven, limit)
+}
+
+/**
+ * The provider failed a request whose reply limit was above anything it had answered. Never ask
+ * for more than the proven limit again in this review, and take back a reserve that grew past it.
+ * Returns whether anything changed, so the request is worth sending again.
+ */
+export const refuseReply = (ctx: ContextBudget, limit: number) => {
+  const { proven, base } = ctx.reply
+  if (limit <= proven) {
+    return false
+  }
+  ctx.reply.request = proven
+  ctx.reply.reserve = Math.min(ctx.reply.reserve, proven)
+  ctx.reply.open = proven > base.maxOutputTokens
+  if (ctx.limits.maxOutputTokens > proven) {
+    ctx.limits = { ...base }
+    ctx.inputLimit = inputLimitOf(base, ctx.safety)
+  }
+  return true
 }
 
 /** The request would not fit the model's context window, by estimate or by provider response. */

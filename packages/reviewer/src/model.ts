@@ -1,6 +1,6 @@
 // The only model runtime: Effect AI with the OpenAI-compatible Chat Completions adapter.
 import { OpenAiClient, OpenAiLanguageModel } from '@effect/ai-openai-compat'
-import { modelLimitsError, resolveModelLimits } from '@rook/core'
+import { modelLimitsError, replyCeilingFor, resolveModelLimits } from '@rook/core'
 import type { ModelLimits } from '@rook/core'
 import { Effect, Layer, Redacted } from 'effect'
 import { FetchHttpClient } from 'effect/http'
@@ -57,6 +57,10 @@ export const modelLimits = (config: ModelConfig) => {
   return resolveModelLimits(manualLimits(config), config.detectedLimits)
 }
 
+/** How far a reply may grow past the reserve when one is cut at the limit. */
+export const replyCeiling = (config: ModelConfig) =>
+  replyCeilingFor(manualLimits(config), config.detectedLimits, modelLimits(config))
+
 /** Validate a configuration before any request: URL, model name and limits. */
 export const checkModelConfig = (config: ModelConfig) => {
   normalizeBaseUrl(config.baseUrl)
@@ -78,6 +82,10 @@ export const modelLayer = (config: ModelConfig) => {
     client,
   )
 }
+
+/** Send this reply limit with the requests of `effect`, in place of the one the layer was built with. */
+export const withReplyLimit = (tokens: number) =>
+  OpenAiLanguageModel.withConfigOverride({ max_output_tokens: tokens })
 
 /**
  * Provide the configured model. Redirects are refused so code and keys only ever go to the

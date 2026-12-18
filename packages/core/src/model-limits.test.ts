@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { hasCompleteCoverage, modelLimitsError, resolveModelLimits } from './model-limits'
+import {
+  hasCompleteCoverage,
+  modelLimitsError,
+  replyCeilingFor,
+  resolveModelLimits,
+} from './model-limits'
 
 describe('per-route model limits', () => {
   it('distinguishes assumptions from configured and detected ceilings', () => {
@@ -41,6 +46,70 @@ describe('per-route model limits', () => {
     expect(
       resolveModelLimits({ contextWindowTokens: window }, { maxOutputTokens: 512 }).maxOutputTokens,
     ).toBe(512)
+  })
+  it.each([
+    // window, reported output maximum, reserve
+    [32_768, 64_000, 4096],
+    [65_536, 64_000, 8192],
+    [128_000, 64_000, 16_000],
+    [200_000, 64_000, 16_384],
+    [200_000, 8192, 8192],
+    [200_000, 2048, 2048],
+  ])(
+    'reserves more of a %i token window when the provider reports a %i token maximum',
+    (window, reported, output) => {
+      const detected = { contextWindowTokens: window, maxOutputTokens: reported }
+      expect(resolveModelLimits({}, detected)).toMatchObject({
+        maxOutputTokens: output,
+        maxInputTokens: window - output,
+      })
+      // The operator's own limit still wins, and the reported maximum still caps it.
+      expect(resolveModelLimits({ maxOutputTokens: 3000 }, detected).maxOutputTokens).toBe(
+        Math.min(3000, reported),
+      )
+    },
+  )
+  it('lets a reply grow only as far as anyone allowed', () => {
+    // Nobody stated a maximum: the reserve may reach a quarter of the window and one request
+    // the reply maximum, both only as a try.
+    expect(replyCeilingFor({})).toEqual({ reserve: 8192, request: 16_384, probe: true })
+    expect(replyCeilingFor({ contextWindowTokens: 200_000 })).toEqual({
+      reserve: 16_384,
+      request: 16_384,
+      probe: true,
+    })
+    expect(replyCeilingFor({ contextWindowTokens: 8192 })).toEqual({
+      reserve: 2048,
+      request: 4096,
+      probe: true,
+    })
+    // The provider stated one: up to it, without a try.
+    expect(replyCeilingFor({}, { maxOutputTokens: 64_000 })).toEqual({
+      reserve: 8192,
+      request: 16_384,
+      probe: false,
+    })
+    expect(replyCeilingFor({}, { maxOutputTokens: 6000 })).toEqual({
+      reserve: 6000,
+      request: 6000,
+      probe: false,
+    })
+    expect(replyCeilingFor({}, { maxOutputTokens: 1024 })).toEqual({
+      reserve: 1024,
+      request: 1024,
+      probe: false,
+    })
+    // The operator's value is exact.
+    expect(replyCeilingFor({ maxOutputTokens: 4096, contextWindowTokens: 200_000 })).toEqual({
+      reserve: 4096,
+      request: 4096,
+      probe: false,
+    })
+    expect(replyCeilingFor({ maxOutputTokens: 8192 }, { maxOutputTokens: 2048 })).toEqual({
+      reserve: 2048,
+      request: 2048,
+      probe: false,
+    })
   })
   it('leaves room for output even with a large input limit', () => {
     expect(

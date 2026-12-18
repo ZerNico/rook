@@ -24,6 +24,8 @@ export interface ChatRequest {
     function: { name: string; description?: string; parameters: Json }
   }>
   response_format?: { type: string; json_schema?: { name: string; schema: Json } }
+  /** The reply limit the client sent with this request. */
+  max_tokens?: number
 }
 
 const isRequest = (value: unknown): value is ChatRequest =>
@@ -43,7 +45,8 @@ const parseRequest = (body: string): ChatRequest => {
 }
 
 export type ScriptReply =
-  | { content: string; usage?: Usage | null }
+  // `cut` ends the reply the way a provider does when it runs into the reply limit.
+  | { content: string; usage?: Usage | null; cut?: boolean }
   | {
       toolCalls: Array<{ name: string; arguments: Record<string, Json> | string }>
       usage?: Usage | null
@@ -160,7 +163,11 @@ export const startScriptedProvider = async (script: Script): Promise<ScriptedPro
         created: Math.floor(Date.now() / 1000),
         model: request.model,
         choices: [
-          { index: 0, message, finish_reason: 'toolCalls' in reply ? 'tool_calls' : 'stop' },
+          {
+            index: 0,
+            message,
+            finish_reason: 'toolCalls' in reply ? 'tool_calls' : reply.cut ? 'length' : 'stop',
+          },
         ],
         ...(usage === null
           ? null
