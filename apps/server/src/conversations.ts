@@ -2,6 +2,7 @@
 // with the read-only reviewer under a small budget, and the reply goes out through the durable
 // outbox. Model text never reaches GitHub without escaping, and never decides anything else.
 import { answerBody } from '@rook/github'
+import { learningNeedsApproval } from '@rook/core'
 import type { Finding, Repository, ReviewResult } from '@rook/core'
 import { Effect } from 'effect'
 import type { HostConfig, HostDriver } from './hosts'
@@ -16,15 +17,17 @@ import type { Engines, ModelConfig } from './ports'
 /** Rook's own words after an answer that saved a learning. */
 export function learningNote(
   saved: LearningState | undefined,
-  withheld = false,
+  held?: 'withheld' | 'suppresses',
 ): string | undefined {
   switch (saved) {
     case 'active':
       return 'Rook saved this as a learning for future reviews of this repository.'
     case 'pending':
-      return withheld
+      return held === 'withheld'
         ? 'Rook saved this as a learning. Someone without write access also wrote in this thread, so it applies to reviews only once someone approves it in Rook.'
-        : 'Rook saved this as a learning. It applies to reviews once someone approves it in Rook.'
+        : held === 'suppresses'
+          ? 'Rook saved this as a learning. It asks Rook to stop reporting a kind of problem, so it applies to reviews only once someone approves it in Rook.'
+          : 'Rook saved this as a learning. It applies to reviews once someone approves it in Rook.'
     default:
       return undefined
   }
@@ -195,6 +198,12 @@ export const answerReply = (deps: ReplyWorkerDeps, row: ReplyRow) =>
       })
     }
     const text = redactSecrets(answer.reply, secrets)
+    const held =
+      withheld > 0
+        ? ('withheld' as const)
+        : answer.learning && learningNeedsApproval(answer.learning.text, answer.learning.path)
+          ? ('suppresses' as const)
+          : undefined
     const learning =
       answer.learning && redactSecrets(answer.learning.text, secrets) === answer.learning.text
         ? answer.learning
@@ -203,9 +212,9 @@ export const answerReply = (deps: ReplyWorkerDeps, row: ReplyRow) =>
       state: 'answered',
       usage: answer.usage,
       ...(learning ? { learning } : null),
-      // Others wrote in this thread too. Their words never reached the model, but a person checks
-      // the learning before any review uses it.
-      ...(withheld > 0 ? { learningPending: true } : null),
-      body: (saved) => answerBody(text, learningNote(saved, withheld > 0)),
+      // Others wrote in this thread too, or the learning would hide a whole kind of problem. Their
+      // words never reached the model, but a person checks the learning before any review uses it.
+      ...(held ? { learningPending: true } : null),
+      body: (saved) => answerBody(text, learningNote(saved, held)),
     })
   })

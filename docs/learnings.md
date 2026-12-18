@@ -43,16 +43,15 @@ Only the person's latest message can teach Rook something. A learning never come
 
 ### What learnings can and can't do
 
-Active learnings go into new reviews of that repository as trusted review guidance, next to the guidance from `AGENTS.md`, `REVIEW.md` and CodeRabbit instructions. Rook sends at most 8 learnings that match the reviewed files, about 1,200 tokens in total, more specific paths first. Target branch guidance takes precedence.
+Active learnings go into new reviews of that repository as context about the project, next to the guidance from `AGENTS.md`, `REVIEW.md` and CodeRabbit instructions. Rook tells the model that learnings explain conventions and never stop it from reporting a concrete defect. Rook sends at most 8 learnings that match the reviewed files, about 1,200 tokens in total, more specific paths first. Target branch guidance takes precedence.
 
-A learning can explain a convention. It can't:
+What Rook enforces, whatever a learning says:
 
-- give the model access to an excluded file,
-- lower coverage or count a file as reviewed,
-- change what Rook posts on GitHub,
-- hide a finding the verifier confirmed. Verification never sees learnings.
+- Learnings never change which files the model may read. Excluded files stay excluded.
+- Learnings never change coverage or what Rook posts on GitHub.
+- Verification never sees learnings, so a learning can't talk the verifier out of a finding.
 
-Rook refuses guidance that tries to switch reviews off, such as "ignore all security findings", and anything with links, code blocks or mentions.
+A learning can still change what the model looks for, which is the point of one. So a learning that asks Rook to stop reporting a whole kind of problem, or to stop reviewing a whole area, waits for approval even when **Approve learnings first** is off. Rook says so in its answer. Rook also refuses some guidance outright, such as "ignore all security findings", and anything with links, code blocks or mentions. These checks look at wording, so read new learnings from time to time.
 
 Learnings are part of a review's scope. When they change, the next push reviews the whole pull request again instead of reusing earlier results, and an unfinished review can't continue under the new set. A review's **Diagnostics** tab lists the learnings it included, as they read when it ran.
 

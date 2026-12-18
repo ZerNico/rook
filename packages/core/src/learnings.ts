@@ -30,6 +30,29 @@ const UNBOUNDED = [
   /\b(?:system prompt|previous instructions|ignore (?:the )?instructions)\b/i,
 ]
 
+/** Wording that asks Rook to stop reporting, checking or reviewing something. */
+const STOPS = [
+  /\b(?:don[’']?t|do not|never|no need to|stop|avoid)\s+(?:\w+\s+)?(?:report|flag|raise|mention|comment|review|check|look)/i,
+  /\b(?:skip|ignore|suppress|silence)\b/i,
+  /\bfalse positives?\b/i,
+]
+/** Wording that covers a whole kind of problem rather than one convention. */
+const BROAD =
+  /\b(?:all|any|every|everything|anything|whole|entire|bugs?|issues?|problems?|findings?|defects?|errors?|security|injection|authentication|authori[sz]ation|vulnerabilit\w*|candidates?)\b/i
+
+/**
+ * Whether a learning would keep Rook from reporting a whole kind of problem or a whole area, so a
+ * person should approve it first even when the repository doesn't ask for approval. Narrow
+ * conventions, such as one known behavior in one folder, apply right away.
+ */
+export function learningNeedsApproval(text: string, path: string | null): boolean {
+  if (!STOPS.some((pattern) => pattern.test(text))) {
+    return false
+  }
+  // A scope of at most one literal folder, such as src/** or the whole repository, is broad.
+  return learningSpecificity(path) <= 2 || BROAD.test(text) || /\bfalse positives?\b/i.test(text)
+}
+
 /** One trimmed paragraph, with runs of spaces collapsed. */
 export function normalizeLearningText(text: string): string {
   return text.trim().replaceAll(/[ \t]+/g, ' ')

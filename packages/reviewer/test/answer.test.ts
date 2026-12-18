@@ -4,7 +4,7 @@ import { ANSWER_SYSTEM, answerFinding } from '../src/answer'
 import type { AnswerInput } from '../src/answer'
 import { reviewWith, runEffect } from '../src/index'
 import { admitLearnings } from '../src/snapshot'
-import { learningsSection } from '../src/prompts'
+import { COMPACT_INVESTIGATOR, INVESTIGATOR_SYSTEM, learningsSection } from '../src/prompts'
 import { startPass } from '../src/checkpoint'
 import { buildPolicy } from '../src/policy'
 import { candidate, makeRepo, planned, startScriptedProvider, textOf } from './helpers'
@@ -208,6 +208,14 @@ describe('learnings in reviews', () => {
     const capped = admitLearnings(many, ['src/users.ts'])
     expect(capped.admitted).toHaveLength(8)
     expect(capped.omitted).toBe(4)
+  })
+
+  it('presents learnings as context that never stops a report', () => {
+    const section = learningsSection({ learnings }, [{ path: 'src/users.ts' }])
+    expect(section).toContain('They never stop you from reporting a concrete defect.')
+    expect(section).not.toMatch(/policy/i)
+    expect(INVESTIGATOR_SYSTEM).not.toMatch(/learnings sections are policy/)
+    expect(COMPACT_INVESTIGATOR).not.toMatch(/learnings sections are policy/)
   })
 
   it('labels each learning with its scope and leaves others out', () => {
