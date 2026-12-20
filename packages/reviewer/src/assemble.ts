@@ -4,6 +4,7 @@ import { mergeNotes, parseNotes, renderNotes } from '@rook/core'
 import type { Finding, ReleaseNote, ReviewCoverage, ReviewResult, ReviewStopCode } from '@rook/core'
 import type { FileDiff } from './diff'
 import type { Candidate } from './prompts'
+import { citedLocation } from './excerpts'
 
 /**
  * Why work stopped, as a clause that reads after "because" or on its own as a reason, e.g.
@@ -73,36 +74,17 @@ export function fileProgress(files: ReadonlyArray<FileDiff>) {
   }
 }
 
-/**
- * Whether the last finished conversation still moved the review forward: it completed, or it
- * checked some entries or reported candidates before it stopped. A conversation that stopped
- * because a round found nothing new, or whose answer was unusable, did not.
- */
-export const stillProgressing = (
-  last:
-    | {
-        stopped: ReviewStopCode | undefined
-        cause?: ReviewStopCode
-        checked?: ReadonlySet<number>
-        final: { candidates: ReadonlyArray<unknown> }
-      }
-    | undefined,
-) =>
-  last !== undefined &&
-  last.cause !== 'no-progress' &&
-  last.stopped !== 'no-progress' &&
-  last.stopped !== 'invalid-output' &&
-  (!last.stopped || (last.checked?.size ?? 0) > 0 || last.final.candidates.length > 0)
-
 /** Paths whose changes are mostly text, data, tests or generated output rather than logic. */
 const MECHANICAL =
   /(?:^|\/)(?:docs?|tests?|__tests__|spec|fixtures?|testdata|vendor|generated)\/|\.(?:md|mdx|rst|txt|json|jsonc|lock|snap|svg|csv|ya?ml|toml|ini|xml|html?)$|(?:^|[./_-])(?:test|spec)\.[a-z]+$|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.sum|Cargo\.lock)$/i
+
+export const supportingFile = (file: FileDiff) => MECHANICAL.test(file.path)
 
 /** Added lines of logic in a group: non-blank added lines outside mechanical paths. */
 export const newLogicLines = (files: ReadonlyArray<FileDiff>) =>
   files.reduce(
     (n, f) =>
-      MECHANICAL.test(f.path)
+      supportingFile(f)
         ? n
         : n +
           f.hunks.reduce(
@@ -115,13 +97,14 @@ export const newLogicLines = (files: ReadonlyArray<FileDiff>) =>
 /** A group with at least this many added lines of logic plans three read rounds, not one or two. */
 export const SUBSTANTIAL_LOGIC = 60
 
-const SEVERITY_RANK = { critical: 0, major: 1, minor: 2 } as const
+export const SEVERITY_RANK = { critical: 0, major: 1, minor: 2 } as const
 
-/** A title in lower case with every run of other characters as one space. */
+/** Keep letters, marks and digits across review languages. Punctuation separates words. */
 export const normalizeTitle = (t: string) =>
   t
+    .normalize('NFC')
     .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, ' ')
+    .replaceAll(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
 
 const titleKey = (path: string, title: string) => `${path}\0${normalizeTitle(title)}`
@@ -147,16 +130,44 @@ export const similarTitles = (a: string, b: string) => {
   return shared > 0 && shared * 2 >= Math.max(x.size, y.size)
 }
 
-/** The same candidate restated: same anchor and a similar title. */
-export const sameCandidate = (
-  a: { path: string; line: number; title: string },
-  b: { path: string; line: number; title: string },
-) => a.path === b.path && a.line === b.line && similarTitles(a.title, b.title)
+/** Two anchors can be the setup and use of one failure. Require separate,
+ * narrow head citations to both in each report, never just a shared hunk. */
+const citesPair = (c: Candidate, other: number) => {
+  let here = false
+  let there = false
+  for (const entry of c.evidence) {
+    const loc = citedLocation(entry)
+    if (!loc || loc.rev !== 'head' || loc.path !== c.path || loc.end - loc.start > 8) {
+      continue
+    }
+    const own = loc.start <= c.line && c.line <= loc.end
+    const peer = loc.start <= other && other <= loc.end
+    here ||= own && !peer
+    there ||= peer && !own
+  }
+  return here && there
+}
+
+const sameSite = (a: Candidate, b: Candidate) =>
+  a.path === b.path && (a.line === b.line || (citesPair(a, b.line) && citesPair(b, a.line)))
+
+/** Match the failure as well as its anchor. Similar titles alone are not enough. */
+export const sameCandidate = (a: Candidate, b: Candidate) =>
+  a.trigger.trim() === b.trigger.trim() &&
+  a.consequence.trim() === b.consequence.trim() &&
+  sameSite(a, b) &&
+  similarTitles(a.title, b.title)
+
+/** Explanations can cover multiple conditions. Only collapse the same final
+ * failure on the same line, including proposals corrected to that failure. */
+export const sameFinding = (a: Finding, b: Finding) =>
+  a.path === b.path &&
+  a.line === b.line &&
+  a.failureScenario === b.failureScenario &&
+  normalizeTitle(a.title) === normalizeTitle(b.title)
 
 /**
- * Accepted candidates in stable severity order, and rejections in pool order. Checks apply in
- * order: invalid, duplicate of an accepted candidate (same anchor and a similar title), reported
- * in an earlier review, minor under the quiet profile. Paths are already normalized.
+ * Accepted candidates in stable severity order, and rejections in pool order. Filter before deduplicating so an invalid or suppressed proposal cannot hide another. Paths are already normalized.
  */
 export const selectCandidates = (
   screened: ReadonlyArray<{ candidate: Candidate; invalid: string | undefined }>,
@@ -170,14 +181,25 @@ export const selectCandidates = (
     const key = titleKey(c.path, c.title)
     if (invalid) {
       rejected.push({ title: c.title, reason: `Set aside because ${invalid}` })
-    } else if (accepted.some((a) => sameCandidate(a, c))) {
-      rejected.push({ title: c.title, reason: 'Duplicate of another possible issue' })
     } else if (earlier.has(key)) {
       rejected.push({ title: c.title, reason: 'Already reported in an earlier review' })
     } else if (quiet && c.severity === 'minor') {
       rejected.push({ title: c.title, reason: 'Minor issue left out by the quiet review profile' })
     } else {
-      accepted.push(c)
+      const duplicate = accepted.findIndex((a) => sameCandidate(a, c))
+      if (duplicate < 0) {
+        accepted.push(c)
+        continue
+      }
+      const prior = accepted[duplicate]
+      const replace = SEVERITY_RANK[c.severity] < SEVERITY_RANK[prior.severity]
+      if (replace) {
+        accepted[duplicate] = c
+      }
+      rejected.push({
+        title: replace ? prior.title : c.title,
+        reason: 'Duplicate of another possible issue',
+      })
     }
   }
   accepted.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])

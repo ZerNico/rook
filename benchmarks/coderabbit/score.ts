@@ -43,6 +43,9 @@ export interface CaseRun {
   toolCalls: number
   inputTokens: number | null
   outputTokens: number | null
+  /** Not included in reported totals. Missing usage is estimated for spending stops. */
+  estimatedTokens?: number
+  missingRequests?: number
   coverage?: {
     groupsPlanned: number
     groupsCompleted: number
@@ -285,6 +288,9 @@ export interface CaseScore {
   toolCalls: number
   inputTokens: number | null
   outputTokens: number | null
+  /** Not included in reported totals. Missing usage is estimated for spending stops. */
+  estimatedTokens?: number
+  missingRequests?: number
   maxTokens: number
   coverage?: CaseRun['coverage']
   stops: Array<string>
@@ -389,6 +395,9 @@ export async function scoreCase(
     toolCalls: run?.toolCalls ?? 0,
     inputTokens: run?.inputTokens ?? null,
     outputTokens: run?.outputTokens ?? null,
+    ...(run?.missingRequests
+      ? { missingRequests: run.missingRequests, estimatedTokens: run.estimatedTokens }
+      : null),
     maxTokens: run?.maxTokens ?? 0,
     ...(run?.coverage ? { coverage: run.coverage } : null),
     stops: run?.stops ?? [],
@@ -500,6 +509,7 @@ export function summarize(cases: ReadonlyArray<CaseScore>) {
   const dev = cases.filter((c) => !c.heldOut)
   const held = cases.filter((c) => c.heldOut)
   const ran = cases.filter((c) => c.state === 'complete' || c.state === 'incomplete')
+  const attempted = cases.filter((c) => c.state !== 'not-run')
   const findings = ran.flatMap((c) => c.findings)
   const matched = findings.filter((f) => f.matches.length).length
   const verdict = (v: Verdict | 'unjudged') => findings.filter((f) => f.verdict === v).length
@@ -527,7 +537,9 @@ export function summarize(cases: ReadonlyArray<CaseScore>) {
     }
   }
   const tokens = ran.flatMap((c) =>
-    c.inputTokens !== null && c.outputTokens !== null ? [c.inputTokens + c.outputTokens] : [],
+    !c.missingRequests && c.inputTokens !== null && c.outputTokens !== null
+      ? [c.inputTokens + c.outputTokens]
+      : [],
   )
   return {
     cases: cases.length,
@@ -572,11 +584,13 @@ export function summarize(cases: ReadonlyArray<CaseScore>) {
       toolCalls: median(ran.map((c) => c.toolCalls)),
     },
     totals: {
-      inputTokens: ran.reduce((n, c) => n + (c.inputTokens ?? 0), 0),
-      outputTokens: ran.reduce((n, c) => n + (c.outputTokens ?? 0), 0),
-      ms: ran.reduce((n, c) => n + c.ms, 0),
-      casesWithoutUsage: ran.filter((c) => c.inputTokens === null || c.outputTokens === null)
-        .length,
+      estimatedTokens: attempted.reduce((n, c) => n + (c.estimatedTokens ?? 0), 0),
+      inputTokens: attempted.reduce((n, c) => n + (c.inputTokens ?? 0), 0),
+      outputTokens: attempted.reduce((n, c) => n + (c.outputTokens ?? 0), 0),
+      ms: attempted.reduce((n, c) => n + c.ms, 0),
+      casesWithoutUsage: attempted.filter(
+        (c) => c.missingRequests || c.inputTokens === null || c.outputTokens === null,
+      ).length,
     },
     unaddressed: {
       comments: cases.reduce((n, c) => n + c.unaddressed, 0),

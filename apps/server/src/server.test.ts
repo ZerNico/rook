@@ -1233,6 +1233,8 @@ describe('operator settings', () => {
     const initial = await client.get('/api/settings')
     expect(initial.status).toBe(200)
     expect(initial.json.wallSeconds).toEqual({ value: 3600, source: 'default' })
+    expect(initial.json.investigators).toEqual({ value: 1, source: 'default' })
+    expect((await client.patch('/api/settings', { investigators: 3 })).status).toBe(400)
 
     const crossOrigin = await client.req(
       'PATCH',
@@ -1251,7 +1253,7 @@ describe('operator settings', () => {
     expect(saved.status).toBe(200)
     expect(saved.json.wallSeconds).toEqual({ value: 60, source: 'database' })
     expect(saved.json.maxRequests).toEqual({ value: 12, source: 'database' })
-    const merged = await client.patch('/api/settings', { maxFindings: 3 })
+    const merged = await client.patch('/api/settings', { maxFindings: 3, investigators: 2 })
     expect(merged.json.wallSeconds).toEqual({ value: 60, source: 'database' })
     expect(merged.json.maxFindings).toEqual({ value: 3, source: 'database' })
     const events = await readEvents(
@@ -1277,6 +1279,7 @@ describe('operator settings', () => {
       maxRequests: 12,
       maxToolCalls: 400,
       maxFindings: 3,
+      investigators: 2,
       maxFiles: 400,
       maxTokens: 4_000_000,
     })

@@ -1,3 +1,4 @@
+import { reporting } from '../../../evals/scripted-provider'
 /* eslint-disable typescript/no-unsafe-call, typescript/no-unsafe-type-assertion, typescript/no-unsafe-return -- assertions over parsed JSON responses */
 // Multi-pass reviews and repository path filters. Synthetic repositories and a stub reviewer only.
 import { publication } from '@rook/github'
@@ -180,11 +181,11 @@ describe('multi-pass reviews', () => {
         { 'a.ts': 'export const value = 2\n' },
       ],
     })
-    const provider = await startScriptedProvider((req) => ({
-      content: req.response_format
-        ? JSON.stringify({ summary: 'Reviewed', walkthrough: [], candidates: [] })
-        : 'done',
-    }))
+    const provider = await startScriptedProvider((req) =>
+      reporting(req)
+        ? { review: { summary: 'Reviewed', walkthrough: [], candidates: [] } }
+        : { content: 'done' },
+    )
     cleanups.push(fixture.cleanup, provider.close)
     state.reviewImpl = (input, signal, options) =>
       runEffect(
@@ -238,16 +239,18 @@ describe('multi-pass reviews', () => {
           },
         ],
       })
-      const provider = await startScriptedProvider((req) => ({
-        content: req.response_format
-          ? JSON.stringify({
-              summary: 'Checked',
-              walkthrough: [],
-              candidates: [],
-              files: [{ id: 1, status: 'checked' }],
-            })
-          : 'done',
-      }))
+      const provider = await startScriptedProvider((req) =>
+        reporting(req)
+          ? {
+              review: {
+                summary: 'Checked',
+                walkthrough: [],
+                candidates: [],
+                files: [{ id: 1, status: 'checked' }],
+              },
+            }
+          : { content: 'done' },
+      )
       cleanups.push(fixture.cleanup, provider.close)
       state.reviewImpl = (input, signal, options) =>
         runEffect(
@@ -312,6 +315,93 @@ describe('multi-pass reviews', () => {
       expect(state.published).toHaveLength(0)
     },
   )
+
+  it('resumes pending verification after restart with no second investigation and publishes from the original patch', async () => {
+    const { dir, running, client, state, providerId } = await ready()
+    const fixture = makeRepo({
+      base: { 'README.md': 'start\n' },
+      changes: [{ 'user.ts': 'return null\n' }],
+    })
+    const claim = {
+      path: 'user.ts',
+      line: 1,
+      title: 'User may be null',
+      severity: 'major',
+      trigger: 'Unknown id',
+      consequence: 'The caller crashes',
+      explanation: 'Private claim for verification',
+      evidence: ['user.ts:1'],
+      suggestion: null,
+    }
+    const provider = await startScriptedProvider((req) =>
+      JSON.stringify(req.messages).includes('independent verifier')
+        ? {
+            content: JSON.stringify({
+              verdict: 'confirmed',
+              reason: 'The caller crashes',
+              evidence: [],
+            }),
+          }
+        : {
+            review: {
+              summary: 'Updates users.',
+              walkthrough: [],
+              candidates: [
+                claim,
+                { ...claim, title: 'The cache stays empty', trigger: 'Expired user' },
+              ],
+            },
+          },
+    )
+    cleanups.push(fixture.cleanup, provider.close)
+    state.reviewImpl = (input, signal, options) =>
+      runEffect(
+        reviewWith(
+          {
+            ...input,
+            cwd: fixture.dir,
+            base: 'main',
+            head: 'feature',
+            model: { model: 'synthetic', baseUrl: provider.baseUrl },
+          },
+          { ...options, budget: { ...options.budget, maxVerifications: options.resume ? 1 : 0 } },
+        ),
+        signal,
+      )
+    const parent = await start(client, providerId)
+    await drain(running)
+    const first = await get(client, parent)
+    expect(first.series).toMatchObject({ completedFiles: 1, totalFiles: 1, canContinue: true })
+    expect(JSON.stringify(first)).not.toContain('Private claim for verification')
+    const again = await restart(dir, running, state)
+    const child = await again.client.post(`/api/reviews/${parent}/continue`)
+    expect(child.status).toBe(200)
+    await drain(again.running)
+    const second = await get(again.client, child.json.id)
+    expect(second.phase).toBe('incomplete')
+    expect(second.result.diagnostics.stages.investigation.requests).toBe(0)
+    expect(second.result.findings).toHaveLength(1)
+    expect(second.result.summary).toMatch(/^This review is incomplete\./)
+    const last = await again.client.post(`/api/reviews/${second.id}/continue`)
+    await drain(again.running)
+    const third = await get(again.client, last.json.id)
+    expect(third.phase).toBe('completed')
+    expect(third.result.diagnostics.stages.investigation.requests).toBe(0)
+    expect(third.series).toMatchObject({
+      pass: 3,
+      completedFiles: 1,
+      reviewedLines: 1,
+      canContinue: false,
+    })
+    const plan = await again.client.get(`/api/reviews/${third.id}/publication`)
+    expect(plan.json).toMatchObject({ passes: 3, confirmation: expect.any(String) })
+    const response = await again.client.post(`/api/reviews/${third.id}/publish`, {
+      confirmation: plan.json.confirmation,
+    })
+    expect(response.status).toBe(200)
+    expect(state.published[0].result?.summary).toBe('Updates users.')
+    expect(state.published[0].result?.findings).toHaveLength(2)
+  })
 
   it('continues step by step with cumulative progress, separate results and no leaked checkpoint', async () => {
     const { client, running, state, providerId } = await ready()

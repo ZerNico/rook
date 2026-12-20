@@ -1,7 +1,8 @@
-// The server stores only offsets into an immutable change manifest. Neither
-// prompts, tool history nor the model's coverage claims are replayed as inputs.
-// The one piece of model text kept is the bounded, normalized title of each
-// verified finding. Rook compares it and never sends it to a model.
+// Private cursors track two independent things: progress through the pinned diff
+// and screened claims still waiting for a verdict. Never store chats or tool results.
+import { Schema } from 'effect'
+import { Candidate } from './prompts'
+import { boundCandidate } from './candidates'
 import { createHash } from 'node:crypto'
 import { normalizeTitle, similarTitles } from './assemble'
 import type { DonePart } from './assemble'
@@ -10,34 +11,56 @@ import type { ImportEdge } from './relationships'
 import type { Change } from './git'
 import type { Policy } from './policy'
 
-/**
- * A verified finding already returned in this series: manifest index, head line and the
- * normalized title that names the issue. A pass keeps different issues on one line apart by
- * title, and so does the series. Checkpoints written before titles were stored hold pairs. A
- * pass then kept one issue per line, so a pair stands for every issue on its line.
- */
-export type ReportedAnchor = [number, number] | [number, number, string]
+/** Older checkpoints identify an issue by line alone, then by line and title.
+ * New ones also remember which proposed failure was verified, without storing
+ * its text or allowing the model to choose a deduplication key. */
+export type ReportedAnchor =
+  | [number, number]
+  | [number, number, string]
+  | [number, number, string, string]
 
-/** Characters of a normalized title kept with an anchor. */
 export const REPORTED_TITLE_CHARS = 120
 
-/** Whether one of the reported anchors is this issue: same file and line, and a similar title. */
+const failureKey = (c: Candidate) =>
+  createHash('sha256')
+    .update(JSON.stringify([c.trigger.trim(), c.consequence.trim()]))
+    .digest('hex')
+
 export const wasReported = (
   reported: ReadonlyArray<ReportedAnchor>,
   index: number,
-  line: number,
-  title: string,
-) =>
-  reported.some(
-    ([i, l, known]) =>
-      i === index && l === line && (known === undefined || similarTitles(known, title)),
-  )
+  candidate: Candidate,
+  saved = false,
+) => {
+  const title = normalizeTitle(candidate.title).slice(0, REPORTED_TITLE_CHARS)
+  return reported.some(([i, line, known, key]) => {
+    if (i !== index || line !== candidate.line) {
+      return false
+    }
+    if (known === undefined) {
+      return true
+    }
+    // Pending claims already passed title-only screening before being saved.
+    if (key === undefined) {
+      return !saved && similarTitles(known, title)
+    }
+    return similarTitles(known, title) && key === failureKey(candidate)
+  })
+}
+
+// The page offset lets the verifier re-read the original diff even after the
+// coverage cursor has moved past that page. It grants no access to the file.
+export interface PendingClaim {
+  candidate: Candidate
+  offset: number
+}
 
 export interface ReviewCheckpoint {
+  pending?: Array<PendingClaim>
   version: 1
-  /** Optional bounded import hints between manifest indexes. Never coverage. */
   /** Largest captured inventory in this pinned series; a sizing hint, not spend. */
   inventoryTokens?: number
+  /** Optional bounded import hints between manifest indexes. Never coverage. */
   links?: Array<ImportEdge>
   /** Verified findings already returned in this series. */
   reported?: Array<ReportedAnchor>
@@ -63,6 +86,7 @@ export interface Pass {
   inventoryTokens?: number
   links?: Array<ImportEdge>
   reported?: Array<ReportedAnchor>
+  pending: Array<PendingClaim>
   resuming: boolean
   priorLines: number
 }
@@ -138,8 +162,9 @@ export function startPass(
     reported.some(
       (pair) =>
         !Array.isArray(pair) ||
-        (pair.length !== 2 && pair.length !== 3) ||
-        (pair.length === 3 &&
+        (pair.length !== 2 && pair.length !== 3 && pair.length !== 4) ||
+        (pair.length === 4 && (typeof pair[3] !== 'string' || !/^[0-9a-f]{64}$/.test(pair[3]))) ||
+        (pair.length >= 3 &&
           (typeof pair[2] !== 'string' || pair[2].length > REPORTED_TITLE_CHARS)) ||
         typeof pair[0] !== 'number' ||
         typeof pair[1] !== 'number' ||
@@ -152,7 +177,28 @@ export function startPass(
   ) {
     throw new Error('Invalid review checkpoint. Start a new review instead.')
   }
+  const pending = resume?.pending ?? []
+  const allowed = new Set(manifest.map((f) => f.path))
+  if (
+    !Array.isArray(pending) ||
+    pending.length > 4096 ||
+    pending.some(
+      (job) =>
+        !job ||
+        !Number.isSafeInteger(job.offset) ||
+        job.offset < 0 ||
+        !Schema.is(Candidate)(job.candidate) ||
+        !allowed.has(job.candidate.path) ||
+        job.candidate.line < 1,
+    )
+  ) {
+    throw new Error('Invalid review checkpoint. Start a new review instead.')
+  }
   return {
+    pending: pending.map(({ candidate, offset }) => ({
+      candidate: boundCandidate(candidate),
+      offset,
+    })),
     reported,
     key,
     manifest,
@@ -172,25 +218,22 @@ export function recordBinary(pass: Pass, index: number) {
   pass.offsets.set(index, BINARY)
 }
 
-/** Retire only a contiguous, verified prefix. A gap must not be hidden by a
+/** Retire only a contiguous, reviewed prefix. A gap must not be hidden by a
  * successful later slice. The planner retains the actual immutable DiffLine
  * objects while splitting hunks, so no model-provided path or offset is trusted. */
 export function checkpointOf(
   pass: Pass,
   files: ReadonlyArray<FileDiff>,
   done: ReadonlyArray<DonePart>,
-  unverified: ReadonlySet<string>,
+  pending: Array<PendingClaim>,
   complete: boolean,
-  findings: ReadonlyArray<{ path: string; line: number; title: string }> = [],
+  published: ReadonlyArray<Candidate> = [],
 ): ReviewCheckpoint {
   const checked = new Set<DiffLine>()
   const visited = new Set<string>()
   for (const entry of done) {
     for (const [i, file] of entry.part.files.entries()) {
       if (entry.stopped && !entry.checked?.has(i + 1)) {
-        continue
-      }
-      if (unverified.has(file.path)) {
         continue
       }
       visited.add(file.path)
@@ -206,17 +249,14 @@ export function checkpointOf(
   const offsets = new Map(pass.offsets)
   const indices = new Map(pass.manifest.map((change, index) => [change.path, index]))
   const reported = [...(pass.reported ?? [])]
-  for (const finding of findings) {
+  for (const finding of published) {
     const index = indices.get(finding.path)
-    if (
-      index !== undefined &&
-      reported.length < 4096 &&
-      !wasReported(reported, index, finding.line, finding.title)
-    ) {
+    if (index !== undefined && reported.length < 4096 && !wasReported(reported, index, finding)) {
       reported.push([
         index,
         finding.line,
         normalizeTitle(finding.title).slice(0, REPORTED_TITLE_CHARS),
+        failureKey(finding),
       ])
     }
   }
@@ -278,6 +318,7 @@ export function checkpointOf(
   }
   return {
     version: 1,
+    ...(pending.length ? { pending } : null),
     key: pass.key,
     ...(pass.inventoryTokens ? { inventoryTokens: pass.inventoryTokens } : null),
     ...(pass.links?.length ? { links: pass.links } : null),
@@ -290,7 +331,9 @@ export function checkpointOf(
     // only enables another explicit private pass; it never schedules one.
     canContinue:
       !complete &&
-      (advanced || (pass.resuming && (done.some((d) => d.stopped) || unverified.size > 0))) &&
-      completedFiles < totalFiles,
+      (pending.length > 0 ||
+        (completedFiles < totalFiles &&
+          (advanced ||
+            (pass.resuming && (pass.pending.length > 0 || done.some((d) => d.stopped)))))),
   }
 }

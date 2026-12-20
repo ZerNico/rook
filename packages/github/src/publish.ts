@@ -292,11 +292,12 @@ export async function publish(
         `Found ${existingSummaries.length} Rook summary comments on this pull request, so nothing was written. Remove the duplicates and try again.`,
       )
     }
+    const reused = new Map<string, string>()
     let newComments = rendered.comments
     let reviewAlreadyPosted = false
     if (rendered.comments.length > 0) {
       reviewAlreadyPosted = hasRunMarker(await reviews())
-      const known = new Set<string>()
+      const known = new Map<string, string>()
       const existing = await list('GET /repos/{owner}/{repo}/pulls/{pull_number}/comments', {
         pull_number: number,
       })
@@ -306,10 +307,21 @@ export async function publish(
         }
         const match = FINDING_MARKER_RE.exec(optStr(item.body) ?? '')
         if (match) {
-          known.add(match[1])
+          known.set(match[1], match.input.replace(FINDING_MARKER_RE, '').trimEnd())
         }
       }
-      newComments = rendered.comments.filter((c) => !known.has(c.fingerprint))
+      newComments = rendered.comments.filter((c) => {
+        if (known.has(c.fingerprint)) {
+          return false
+        }
+        // Pre-upgrade threads used only the anchor. Reuse an identical post,
+        // not an unrelated scenario, and keep the original receipt for replies.
+        if (known.get(c.legacyFingerprint) === c.body.replace(FINDING_MARKER_RE, '').trimEnd()) {
+          reused.set(c.fingerprint, c.legacyFingerprint)
+          return false
+        }
+        return true
+      })
     }
 
     // 5. Writes. Summary first (idempotent), then at most one batched COMMENT review.
@@ -430,7 +442,7 @@ export async function publish(
         path,
         line,
         title,
-        fingerprint,
+        fingerprint: reused.get(fingerprint) ?? fingerprint,
       })),
     }
   })

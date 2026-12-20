@@ -75,7 +75,7 @@ describe('per-route model limits', () => {
     expect(replyCeilingFor({})).toEqual({ reserve: 8192, request: 16_384, probe: true })
     expect(replyCeilingFor({ contextWindowTokens: 200_000 })).toEqual({
       reserve: 16_384,
-      request: 16_384,
+      request: 65_536,
       probe: true,
     })
     expect(replyCeilingFor({ contextWindowTokens: 8192 })).toEqual({
@@ -99,6 +99,12 @@ describe('per-route model limits', () => {
       request: 1024,
       probe: false,
     })
+    expect(
+      replyCeilingFor({}, { contextWindowTokens: 1_000_000, maxOutputTokens: 128_000 }),
+    ).toEqual({ reserve: 16_384, request: 65_536, probe: false })
+    expect(
+      replyCeilingFor({}, { contextWindowTokens: 128_000, maxOutputTokens: 42_000 }).request,
+    ).toBe(42_000)
     // The operator's value is exact.
     expect(replyCeilingFor({ maxOutputTokens: 4096, contextWindowTokens: 200_000 })).toEqual({
       reserve: 4096,

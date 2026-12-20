@@ -1,3 +1,4 @@
+import { verificationPending } from '@rook/core'
 import type { Progress, ProviderCheck, ReviewResult } from '@rook/core'
 
 const ZERO_WIDTH_SPACE = String.fromCharCode(0x20_0b)
@@ -21,16 +22,19 @@ export const renderMarkdown = (
   meta: { base: string; head: string; model: string },
 ) => {
   const out: Array<string> = []
+  const pending = verificationPending(result)
   out.push(
     `# Rook review`,
-    `${meta.base} → ${meta.head} · model \`${meta.model}\` · ${result.complete ? 'complete' : '**incomplete**'}`,
+    `${meta.base} → ${meta.head} · model \`${meta.model}\` · ${result.complete ? 'complete' : pending ? '**verification pending**' : '**incomplete**'}`,
     safe(result.summary),
   )
   if (result.findings.length === 0) {
     out.push(
       result.complete
         ? '**No issues found.**'
-        : '**No verified issues, but the review is incomplete.**',
+        : pending
+          ? '**No confirmed findings yet.**'
+          : '**No verified issues, but the review is incomplete.**',
     )
   } else {
     out.push(`## Findings (${result.findings.length})`)

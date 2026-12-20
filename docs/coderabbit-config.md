@@ -139,7 +139,7 @@ budget:
   wallSeconds: 300
 ```
 
-`include` adds to the repository's positive patterns. `exclude` is case-sensitive. Neither overrides operator restrictions. The `budget` keys are `wallSeconds`, `maxRequests`, `maxToolCalls`, `maxTokens`, `maxVerifications`, `maxFindings`, `maxFiles`, `maxDiffBytes` and `maxFileDiffBytes`.
+`include` adds to the repository's positive patterns. `exclude` is case-sensitive. Neither overrides operator restrictions. The `budget` keys are `wallSeconds`, `maxRequests`, `maxToolCalls`, `maxTokens`, `maxVerifications`, `maxFindings`, `maxFiles`, `maxDiffBytes`, `maxFileDiffBytes` and `investigators`. A repository can reduce two investigators to one but cannot turn on a second read.
 
 `AGENTS.md`, `REVIEW.md` and `CLAUDE.md` apply to changed files in their directory and below. Rook includes identical guidance once, with narrower scopes last. It doesn't follow includes inside these files.
 

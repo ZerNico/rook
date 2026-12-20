@@ -93,6 +93,26 @@ describe('reportProgress: check run', () => {
     expect(fake.writes()).toHaveLength(2)
   })
 
+  it('keeps pending verification neutral without implying a code coverage gap', async () => {
+    const { api, fake } = setup(world())
+    await api.reportProgress(
+      CONFIG,
+      REPO,
+      'check',
+      progress({
+        phase: 'incomplete',
+        outcome: 'incomplete',
+        verificationPending: true,
+        files: { completed: 2, total: 2 },
+      }),
+      delivery().value,
+    )
+    expect(fake.checkRuns[0]).toMatchObject({
+      conclusion: 'neutral',
+      output: { title: 'Verification pending' },
+    })
+  })
+
   it.each([
     ['success', 'success'],
     ['findings', 'neutral'],

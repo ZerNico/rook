@@ -14,7 +14,7 @@ Use `/` to search the inbox, `J` and `K` to move between reviews, and `Z` for fo
 
 ## Check coverage and usage
 
-An incomplete result can have verified findings. A result with no findings can still be incomplete. Compare the file and changed-line counts with the list of skipped paths. The diff may include changes Rook captured but didn't finish checking.
+A **partial review** has gaps in coverage. **Verification pending** means Rook checked the changes but still has possible issues to verify. Both can have confirmed findings. Compare the file and changed-line counts with the list of skipped paths. The diff may include changes Rook captured but didn't finish checking.
 
 Open **Usage by stage** in the review details to see requests, tool calls, tokens and why work stopped. The [CLI](../apps/cli/README.md) shows the same breakdown. Older reviews may show only a total. A token subtotal is a minimum when the provider omits usage for some requests.
 
@@ -22,7 +22,7 @@ Check which limit ran out before increasing it. A larger context window can fit 
 
 ## Continue an incomplete review
 
-Choose **Continue review**, then **Start another pass** to resume at the same revision. Rook skips completed files and resumes a partial file at its first unchecked changed line. Each pass gets a fresh budget and can cost money. You decide whether to start each one.
+Choose **Continue review**, then **Start another pass** to resume at the same revision. Rook skips completed files and resumes a partial file at its first unchecked changed line. Rook retries pending checks directly. If all files are done, only verification runs. Each pass gets a fresh budget and can cost money. You decide whether to start each one.
 
 - **Whole review** is the default for a running, incomplete or finished continuation. It combines the captured diff, pending work and verified findings through the selected pass.
 - **Review history → This pass** shows just that pass. Activity and usage always belong to one pass.

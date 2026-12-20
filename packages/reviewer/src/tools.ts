@@ -4,7 +4,12 @@
 import { Effect, Schema } from 'effect'
 import { Tool, Toolkit } from 'effect/ai'
 import type { RunState } from './run'
-import type { Reader, Revision } from './snapshot'
+import type { Reader, Revision, ReadObserver } from './snapshot'
+import { Candidate, FinishReview } from './prompts'
+import { boundCandidate, reportProblem } from './candidates'
+import type { FileDiff } from './diff'
+import { normalize } from './snapshot'
+import { isDeepStrictEqual } from 'node:util'
 import { WireInt } from './wire'
 
 const RevisionParam = Schema.optional(Schema.String).annotate({
@@ -60,6 +65,52 @@ export const GetDiff = Tool.make('getDiff', {
 
 export const ReviewTools = Toolkit.make(ReadFile, SearchCode, FindFiles, GetDiff)
 
+// These are local response messages, not repository reads or publication actions.
+// Only investigators receive the handlers, scoped to a single conversation.
+export const ReportingTools = Toolkit.make(
+  Tool.make('reportFinding', {
+    description: 'Queue one possible issue for independent verification. Never posts to GitHub.',
+    parameters: Candidate,
+    success: Schema.String,
+  }),
+  Tool.make('finishReview', {
+    description:
+      'Finish with statuses for all numbered entries, summary, notes and walkthrough. Use empty arrays where appropriate.',
+    parameters: FinishReview,
+    success: Schema.String,
+  }),
+)
+export const InvestigationTools = Toolkit.merge(ReviewTools, ReportingTools)
+
+export class Reports {
+  constructor(private readonly files: ReadonlyArray<FileDiff> = []) {}
+  /** Invalid reports remain in the private rejection list but cannot keep a stalled read alive. */
+  recorded = 0
+  readonly candidates: Array<Candidate> = []
+  readonly finishes: Array<FinishReview> = []
+  readonly layer = ReportingTools.toLayer({
+    reportFinding: (raw) =>
+      Effect.sync(() => {
+        const c = boundCandidate(raw)
+        if (this.candidates.some((prior) => isDeepStrictEqual(prior, c))) {
+          return 'Already recorded.'
+        }
+        this.candidates.push(c)
+        const problem = reportProblem(this.files, normalize(c.path), c)
+        if (problem) {
+          return `Not queued. Report again with ${problem.hint} if the evidence supports it.`
+        }
+        this.recorded++
+        return 'Recorded for verification. Check for independent failures before finishing.'
+      }),
+    finishReview: (finish) =>
+      Effect.sync(() => {
+        this.finishes.push(finish)
+        return 'Finished.'
+      }),
+  })
+}
+
 const revisionOf = (value: string | undefined): Revision | undefined =>
   value === undefined || value === '' || value === 'head'
     ? 'head'
@@ -76,6 +127,8 @@ export interface ToolScope {
   refused: number
   /** Calls whose full result is still in the conversation; cleared when history is compacted. */
   seen: Set<string>
+  /** Rows seen in this conversation, even after history compaction. */
+  evidence: Map<string, Set<number>>
   /** Calls that returned new, readable evidence. */
   fresh: number
   /** Calls that repeated an earlier one whose result is still above. */
@@ -96,6 +149,7 @@ export const makeToolScope = (ceiling: number): ToolScope => ({
   ceiling,
   refused: 0,
   seen: new Set(),
+  evidence: new Map(),
   fresh: 0,
   repeats: 0,
   unavailable: 0,
@@ -117,7 +171,8 @@ export const reviewToolsLayer = (
     tool: string,
     params: A,
     message: string,
-    body: () => Effect.Effect<string, unknown>,
+    rev: Revision | undefined,
+    body: (observe: ReadObserver) => Effect.Effect<string, unknown>,
     args: unknown = params,
     describe = message,
   ) =>
@@ -141,7 +196,29 @@ export const reviewToolsLayer = (
         tool,
         ...(params.path ? { path: reader.normalize(params.path) } : null),
       })
-      const out = yield* body().pipe(
+      // A different query or range is not necessarily new evidence. Distinguish
+      // search snippets from full lines, and never infer fix evidence from either
+      // a search or a base-side read.
+      let fresh = false
+      const rows: ReadObserver['rows'] = (path, from, to) => {
+        const key = `${tool}:${rev}:${path}`
+        const seen = scope.evidence.get(key) ?? new Set<number>()
+        const before = seen.size
+        for (let i = from; i <= to; i++) {
+          seen.add(i)
+        }
+        scope.evidence.set(key, seen)
+        fresh ||= seen.size > before
+        if (tool === 'readFile' && rev === 'head' && scope.shown.length < MAX_SHOWN) {
+          scope.shown.push({ path, from, to })
+        }
+      }
+      const out = yield* body({
+        rows,
+        incomplete: () => {
+          scope.unavailable++
+        },
+      }).pipe(
         Effect.catch((error) =>
           Effect.succeed(
             `Tool failed: ${error instanceof Error ? error.message : 'unexpected error'}`,
@@ -150,7 +227,7 @@ export const reviewToolsLayer = (
       )
       if (UNAVAILABLE.test(out)) {
         scope.unavailable++
-      } else {
+      } else if (fresh) {
         scope.fresh++
         if (scope.reads.length < MAX_READ_LOG) {
           scope.reads.push(describe)
@@ -166,31 +243,18 @@ export const reviewToolsLayer = (
         p.startLine !== undefined || p.endLine !== undefined
           ? `:${p.startLine ?? 1}${p.endLine !== undefined ? `-${p.endLine}` : ''}`
           : ''
-      const read = guard(
+      return guard(
         'readFile',
         p,
         `Read ${reader.normalize(p.path)}`,
-        () =>
+        rev,
+        (observe) =>
           rev
-            ? reader.readFile(rev, p.path, p.startLine, p.endLine)
+            ? reader.readFile(rev, p.path, p.startLine, p.endLine, observe)
             : Effect.succeed('Invalid revision; use head or base.'),
         p,
         `read ${reader.normalize(p.path)}${range}${rev === 'base' ? '@base' : ''}`,
       )
-      // Remember exactly which head lines came back, from Rook's own header, not the request.
-      return rev === 'head'
-        ? read.pipe(
-            Effect.tap((out) =>
-              Effect.sync(() => {
-                const path = reader.normalize(p.path)
-                const header = /^(.+) @ head, lines (\d+)-(\d+) of \d+/.exec(out)
-                if (header?.[1] === path && scope.shown.length < MAX_SHOWN) {
-                  scope.shown.push({ path, from: Number(header[2]), to: Number(header[3]) })
-                }
-              }),
-            ),
-          )
-        : read
     },
     searchCode: (p) => {
       const rev = revisionOf(p.revision)
@@ -198,9 +262,10 @@ export const reviewToolsLayer = (
         'searchCode',
         {},
         `Search for ${JSON.stringify(p.literal.slice(0, 60))}`,
-        () =>
+        rev,
+        (observe) =>
           rev
-            ? reader.search(p.literal, p.glob, rev)
+            ? reader.search(p.literal, p.glob, rev, observe)
             : Effect.succeed('Invalid revision; use head or base.'),
         p,
       )
@@ -211,16 +276,17 @@ export const reviewToolsLayer = (
         'findFiles',
         {},
         `Find files ${p.glob.slice(0, 80)}`,
-        () =>
+        rev,
+        (observe) =>
           rev
-            ? reader.findFiles(p.glob, rev)
+            ? reader.findFiles(p.glob, rev, observe)
             : Effect.succeed('Invalid revision; use head or base.'),
         p,
       )
     },
     getDiff: (p) =>
-      guard('getDiff', p, `Diff ${reader.normalize(p.path)}`, () =>
-        Effect.succeed(reader.getDiff(p.path, p.fromRow)),
+      guard('getDiff', p, `Diff ${reader.normalize(p.path)}`, 'head', (observe) =>
+        Effect.succeed(reader.getDiff(p.path, p.fromRow, observe)),
       ),
   })
 }

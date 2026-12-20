@@ -1,3 +1,4 @@
+import { reporting } from './scripted-provider'
 // Scripted pipeline scenarios. Each one drives a fixed, deliberately misbehaving "model" through the
 // real review pipeline and checks what the scorer reports. They exist to test Rook's validation,
 // verification and scoring, not review quality, so they never run against a live endpoint and
@@ -46,8 +47,8 @@ const fixed =
         ? { content: JSON.stringify({ verdict, reason: 'scripted', evidence: [] }) }
         : { content: 'done' }
     }
-    return req.response_format
-      ? { content: JSON.stringify({ summary: 'scripted', notes: [], walkthrough: [], candidates }) }
+    return reporting(req)
+      ? { review: { summary: 'scripted', notes: [], walkthrough: [], candidates } }
       : { content: 'done' }
   }
 
@@ -106,8 +107,15 @@ export const scenarios: Array<Scenario> = [
     purpose: 'A model that keeps calling tools exhausts the turn limit, so the run is incomplete.',
     caseName: 'null-lookup/clean',
     script: (req) =>
-      req.response_format
-        ? { content: JSON.stringify({ summary: 'scripted', walkthrough: [], candidates: [] }) }
+      reporting(req)
+        ? {
+            review: {
+              summary: 'scripted',
+              walkthrough: [],
+              candidates: [],
+              files: [{ id: 1, status: 'open' }],
+            },
+          }
         : { toolCalls: [{ name: 'findFiles', arguments: { glob: '**/*.ts' } }] },
     expect: { ok: false, found: 0, missed: 0, falsePositives: 0, complete: false },
   },

@@ -1,9 +1,10 @@
+import { verificationPending } from '@rook/core'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import type { Review } from '@rook/core'
 import { StepForwardIcon } from 'lucide-react'
 import { canContinue, seriesModel } from '../lib/series'
-import { formatCount, shortSha } from '../lib/format'
+import { formatCount, shortSha, plural } from '../lib/format'
 import { ConfirmDialog } from './confirm-dialog'
 import { Button } from './ui/button'
 
@@ -39,11 +40,14 @@ export function SeriesPanel({
     totalLines ?? (series.pass === 1 ? review.result?.coverage?.changedLines : undefined)
   const left = lines !== undefined ? lines - series.reviewedLines : undefined
   const continuable = canContinue(review) && onContinue
+  const waiting = !model.remaining && verificationPending(review.result)
   const heading = series.nextId
     ? 'Continued in another pass'
     : model.remaining
       ? `${formatCount(model.remaining)} ${model.remaining === 1 ? 'file' : 'files'} remaining`
-      : 'Some checks did not finish'
+      : waiting
+        ? 'Verification pending'
+        : 'Some checks did not finish'
   return (
     <section
       aria-label="Review series"
@@ -57,13 +61,15 @@ export function SeriesPanel({
         </p>
         {!series.nextId && (
           <p className="mt-1 text-[.83rem] text-muted-foreground">
-            {review.result?.diagnostics?.stops.some(
-              (s) => s.stage === 'investigation' && s.code === 'requests',
-            )
-              ? 'This pass ran out of model requests.'
-              : review.result?.diagnostics?.stops.some((s) => s.code === 'tokens')
-                ? 'This pass ran out of tokens.'
-                : 'Some changes need another look.'}
+            {waiting
+              ? `Rook still needs to check ${plural(review.result?.coverage?.unverified ?? 0, 'possible issue')}.`
+              : review.result?.diagnostics?.stops.some(
+                    (s) => s.stage === 'investigation' && s.code === 'requests',
+                  )
+                ? 'This pass ran out of model requests.'
+                : review.result?.diagnostics?.stops.some((s) => s.code === 'tokens')
+                  ? 'This pass ran out of tokens.'
+                  : 'Some changes need another look.'}
           </p>
         )}
       </div>
@@ -71,6 +77,7 @@ export function SeriesPanel({
       {continuable && (
         <>
           <Button
+            variant="outline"
             size="sm"
             disabled={disabled || pending}
             onClick={() => setConfirm(true)}
@@ -83,7 +90,11 @@ export function SeriesPanel({
             open={confirm}
             onOpenChange={setConfirm}
             title="Continue this review?"
-            description={`Review the remaining changes at ${shortSha(review.pr.headSha)} with a fresh budget.`}
+            description={
+              waiting
+                ? 'Check the remaining possible issues with a fresh budget.'
+                : `Review the remaining changes at ${shortSha(review.pr.headSha)} with a fresh budget.`
+            }
             confirmLabel="Start another pass"
             pending={pending}
             onConfirm={() => {

@@ -194,9 +194,21 @@ async function stubReviewSettings(page: Page) {
   await page.route('**/api/settings', (route) =>
     route.fulfill({
       json: Object.fromEntries(
-        ['maxTokens', 'maxFiles', 'maxFindings', 'maxToolCalls', 'maxRequests', 'wallSeconds'].map(
-          (key) => [key, { value: key === 'maxTokens' ? 600_000 : 10, source: 'default' }],
-        ),
+        [
+          'maxTokens',
+          'maxFiles',
+          'maxFindings',
+          'maxToolCalls',
+          'maxRequests',
+          'wallSeconds',
+          'investigators',
+        ].map((key) => [
+          key,
+          {
+            value: key === 'maxTokens' ? 600_000 : key === 'investigators' ? 1 : 10,
+            source: 'default',
+          },
+        ]),
       ),
     }),
   )

@@ -8,9 +8,8 @@ import { describeError } from './model'
 import { explainPolicyLines } from './policy'
 import { loadPolicy, prepare } from './snapshot'
 
+export { review, reviewWith, type ReviewInput, type ReviewOptions } from './review'
 export {
-  review,
-  reviewWith,
   verifyClaims,
   investigateSlice,
   SLICE_ALLOWANCE,
@@ -19,9 +18,7 @@ export {
   type CodeSlice,
   type SliceAllowance,
   type SliceInvestigation,
-  type ReviewInput,
-  type ReviewOptions,
-} from './review'
+} from './benchmark'
 export {
   answerFinding,
   ANSWER_BUDGET,

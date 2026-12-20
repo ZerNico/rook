@@ -1,7 +1,8 @@
+import { reporting } from '../evals/scripted-provider'
 // Local-only. Check which individual lines actually reach a successful model request,
 // independently of the reviewer's own coverage ledger. Provider cap is in bytes,
 // not an approximation of the tokenizer used by a particular deployment.
-import { isAssessment, statuses } from '../evals/assessment'
+import { statuses } from '../evals/assessment'
 import { makeRepo } from '../evals/repo'
 import { startScriptedProvider, textOf } from '../evals/scripted-provider'
 import { defaultBudget, reviewWith, runEffect } from '../packages/reviewer/src/index'
@@ -172,15 +173,14 @@ async function probe(s: Scenario) {
       : undefined
     const input = request.messages.find((m) => m.role === 'user')
     const files = input ? [...textOf(input).matchAll(/^### File (\d+): (\S+) /gm)] : []
-    if (!request.response_format) {
-      for (const m of request.messages) {
-        if (m.role !== 'user') {
-          continue
-        }
-        for (const match of textOf(m).matchAll(/key: '(id_\d+_\d+)'/g)) {
-          seen.add(match[1])
-        }
+    // A one-request job delivers the diff directly with the reporting tools.
+    // Count only actual marker lines in a successful initial investigation prompt.
+    if (input && files.length && !request.messages.some((m) => m.role === 'tool')) {
+      for (const match of textOf(input).matchAll(/key: '(id_\d+_\d+)'/g)) {
+        seen.add(match[1])
       }
+    }
+    if (!reporting(request)) {
       if (s.requestReads && files.length && !request.messages.some((m) => m.role === 'tool')) {
         return {
           toolCalls: files.slice(0, 2).map(([, , path]) => ({
@@ -192,13 +192,13 @@ async function probe(s: Scenario) {
       }
       return { content: 'Done', usage }
     }
-    const assessing = isAssessment(request.response_format)
+    const assessing = reporting(request)
     if (assessing && request.messages.some((m) => m.role === 'tool')) {
       assessments++
     }
     return {
       usage,
-      content: JSON.stringify({
+      review: {
         summary: 'Synthetic only',
         walkthrough: [],
         candidates: [],
@@ -208,7 +208,7 @@ async function probe(s: Scenario) {
               files.map(([, id]) => Number(id)),
             )
           : null),
-      }),
+      },
     }
   })
   try {

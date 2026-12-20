@@ -1,18 +1,11 @@
+import { reporting } from '../../../evals/scripted-provider'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hasCompleteCoverage } from '@rook/core'
 import { pathFiltersError, reviewWith, runEffect } from '../src/index'
 import type { ReviewCheckpoint, ReviewOptions } from '../src/index'
 import { exclusionReason, buildPolicy } from '../src/policy'
 import { makeReader, prepare } from '../src/snapshot'
-import {
-  candidate,
-  isAssessment,
-  makeRepo,
-  planned,
-  startScriptedProvider,
-  statuses,
-  textOf,
-} from './helpers'
+import { candidate, makeRepo, planned, startScriptedProvider, statuses, textOf } from './helpers'
 
 const dispose: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -117,7 +110,7 @@ describe('review continuations', () => {
     )
     const parts = provider.requests
       .slice(before)
-      .filter((r) => !r.response_format)
+      .filter((r) => !reporting(r))
       .map(
         (r) =>
           r.messages
@@ -130,7 +123,7 @@ describe('review continuations', () => {
     expect(result.complete).toBe(true)
   })
 
-  it.each(['direct', 'structured'])(
+  it.each(['direct', 'report-only'])(
     'does not assume coverage after a %s no-tool answer omits files',
     async (kind) => {
       let resumed = false
@@ -143,11 +136,11 @@ describe('review continuations', () => {
           if (!resumed) {
             return planned({})(req, index)
           }
-          if (kind === 'structured' && !req.response_format) {
+          if (kind === 'report-only' && !reporting(req)) {
             return { content: 'done' }
           }
           return {
-            content: JSON.stringify({
+            review: {
               summary: 'already checked',
               candidates: [],
               walkthrough: [],
@@ -158,7 +151,7 @@ describe('review continuations', () => {
                   .match(/^### File \d+: /gm)?.length ?? 0,
                 req.messages.map(textOf).join('\n').includes('## Focused follow-up') ? [] : [1],
               ),
-            }),
+            },
           }
         },
       )
@@ -189,7 +182,7 @@ describe('review continuations', () => {
         '## Focused follow-up',
       )
       expect(provider.requests[start].messages.map(textOf).join('\n')).toContain(
-        'Include files: each numbered File once',
+        'include each numbered File once',
       )
     },
   )
@@ -201,20 +194,18 @@ describe('review continuations', () => {
         changes: [{ 'a.ts': 'const a = 1\n', 'b.ts': 'const b = 2\n' }],
       },
       (req) => ({
-        content: JSON.stringify({
+        review: {
           summary: 'done',
           walkthrough: [],
           candidates: [],
-          ...(req.messages.map(textOf).join('').includes('Include files: each numbered File once')
-            ? statuses(
-                req.messages
-                  .map(textOf)
-                  .join('\n')
-                  .match(/^### File \d+: /gm)?.length ?? 0,
-                [],
-              )
-            : null),
-        }),
+          ...statuses(
+            req.messages
+              .map(textOf)
+              .join('\n')
+              .match(/^### File \d+: /gm)?.length ?? 0,
+            req.messages.map(textOf).join('').includes('b.ts') ? [] : [1],
+          ),
+        },
       }),
     )
     const first = await run({ budget: { maxFiles: 1 } })
@@ -229,12 +220,12 @@ describe('review continuations', () => {
     const batches: Array<number> = []
     const { run } = await fixture(
       {
-        base: { 'README.md': 'start\n' },
+        base: { 'README.md': 'one\ntwo\nthree\nfour\nfive\n' },
         changes: [{ 'a.ts': 'const a = 1\n', 'b.ts': 'const b = 2\n' }],
       },
       (req) => {
         const rounds = req.messages.filter((m) => m.role === 'tool').length
-        if (!req.response_format) {
+        if (!reporting(req)) {
           if (phase === 'initial') {
             return { content: 'done' }
           }
@@ -242,22 +233,26 @@ describe('review continuations', () => {
             toolCalls: [
               {
                 name: 'readFile',
-                arguments: { path: rounds === 0 ? 'b.ts' : 'README.md', startLine: 1, endLine: 1 },
+                arguments: {
+                  path: rounds === 0 ? 'b.ts' : 'README.md',
+                  startLine: rounds || 1,
+                  endLine: rounds || 1,
+                },
               },
             ],
           }
         }
         if (phase !== 'initial') {
-          expect(isAssessment(req.response_format)).toBe(true)
+          expect(reporting(req)).toBe(true)
           batches.push(rounds)
         }
         return {
-          content: JSON.stringify({
+          review: {
             summary: 'Assessment',
             walkthrough: [],
             candidates: [],
-            ...statuses(1, phase === 'assessed' ? [1] : []),
-          }),
+            ...statuses(1, phase === 'insufficient' ? [] : [1]),
+          },
         }
       },
     )
@@ -400,10 +395,14 @@ describe('review continuations', () => {
       return (prompt.includes('## Cross-part check') ? crossCheck : noIssues)(req, index)
     })
     const first = await run({ pathFilters: filters, budget: { maxFiles: 1 } })
-    const second = await run({ pathFilters: filters, resume: first.cursor })
+    const second = await run({
+      pathFilters: filters,
+      resume: first.cursor,
+      maxVerificationTurns: 0,
+    })
     expect(second.result.complete).toBe(false)
     expect(second.result.findings).toHaveLength(0)
-    expect(second.cursor).toMatchObject({ canContinue: true, completedFiles: 1, reviewedLines: 2 })
+    expect(second.cursor).toMatchObject({ canContinue: true, completedFiles: 2, reviewedLines: 3 })
     undecided = false
     const last = await run({ pathFilters: filters, resume: structuredClone(second.cursor) })
     expect(last.result.complete).toBe(true)
@@ -459,13 +458,47 @@ describe('review continuations', () => {
     )
     const first = await run({ pathFilters: filters, budget: { maxFiles: 1 } })
     expect(first.result.findings).toHaveLength(1)
-    expect(first.cursor.reported).toEqual([[0, 2, expect.any(String)]])
+    expect(first.cursor.reported).toEqual([
+      [0, 2, expect.any(String), expect.stringMatching(/^[0-9a-f]{64}$/)],
+    ])
     const last = await run({ pathFilters: filters, resume: structuredClone(first.cursor) })
     expect(last.result.findings).toEqual([])
     expect(last.result.rejected).toMatchObject([
       { reason: expect.stringContaining('already reported') },
     ])
     expect(last.result.diagnostics?.stages.verification.requests).toBe(0)
+  })
+
+  it('does not suppress a new failure found across passes under an earlier title and anchor', async () => {
+    const other = {
+      ...boundary,
+      trigger: 'The lookup returns a user without a name.',
+      consequence: 'The rendered label is undefined.',
+    }
+    const firstReport = planned({
+      final: { summary: 'First look', walkthrough: [], candidates: [boundary] },
+    })
+    const later = planned({
+      final: { summary: 'Cross-file check', walkthrough: [], candidates: [boundary, other] },
+    })
+    const { run } = await fixture(contracts, (req, i) => {
+      const text = req.messages.map(textOf).join('\n')
+      if (text.includes('## Cross-part check')) {
+        return later(req, i)
+      }
+      return (text.includes('return lookup().name') ? firstReport : noIssues)(req, i)
+    })
+    const first = await run({ pathFilters: filters, budget: { maxFiles: 1 } })
+    expect(first.result.findings).toHaveLength(1)
+    const last = await run({ pathFilters: filters, resume: structuredClone(first.cursor) })
+    expect(last.result.complete).toBe(true)
+    expect(last.result.findings.map((f) => f.failureScenario)).toEqual([
+      `${other.trigger} ${other.consequence}`,
+    ])
+    expect(last.result.rejected).toMatchObject([
+      { reason: expect.stringContaining('already reported') },
+    ])
+    expect(last.cursor.reported).toHaveLength(2)
   })
 
   it('verifies a second issue on a line whose first issue an earlier pass reported', async () => {
@@ -488,22 +521,40 @@ describe('review continuations', () => {
     const first = await run({ budget: { maxVerifications: 1 } })
     expect(first.result.findings.map((f) => f.title)).toEqual(['findUser can return null'])
     expect(first.result.complete).toBe(false)
-    expect(first.cursor.reported).toEqual([[1, 1, 'finduser can return null']])
+    expect(first.cursor.reported).toEqual([[1, 1, 'finduser can return null', expect.any(String)]])
     expect(first.cursor.canContinue).toBe(true)
-    // The next pass sees both again. Only the one already reported is set aside.
+    // Verification resumes directly, even if a fresh investigator would report nothing.
     const next = await run({ resume: structuredClone(first.cursor) })
     expect(next.result.findings.map((f) => f.title)).toEqual(['Overflow when the id is negative'])
-    expect(next.result.rejected).toEqual([
-      {
-        title: 'findUser can return null',
-        reason: 'Set aside because it was already reported in an earlier pass',
-      },
-    ])
+    expect(next.result.rejected).toEqual([])
+    expect(next.result.diagnostics?.stages.investigation.requests).toBe(0)
     expect(next.result.complete).toBe(true)
     expect(next.cursor.reported).toEqual([
-      [1, 1, 'finduser can return null'],
-      [1, 1, 'overflow when the id is negative'],
+      [1, 1, 'finduser can return null', expect.any(String)],
+      [1, 1, 'overflow when the id is negative', expect.any(String)],
     ])
+  })
+
+  it('resumes a distinct failure even when a confirmed issue has the same line and title', async () => {
+    const first = candidate({ path: 'a.ts', line: 1, evidence: ['a.ts:1'] })
+    const second = {
+      ...first,
+      trigger: 'An expired cached user.',
+      consequence: 'The lookup returns stale data.',
+    }
+    const { run } = await fixture(
+      { base: { 'README.md': 'start\n' }, changes: [{ 'a.ts': 'const bad = 1\n' }] },
+      planned({ final: { summary: 'Two cases.', walkthrough: [], candidates: [first, second] } }),
+    )
+    const initial = await run({ budget: { maxVerifications: 1 } })
+    expect(initial.result.findings).toHaveLength(1)
+    expect(initial.cursor.pending).toMatchObject([{ candidate: second }])
+    const next = await run({ resume: structuredClone(initial.cursor) })
+    expect(next.result.findings).toMatchObject([
+      { failureScenario: `${second.trigger} ${second.consequence}` },
+    ])
+    expect(next.result.complete).toBe(true)
+    expect(next.result.diagnostics?.stages.investigation.requests).toBe(0)
   })
 
   it('matches an anchor from an older checkpoint by line alone, as that checkpoint was written', async () => {
@@ -541,6 +592,27 @@ describe('review continuations', () => {
     }
   })
 
+  it('reads legacy title checkpoints and rejects malformed failure keys', async () => {
+    const { run } = await fixture(contracts, (req, i) => {
+      const prompt = req.messages.map(textOf).join('\n')
+      return (prompt.includes('## Cross-part check') ? crossCheck : noIssues)(req, i)
+    })
+    const first = await run({ pathFilters: filters, budget: { maxFiles: 1 } })
+    const title = 'missing lookup crashes render'
+    const legacy = await run({
+      pathFilters: filters,
+      resume: { ...first.cursor, reported: [[0, 2, title]] },
+    })
+    expect(legacy.result.findings).toEqual([])
+    expect(legacy.result.rejected[0].reason).toContain('already reported')
+    await expect(
+      run({
+        pathFilters: filters,
+        resume: { ...first.cursor, reported: [[0, 2, title, 'not a key']] },
+      }),
+    ).rejects.toThrow(/Invalid review checkpoint/)
+  })
+
   it('resumes a single long hunk at the next changed line with absolute head coordinates', async () => {
     const count = 140
     const content =
@@ -573,7 +645,7 @@ describe('review continuations', () => {
     expect(ids).toEqual(Array.from({ length: count }, (_, i) => i + 1))
   })
 
-  it('keeps already verified work but retries paths with unverified candidates', async () => {
+  it('keeps coverage and retries just the saved candidate, not its entire file', async () => {
     const { run } = await fixture(
       {
         base: { 'README.md': 'test\n' },
@@ -589,12 +661,70 @@ describe('review continuations', () => {
     )
     const first = await run({ budget: { maxVerifications: 0 } })
     expect(first.result.complete).toBe(false)
-    expect(first.cursor).toMatchObject({ completedFiles: 1, canContinue: true, reviewedLines: 1 })
-    const next = await run({ resume: first.cursor })
+    expect(first.cursor).toMatchObject({ completedFiles: 2, canContinue: true, reviewedLines: 2 })
+    const next = await run({ resume: structuredClone(first.cursor) })
     expect(next.diff).not.toContain('unrelated')
-    expect(next.diff).toContain('return null')
+    expect(next.result.diagnostics?.stages.investigation.requests).toBe(0)
+    expect(next.result.findings).toHaveLength(1)
     expect(next.result.complete).toBe(true)
     expect(next.cursor.reviewedLines).toBe(2)
+  })
+
+  it('never loses a single-file pending claim or turns a stalled verification into a pass', async () => {
+    const issue = candidate({ line: 1, evidence: ['src/users.ts:1'] })
+    const { run, provider } = await fixture(
+      { base: { 'README.md': 'start\n' }, changes: [{ 'src/users.ts': 'return null\n' }] },
+      planned({ final: { summary: 'change', walkthrough: [], candidates: [issue] } }),
+    )
+    const first = await run({ budget: { maxVerifications: 0 } })
+    expect(first.cursor).toMatchObject({ completedFiles: 1, canContinue: true, reviewedLines: 1 })
+    const before = provider.requests.length
+    const stalled = await run({ resume: first.cursor, budget: { maxVerifications: 0 } })
+    expect(stalled.result.complete).toBe(false)
+    expect(stalled.cursor).toEqual(first.cursor)
+    await expect(
+      run({
+        resume: {
+          ...first.cursor,
+          pending: [{ candidate: { ...issue, severity: 'major', path: '../bad' }, offset: 0 }],
+        },
+      }),
+    ).rejects.toThrow(/checkpoint/)
+    expect(provider.requests).toHaveLength(before)
+    const last = await run({ resume: stalled.cursor })
+    expect(last.result.complete).toBe(true)
+    expect(last.result.findings).toHaveLength(1)
+    expect(last.cursor.pending).toBeUndefined()
+    expect(
+      provider.requests
+        .slice(before)
+        .every((r) => textOf(r.messages[0]).includes('independent verifier')),
+    ).toBe(true)
+  })
+
+  it('checks a saved claim from a previous page while reviewing new files', async () => {
+    const spec = {
+      base: { 'README.md': 'start\n' },
+      changes: [{ 'a.ts': 'const bad = 1\n', 'b.ts': 'const next = 2\n' }],
+    }
+    const issue = candidate({ path: 'a.ts', line: 1, evidence: ['a.ts:1'] })
+    const firstPlan = planned({ final: { summary: 'First', walkthrough: [], candidates: [issue] } })
+    const secondPlan = planned({})
+    let resumed = false
+    const { run, provider } = await fixture(spec, (req, i) =>
+      (resumed ? secondPlan : firstPlan)(req, i),
+    )
+    const first = await run({ budget: { maxFiles: 1, maxVerifications: 0 } })
+    expect(first.cursor.completedFiles).toBe(1)
+    const before = provider.requests.length
+    resumed = true
+    const next = await run({ resume: first.cursor })
+    expect(next.result.complete).toBe(true)
+    expect(next.cursor.reviewedLines).toBe(2)
+    expect(next.result.findings).toMatchObject([{ path: 'a.ts' }])
+    const calls = provider.requests.slice(before).map((r) => r.messages.map(textOf).join('\n'))
+    expect(calls[0]).not.toContain('const bad')
+    expect(calls.find((t) => t.includes('independent verifier'))).toContain('const bad')
   })
 
   it('retains the original change size on a small tail but never overrides a lower operator or chain cap', async () => {

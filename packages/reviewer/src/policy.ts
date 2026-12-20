@@ -25,6 +25,8 @@ export interface Budget {
   maxDiffBytes: number
   /** Diff bytes for a single file. */
   maxFileDiffBytes: number
+  /** One primary review, optionally followed by an independent read with spare budget. */
+  investigators: number
 }
 
 // Operator-facing ceilings. The scheduler scales untouched values down on
@@ -39,6 +41,7 @@ export const defaultBudget: Budget = {
   maxFiles: 400,
   maxDiffBytes: 2_000_000,
   maxFileDiffBytes: 1_500_000,
+  investigators: 1,
 }
 
 export interface Exclusion {
@@ -808,6 +811,7 @@ const BUDGET_KEYS: ReadonlyArray<keyof Budget> = [
   'maxFiles',
   'maxDiffBytes',
   'maxFileDiffBytes',
+  'investigators',
 ]
 
 const applyRook = (b: Builder, text: string) => {

@@ -68,8 +68,11 @@ Each limit applies to one pass, including retries and verification within that p
 | `maxTokens` | `ROOK_REVIEW_MAX_TOKENS` | 1000 to 4000000 | 600,000 to 4,000,000 tokens |
 | `maxFindings` | `ROOK_REVIEW_MAX_FINDINGS` | 1 to 30 | 15 findings |
 | `maxFiles` | `ROOK_REVIEW_MAX_FILES` | 1 to 500 | 400 files |
+| `investigators` | `ROOK_REVIEW_INVESTIGATORS` | 1 or 2 | 1 per group |
 
-Only untouched adaptive values [scale with the change](large-reviews.md#adaptive-scheduling), including on automatic reviews. Settings shows the ceilings. Select **Custom** to set a fixed value. To clear a saved override, select **Automatic** for an adaptive limit or **Default** for a fixed one, then **Save changes**. Repository policy and any remaining series limits can reduce the allowance.
+Choose two investigators for a second independent read with the same model. It can spend beyond the initial estimate, but never raises your configured limits. All groups share [one second-read allowance](large-reviews.md#adaptive-scheduling). This can increase cost and time.
+
+Rook [estimates demand from the change](large-reviews.md#adaptive-scheduling) for limits left on **Automatic**. Required reads and checks can go beyond the estimate up to the ceilings. Optional reads cannot. Settings shows the ceilings. Select **Custom** to set a fixed value. To clear a saved override, select **Automatic** for an adaptive limit or **Default** for a fixed one, then **Save changes**. Repository policy and any remaining series limits can reduce the allowance.
 
 `ROOK_CONFIG_FILE` accepts only a `review` mapping. For example:
 
@@ -87,7 +90,7 @@ A token limit is a stop threshold, not a billing guarantee. The final request ma
 
 **Providers → Edit → Model limits** controls one request, not the whole review. **Test** can discover limits from the configured endpoint's `/models` response. Rook doesn't contact a third-party catalog or infer limits from a model name. Changing the endpoint or model clears stale limits. Manual settings can lower a detected ceiling, not raise it.
 
-Without a reported or configured context window, Rook assumes 32,768 tokens. It reserves one eighth of the window for output, up to 4,096 tokens, unless overridden. When the endpoint reports an output maximum, the reserve is one eighth of the window up to 16,384 tokens and up to that maximum. Input cannot exceed the remaining window. Set the output limit yourself for a model that reasons before it answers and needs more. Without a set or reported limit, Rook [raises the reply limit on its own](large-reviews.md#operating-limits) after a reply is cut. A small window means smaller batches, not a lower per-pass allowance. See [model profile handling](../apps/server/README.md#model-profiles) for API details.
+Without a reported or configured context window, Rook assumes 32,768 tokens. It reserves one eighth of the window for output, up to 4,096 tokens, unless overridden. When the endpoint reports an output maximum, the reserve is one eighth of the window up to 16,384 tokens and up to that maximum. Input cannot exceed the remaining window. When there is room, an automatic reply can use up to half the window or 65,536 tokens, whichever is smaller. A reported maximum still applies. Set an explicit output limit if you need more or want a lower cap. Without a set or reported limit, Rook [raises the reply limit on its own](large-reviews.md#operating-limits) after a reply is cut. A small window means smaller batches, not a lower per-pass allowance. See [model profile handling](../apps/server/README.md#model-profiles) for API details.
 
 ## CLI and build variables
 

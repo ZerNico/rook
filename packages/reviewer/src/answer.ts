@@ -9,10 +9,10 @@ import { checkModelConfig, modelLimits, withModel } from './model'
 import { defaultBudget, exclusionReason } from './policy'
 import type { Budget } from './policy'
 import type { ModelConfig } from './model'
-import { directAnswer, investigate, makeTalk, structured } from './review'
-import type { Engine } from './review'
+import { directAnswer, investigate, makeTalk, structured } from './conversation'
+import { makeEngine } from './conversation'
 import { makeRun, usageOf } from './run'
-import { INITIAL_GROWTH, hardCeiling } from './schedule'
+import { hardCeiling } from './schedule'
 import { makeReader, prepare } from './snapshot'
 
 /** What one answer may spend at most. A reply is a small, separate job, never a review. */
@@ -230,16 +230,12 @@ export const answerFinding = (
       if (exclusionReason(snap.policy, input.finding.path) !== undefined) {
         return yield* Effect.fail(new AnswerStop('excluded'))
       }
-      const e: Engine = {
-        reader: makeReader(snap),
+      const e = makeEngine(
+        makeReader(snap),
         run,
-        ctx: makeContextBudget(modelLimits(input.model)),
-        apiKey: input.model.apiKey,
-        calibration: 1,
-        requestMs: 0,
-        timed: 0,
-        growth: INITIAL_GROWTH,
-      }
+        makeContextBudget(modelLimits(input.model)),
+        input.model.apiKey,
+      )
       const ceiling = hardCeiling(budget, startedAt)
       const chat = yield* Chat.fromPrompt([
         { role: 'system', content: ANSWER_SYSTEM },

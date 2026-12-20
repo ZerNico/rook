@@ -21,6 +21,22 @@ export interface CoverageGap {
   unverified: number
 }
 
+/** Verification is unfinished, but no eligible change was skipped. */
+export const verificationPending = (
+  result?: Pick<GapSource, 'coverage' | 'complete' | 'diagnostics'>,
+) => {
+  const c = result?.coverage
+  return (
+    !!c &&
+    !result?.complete &&
+    (c.unverified ?? 0) > 0 &&
+    c.filesCompleted === c.filesPlanned &&
+    c.groupsCompleted === c.groupsPlanned &&
+    c.reviewedLines === c.changedLines &&
+    !result?.diagnostics?.stops.some((s) => s.code === 'coverage')
+  )
+}
+
 interface GapSource {
   complete: boolean
   coverage?: ReviewCoverage

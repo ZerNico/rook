@@ -1,7 +1,7 @@
 // Deterministic checks on the model's per-entry assessment. Plain TS, no I/O. Only `checked`
 // earns coverage. Model-written needs and reasons are untrusted data: they are bounded here and
 // never used as instructions or shown on GitHub.
-import type { EntryNeed, PartAssessment } from './prompts'
+import type { EntryNeed, FinishReview } from './prompts'
 
 export interface Dispositions {
   checked: Set<number>
@@ -19,7 +19,7 @@ export const MAX_NEED = 200
  * not one: an ID out of range, a duplicate, or a missing entry.
  */
 export const dispositionsOf = (
-  files: PartAssessment['files'],
+  files: FinishReview['files'],
   total: number,
 ): Dispositions | undefined => {
   const out: Dispositions = { checked: new Set(), needs: new Map(), blocked: new Set() }

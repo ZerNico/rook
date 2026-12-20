@@ -21,8 +21,9 @@ export interface ChatRequest {
   messages: Array<ChatMessage>
   tools?: Array<{
     type: 'function'
-    function: { name: string; description?: string; parameters: Json }
+    function: { name: string; description?: string; parameters: Json; strict?: boolean }
   }>
+  tool_choice?: Json
   response_format?: { type: string; json_schema?: { name: string; schema: Json } }
   /** The reply limit the client sent with this request. */
   max_tokens?: number
@@ -44,10 +45,38 @@ const parseRequest = (body: string): ChatRequest => {
   return value
 }
 
+/** The last request offers only reporting tools, never repository reads. */
+export const reporting = (req: ChatRequest) =>
+  req.tools?.some((t) => t.function.name === 'finishReview') === true &&
+  !req.tools.some((t) => t.function.name === 'readFile')
+
+/** A scripted review emits real tool calls over the wire. Tests for missing
+ * or malformed dispositions supply an explicit files value instead. */
+const reviewCalls = (req: ChatRequest, review: Record<string, Json>) => {
+  const { candidates, ...finish } = review
+  const first = req.messages.find((m) => m.role === 'user')
+  const entries = first ? [...textOf(first).matchAll(/^### File (\d+): /gm)] : []
+  finish.files ??= entries.map(([, id]) => ({
+    id: Number(id),
+    status: 'checked',
+    need: null,
+    reason: null,
+  }))
+  return [
+    ...(Array.isArray(candidates) ? candidates : []).map((c) => ({
+      name: 'reportFinding',
+      arguments: JSON.stringify(c),
+    })),
+    { name: 'finishReview', arguments: JSON.stringify(finish) },
+  ]
+}
+
 export type ScriptReply =
+  | { review: Record<string, Json>; usage?: Usage | null }
   // `cut` ends the reply the way a provider does when it runs into the reply limit.
   | { content: string; usage?: Usage | null; cut?: boolean }
   | {
+      cut?: boolean
       toolCalls: Array<{ name: string; arguments: Record<string, Json> | string }>
       usage?: Usage | null
     }
@@ -138,6 +167,9 @@ export const startScriptedProvider = async (script: Script): Promise<ScriptedPro
         .end(JSON.stringify(reply.body))
       return
     }
+    if ('review' in reply) {
+      reply = { toolCalls: reviewCalls(request, reply.review), usage: reply.usage }
+    }
     const usage =
       reply.usage === undefined ? { prompt_tokens: 100, completion_tokens: 20 } : reply.usage
     const message =
@@ -166,7 +198,7 @@ export const startScriptedProvider = async (script: Script): Promise<ScriptedPro
           {
             index: 0,
             message,
-            finish_reason: 'toolCalls' in reply ? 'tool_calls' : reply.cut ? 'length' : 'stop',
+            finish_reason: reply.cut ? 'length' : 'toolCalls' in reply ? 'tool_calls' : 'stop',
           },
         ],
         ...(usage === null

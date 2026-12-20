@@ -36,7 +36,7 @@ Rook groups short release notes under **New Features**, **Bug Fixes**, **Refacto
 >
 > - Search tests now cover deleted products.
 
-Older results and models that supply no notes use a prose summary. Trusted [summary instructions](coderabbit-config.md#summary-settings) also replace grouping with the requested format. In the workspace an incomplete review explains the gap after the list. A public partial review puts the warning first.
+Older results and models that supply no notes use a prose summary. Trusted [summary instructions](coderabbit-config.md#summary-settings) also replace grouping with the requested format. In the workspace an incomplete review explains the gap after the list. A public partial review shows the findings count first, then the gap.
 
 ## Walkthrough and inline comments
 
@@ -47,6 +47,8 @@ New inline findings go into a single GitHub review. Each comment gives a severit
 > **Major · A missing product now crashes the detail page**
 >
 > Opening an old product URL after deletion now returns `null`. The detail page reads `product.title` before checking that a product exists. Handle the miss before rendering the title.
+
+If two failures share a title and an anchor, Rook posts the first inline and lists the other in the walkthrough. If only the second failure remains after a push, it can get its own thread. Rook uses the failure scenario to tell threads apart, so a reworded scenario can occasionally get a new thread.
 
 If a finding can't be anchored to the patch, Rook can list it in the walkthrough comment instead of guessing a nearby line. To request another review from GitHub, use a [review command](coderabbit-config.md#review-commands).
 
@@ -98,7 +100,7 @@ A pending or failed check can affect GitHub’s combined status. Rook doesn't ma
 
 With automatic posting enabled, Rook can post an incomplete review if it **checked at least 80% of its changed lines or verified a finding**. Lines reused from an earlier review don't count toward that share. If the run had lines of its own to check, it must have checked some of them.
 
-Rook must be able to account for the entire gap. A **Partial review** notice names each missed file, the number of unchecked changed lines and the reason. Rook counts possible issues it couldn't verify but posts only verified findings. Missing line counts, for example after a size cutoff, keep the result private. The description stays untouched and the check stays neutral.
+Rook must be able to account for the entire gap. A **Partial review** notice names each missed file, the number of unchecked changed lines and the reason. If all eligible changes were reviewed but checks remain, the notice says **Verification pending**. Rook counts possible issues it couldn't verify but posts only verified findings. Missing line counts, for example after a size cutoff, keep the result private. The description stays untouched and the check stays neutral.
 
 The next eligible push gets a full review. If you [continue the review](reviews.md#continue-an-incomplete-review) first, a completed series can update the partial post in place. Manual reviews never post on their own and must be complete to publish. See [the full coverage rules](large-reviews.md#posting-with-a-gap).
 

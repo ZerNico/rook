@@ -17,6 +17,7 @@ export const LIMIT_ENV: Record<LimitKey, string> = {
   maxFindings: 'ROOK_REVIEW_MAX_FINDINGS',
   maxFiles: 'ROOK_REVIEW_MAX_FILES',
   maxTokens: 'ROOK_REVIEW_MAX_TOKENS',
+  investigators: 'ROOK_REVIEW_INVESTIGATORS',
 }
 
 export const LIMIT_KEYS: ReadonlyArray<LimitKey> = Object.keys(LIMIT_ENV).filter(isLimitKey)
@@ -29,6 +30,7 @@ const perLimit = <T>(f: (key: LimitKey) => T): { [K in LimitKey]: T } => ({
   maxFindings: f('maxFindings'),
   maxFiles: f('maxFiles'),
   maxTokens: f('maxTokens'),
+  investigators: f('investigators'),
 })
 
 /** Externally managed values, decoded once at startup. Never copied into SQLite. */

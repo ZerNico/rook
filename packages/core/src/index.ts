@@ -75,4 +75,5 @@ export const limitRanges = {
   maxFindings: [1, 30],
   maxFiles: [1, 500],
   maxTokens: [1000, 4_000_000],
+  investigators: [1, 2],
 } as const satisfies Record<keyof ReviewLimits, readonly [number, number]>

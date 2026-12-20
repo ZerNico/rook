@@ -143,6 +143,13 @@ export async function assembleSeries(
     }
     // No context is attached to the newly queued pass yet. The parent still
     // supplies its diff and findings while the worker prepares the next one.
+    if (
+      pass.series?.previousId &&
+      pass.result?.coverage?.filesPlanned === 0 &&
+      pass.result.coverage.changedLines === 0
+    ) {
+      continue
+    }
     if (pass === last && active && !pass.diff) {
       continue
     }

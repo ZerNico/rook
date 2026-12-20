@@ -361,17 +361,40 @@ describe('selectCandidates', () => {
     // A second, different issue on the same line stays. So does the same title on another line.
     expect(r.accepted.map((c) => c.title)).toEqual([
       'Crash',
+      'Leak on close',
       'leak',
       'Other',
       'Bad',
-      'Leak!',
       'Nit',
     ])
     expect(r.rejected).toEqual([
       { title: 'Bad', reason: 'Set aside because anchor is not added' },
-      { title: 'Leak on close', reason: 'Duplicate of another possible issue' },
+      { title: 'Leak!', reason: 'Duplicate of another possible issue' },
       { title: 'Old  issue', reason: 'Already reported in an earlier review' },
     ])
+  })
+
+  it('requires both anchors in both evidence lists to combine the same failure across lines', () => {
+    const a = cand({ line: 12, evidence: ['a.ts:11-12 sets mode', 'a.ts:41 reads mode'] })
+    const b = { ...a, line: 41, severity: 'critical' as const }
+    const select = (second: Candidate) =>
+      selectCandidates(
+        [a, second].map((candidate) => ({ candidate, invalid: undefined })),
+        [],
+        false,
+      ).accepted
+    expect(select(b)).toEqual([b])
+    for (const other of [
+      { ...b, trigger: 'Different caller' },
+      { ...b, consequence: 'Different failure' },
+      { ...b, evidence: ['a.ts:12@base', 'a.ts:41'] },
+      { ...b, evidence: ['a.ts:1-41'] },
+      { ...b, evidence: ['a.ts:41'] },
+      { ...b, path: 'other.ts' },
+      { ...b, line: 13, evidence: ['a.ts:12-13'] },
+    ]) {
+      expect(select(other)).toHaveLength(2)
+    }
   })
 
   it('treats titles as similar when they share at least half of their words', () => {
@@ -383,6 +406,17 @@ describe('selectCandidates', () => {
       similarTitles('Lease can expire during a retry', 'Email change replays the invoice'),
     ).toBe(false)
     expect(similarTitles('Null user crashes greeting', 'Session leaks after logout')).toBe(false)
+  })
+
+  it('distinguishes findings with non-Latin titles even when their anchors coincide', () => {
+    const incoming = ['請求の再送', '件数の計算ミス'].map((title) => ({
+      candidate: cand({ title }),
+      invalid: undefined,
+    }))
+    const result = selectCandidates(incoming, [{ path: 'a.ts', title: '請求の再送' }], false)
+    expect(result.accepted.map((c) => c.title)).toEqual(['件数の計算ミス'])
+    expect(similarTitles('請求の再送', '件数の計算ミス')).toBe(false)
+    expect(similarTitles('Cafe\u0301', 'Café')).toBe(true)
   })
 
   it('keeps an earlier-review title on another path and drops minors when quiet', () => {

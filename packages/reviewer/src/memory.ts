@@ -274,23 +274,34 @@ export function compareFindings(
   plan: MemoryPlan,
   findings: ReadonlyArray<Finding>,
   complete: boolean,
-): FollowUp | undefined {
+): { followUp: FollowUp; rechecks: ReadonlyMap<number, Issue> } | undefined {
   const previous = plan.previous
   if (!previous || !snap.followUp) {
     return undefined
   }
   const pending = new Set(previous.issues)
   const records: FollowUp['findings'] = []
-  for (const { path, line, title } of findings) {
-    const match = [...pending].find(
-      (f) => f.path === path && normalized(f.title) === normalized(title),
+  const rechecks = new Map<number, Issue>()
+  for (const { path, line, title, failureScenario } of findings) {
+    const sameTitle = (f: Issue) => f.path === path && normalized(f.title) === normalized(title)
+    const prior = previous.issues.filter(sameTitle)
+    // Preserve title matching across line moves only for a one-to-one match.
+    // Never let an earlier sibling consume another failure's recheck.
+    const ambiguous = prior.length > 1 || findings.filter(sameTitle).length > 1
+    const matches = prior.filter(
+      (f) =>
+        pending.has(f) &&
+        (!ambiguous || (failureScenario && f.failureScenario === failureScenario)),
     )
+    const match = matches.length === 1 ? matches[0] : undefined
     if (match) {
       pending.delete(match)
     }
     records.push({ path, line, title, status: match ? 'still-present' : 'new' })
   }
-  for (const { path, line, title, explanation, failureScenario } of pending) {
+  for (const issue of pending) {
+    const { path, line, title, explanation, failureScenario } = issue
+    rechecks.set(records.length, issue)
     const file = snap.files.find((f) => f.path === path)
     const outdated = complete && (!file || !file.added.has(line))
     records.push({
@@ -303,12 +314,15 @@ export function compareFindings(
     })
   }
   return {
-    previousId: previous.id,
-    head: previous.head,
-    changedFiles: snap.followUp.touched.size,
-    impactedFiles: previous.impacted,
-    reusedFiles: plan.reused.length,
-    findings: records,
+    rechecks,
+    followUp: {
+      previousId: previous.id,
+      head: previous.head,
+      changedFiles: snap.followUp.touched.size,
+      impactedFiles: previous.impacted,
+      reusedFiles: plan.reused.length,
+      findings: records,
+    },
   }
 }
 
