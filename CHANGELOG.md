@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/ZerNico/rook/compare/v0.10.0...v0.11.0) (2026-12-20)
+
+
+### Features
+
+* preserve findings and review progress across interrupted reviews ([#14](https://github.com/ZerNico/rook/issues/14)) ([49d555f](https://github.com/ZerNico/rook/commit/49d555f6069517f236dd9e8eac04547d05818053))
+
 ## [0.10.0](https://github.com/ZerNico/rook/compare/v0.9.0...v0.10.0) (2026-12-18)
 
 
