@@ -1,7 +1,7 @@
 // Screen and check individual claims in fresh conversations. Only confirmed issues become findings.
 import type { FollowUp, Finding, ReviewResult, ReviewStopCode } from '@rook/core'
 import { checkReplacement } from '@rook/core'
-import { Effect, Schema } from 'effect'
+import { Effect, Ref, Schema } from 'effect'
 import { Chat } from 'effect/ai'
 import type { LanguageModel, Response, AiError } from 'effect/ai'
 import { STOP_TEXT, plural, sameCandidate, selectCandidates, sentence } from './assemble'
@@ -32,7 +32,7 @@ import {
 import { noteStop, setStage } from './run'
 import { CHECK, FINAL_OUTPUT, ROUND_OUTPUT, jobCeiling, leftUnder, roundStop } from './schedule'
 import type { Ceiling } from './schedule'
-import { claimSnapshot, makeReader } from './snapshot'
+import { claimSnapshot, makeReader, MAX_TOOL_LINE } from './snapshot'
 import type { Reader, Snapshot } from './snapshot'
 import {
   ReviewFailure,
@@ -50,6 +50,7 @@ import {
   byDeadline,
 } from './conversation'
 import type { Engine } from './conversation'
+import type { ToolScope } from './tools'
 import type { Work } from './coverage'
 import type { ReviewInput, ReviewOptions } from './review'
 
@@ -114,19 +115,17 @@ const publishedEvidence = (
   verifier: ReadonlyArray<string>,
 ) =>
   Effect.gen(function* () {
-    const out = candidate.flatMap((e) => (isLocated(e) ? [e.trim()] : []))
-    const seen = new Set(out)
+    const seen = new Set(candidate.flatMap((e) => (isLocated(e) ? [e.trim()] : [])))
     for (const raw of verifier) {
       const e = raw.trim()
-      if (out.length >= MAX_LOCATED_WITH_VERIFIER) {
+      if (seen.size >= MAX_LOCATED_WITH_VERIFIER) {
         break
       }
       if (!seen.has(e) && isLocated(e) && (yield* checkLocation(snap, reader, e)) === undefined) {
-        out.push(e)
         seen.add(e)
       }
     }
-    return out
+    return [...seen]
   })
 
 const VERDICT_LABEL: Record<Verdict['verdict'], string> = {
@@ -364,20 +363,21 @@ export const verifyQueue = (
             // Preserve the original anchor and title for continuity across passes.
             const suggestion =
               fixed === 'stated' || fixed.suggestionFits ? c.suggestion?.trim() : ''
+            const reason = boundExplanation(v.reason)
+            if (fixed !== 'stated' && reason !== fixed.explanation && reason !== fixed.trigger) {
+              evidence.push(`Verification: ${reason}`)
+            }
             const finding: Finding = {
               path: c.path,
               line: c.line,
               title: c.title.trim().slice(0, 200),
               severity: c.severity,
-              explanation: fixed === 'stated' ? boundExplanation(v.reason) : fixed.explanation,
+              explanation: fixed === 'stated' ? reason : fixed.explanation,
               failureScenario:
                 fixed === 'stated'
                   ? `${c.trigger.trim()} ${c.consequence.trim()}`.trim()
                   : fixed.trigger,
-              evidence:
-                fixed === 'stated'
-                  ? evidence
-                  : [...evidence, `Verification: ${boundExplanation(v.reason)}`],
+              evidence,
               ...(suggestion ? { suggestion } : null),
               ...(replacement ? { replacement } : null),
               ...(fixed === 'stated' ? null : { triggerCorrected: true as const }),
@@ -457,6 +457,20 @@ const replacementAt = (
       }
     }
     return replacement
+  })
+
+/** A tool can run even if its output is removed before the next request
+ * succeeds. Match the intact results still in the verdict conversation, not
+ * model-supplied call IDs or text that looks like a marker in source code. */
+const delivered = (chat: Chat.Chat, scope: ToolScope) =>
+  Effect.gen(function* () {
+    const history = yield* Ref.get(chat.history)
+    const results = history.content.flatMap((m) =>
+      m.role === 'tool' ? m.content.filter((p) => p.type === 'tool-result') : [],
+    )
+    return scope.outputs.filter((o) =>
+      results.some((p) => p.name === o.tool && p.result === o.result),
+    )
   })
 
 /**
@@ -544,11 +558,14 @@ export const verify = (
     const { stopped, text } = yield* investigate(e, vchat, talk)
     const direct = directAnswer(decodeVerdict, text)
     const verdict = direct ?? (yield* ask(stopped ? FINAL_VERDICT_STOPPED : FINAL_VERDICT))
+    const omitted =
+      verdict.verdict === 'insufficient' &&
+      (yield* delivered(vchat, talk.scope)).length < talk.scope.outputs.length
     return {
       kind: 'verdict',
       verdict,
       tight: false,
-      stopped: stopped ?? (talk.scope.unavailable ? 'context-unavailable' : undefined),
+      stopped: stopped ?? (talk.scope.unavailable || omitted ? 'context-unavailable' : undefined),
     } satisfies VerifyOutcome
   })
 
@@ -575,15 +592,17 @@ const plainReason = (text: string) => {
   return line ? sentence(line) : RECHECK_REASON.unknown
 }
 
-/** Whether `quote` is the full current text of `path:line` at head, read through the policy. */
-const quotesHead = (reader: Reader, path: string, line: number, quote: string) =>
+/** Return the original line for a valid head quote, including the whitespace
+ * that counts toward the readFile clipping limit. */
+const quotedLine = (reader: Reader, path: string, line: number, quote: string) =>
   Effect.gen(function* () {
     const text = quote.trim()
     if (text.length < 3 || !Number.isInteger(line) || line < 1) {
-      return false
+      return undefined
     }
     const lines = yield* reader.lines('head', path)
-    return typeof lines !== 'string' && lines[line - 1]?.trim() === text
+    const source = typeof lines === 'string' ? undefined : lines[line - 1]
+    return source?.trim() === text ? source : undefined
   })
 
 const recheckPrompt = (
@@ -725,12 +744,12 @@ export const checkPriorFindings = (
         return proofs
       }
       const talk = makeTalk(ceiling, options.maxTurns, 'verifying', finalTokens)
+      const chat = yield* Chat.fromPrompt([
+        { role: 'system', content: RECHECK_SYSTEM },
+        { role: 'user', content: prompt },
+      ])
       const outcome = yield* Effect.result(
         Effect.gen(function* () {
-          const chat = yield* Chat.fromPrompt([
-            { role: 'system', content: RECHECK_SYSTEM },
-            { role: 'user', content: prompt },
-          ])
           const { stopped, text: answer } = yield* investigate(e, chat, talk)
           return (
             directAnswer(decodeRecheck, answer) ??
@@ -756,11 +775,11 @@ export const checkPriorFindings = (
         continue
       }
       const path = e.reader.normalize(answer.path || f.path)
-      if (
-        !answer.reason.trim() ||
-        exclusionReason(snap.policy, path) !== undefined ||
-        !(yield* quotesHead(e.reader, path, answer.line, answer.quote))
-      ) {
+      const source =
+        answer.reason.trim() && exclusionReason(snap.policy, path) === undefined
+          ? yield* quotedLine(e.reader, path, answer.line, answer.quote)
+          : undefined
+      if (source === undefined) {
         noteReason(follow, id, RECHECK_REASON.citation)
         continue
       }
@@ -774,8 +793,9 @@ export const checkPriorFindings = (
       // Recited text alone is not enough, and nothing here comes from a model-controlled field.
       if (
         answer.status === 'addressed' &&
-        talk.scope.shown.some(
-          (r) => r.path === path && r.from <= answer.line && answer.line <= r.to,
+        source.length <= MAX_TOOL_LINE &&
+        (yield* delivered(chat, talk.scope)).some(
+          ({ head }) => head?.path === path && head.from <= answer.line && answer.line <= head.to,
         )
       ) {
         proofs.push({

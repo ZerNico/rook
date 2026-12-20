@@ -94,6 +94,17 @@ describe('a verdict that confirms another trigger than the claim states', () => 
     expect(result.complete).toBe(true)
   })
 
+  it('does not repeat a corrected explanation as a verification note', async () => {
+    const result = await review({
+      corrected: { ...CONFIRMED, explanation: 'scripted confirmed', suggestionFits: false },
+    })
+    expect(result.findings[0]).toMatchObject({
+      triggerCorrected: true,
+      explanation: 'scripted confirmed',
+      evidence: claim.evidence,
+    })
+  })
+
   it('keeps the suggestion only when the verifier says it fixes the confirmed case', async () => {
     const result = await review({ corrected: { ...CONFIRMED, suggestionFits: true } })
     expect(result.findings[0]?.failureScenario).toBe(CONFIRMED.trigger)

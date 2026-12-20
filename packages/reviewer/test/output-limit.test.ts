@@ -364,6 +364,17 @@ const twoThenCut = (req: ChatRequest) =>
     ? { content: '', cut: true }
     : { toolCalls: [report(0), report(1)] }
 
+const contextRepo = () =>
+  makeRepo({
+    base: { 'src/values.ts': 'const input = read()\nexport const v = safe(input)\n' },
+    changes: [{ 'src/values.ts': 'const input = read()\nexport const v = input.name\n' }],
+  })
+const misplaced = issue(0, {
+  title: 'Missing value throws',
+  evidence: ['src/values.ts:1 read can return null'],
+})
+const anchored = (line: number) => ({ name: 'reportFinding', arguments: { ...misplaced, line } })
+
 describe('tool-only reporting', () => {
   it('does not parse a schema-valid review in assistant text', async () => {
     const text = JSON.stringify({ ...finish.arguments, candidates: [issue(0)] })
@@ -446,6 +457,211 @@ describe('tool-only reporting', () => {
       expect(result.rejected).toHaveLength(1)
     },
   )
+
+  it.each([false, true])(
+    'lets a final report correct a context line without repeating the assessment (direct: %s)',
+    async (direct) => {
+      const verify = planned({})
+      const { provider, result } = await run(
+        (req, i) => {
+          if (isVerifier(req)) {
+            return verify(req, i)
+          }
+          if (!direct && !reporting(req)) {
+            return { content: 'done' }
+          }
+          if (req.messages.some((m) => m.role === 'tool' && textOf(m).includes('Not queued'))) {
+            return { toolCalls: [anchored(2)] }
+          }
+          return { toolCalls: [anchored(1), finish] }
+        },
+        {},
+        contextRepo(),
+      )
+      const calls = provider.requests.filter((req) => !isVerifier(req))
+      expect(calls).toHaveLength(direct ? 2 : 3)
+      expect(reporting(calls.at(-1)!)).toBe(true)
+      expect(provider.requests.filter(isVerifier)).toHaveLength(2)
+      expect(result.findings).toMatchObject([{ line: 2, title: misplaced.title }])
+      expect(result.summary).toBe('Values.')
+      expect(result.complete).toBe(true)
+      expect(result.coverage?.reviewedLines).toBe(2)
+      expect(result.rejected).toEqual([])
+    },
+  )
+
+  it.each(['unrelated', 'cut', 'unchanged', 'failure', 'malformed', 'new-finish'] as const)(
+    'preserves the first assessment if an anchor correction is %s',
+    async (kind) => {
+      const { result, provider } = await run(
+        (req, i) => {
+          if (!i) {
+            return { toolCalls: [anchored(1), finish] }
+          }
+          if (kind === 'failure') {
+            return { status: 400, body: { error: { message: 'not available' } } }
+          }
+          if (kind === 'malformed') {
+            return { content: 'line 2' }
+          }
+          if (kind === 'new-finish') {
+            return {
+              toolCalls: [
+                {
+                  name: 'finishReview',
+                  arguments: { ...finish.arguments, summary: 'Replace it', files: [] },
+                },
+              ],
+            }
+          }
+          if (kind === 'cut') {
+            return { toolCalls: [anchored(2)], cut: true }
+          }
+          return { toolCalls: [kind === 'unrelated' ? report(1) : anchored(1)] }
+        },
+        {},
+        contextRepo(),
+      )
+      expect(provider.requests).toHaveLength(2)
+      expect(result.summary).toBe('Values.')
+      expect(result.complete).toBe(true)
+      expect(result.findings).toEqual([])
+      expect(result.rejected).toHaveLength(1)
+      expect(result.usage.toolCalls).toBe(0)
+      expect(result.diagnostics?.stops ?? []).toEqual([])
+    },
+  )
+
+  it('does not retry a context line that already received feedback before the finish', async () => {
+    const { provider, result } = await run(
+      (_req, i) => ({ toolCalls: i === 0 ? [anchored(1)] : [finish] }),
+      {},
+      contextRepo(),
+    )
+    expect(provider.requests).toHaveLength(2)
+    expect(result.rejected).toHaveLength(1)
+    expect(result.findings).toEqual([])
+  })
+
+  it('allows only a line correction and leaves the verdict to an independent verifier', async () => {
+    const verify = planned({ verdict: 'rejected' })
+    const { result, provider } = await run(
+      (req, i) => {
+        if (isVerifier(req)) {
+          return verify(req, i)
+        }
+        if (!i) {
+          return { toolCalls: [anchored(1), finish] }
+        }
+        return {
+          toolCalls: [
+            {
+              name: 'reportFinding',
+              arguments: {
+                ...misplaced,
+                line: 2,
+                severity: 'critical',
+                evidence: ['src/values.ts:2 changed evidence'],
+                suggestion: 'changed suggestion',
+              },
+            },
+          ],
+        }
+      },
+      {},
+      contextRepo(),
+    )
+    const request = provider.requests.find(isVerifier)!.messages.map(textOf).join(' ')
+    expect(request).toContain('read can return null')
+    expect(request).not.toContain('changed evidence')
+    expect(request).not.toContain('changed suggestion')
+    expect(result.findings).toEqual([])
+    expect(result.rejected[0].reason).toContain('Ruled out')
+  })
+
+  it.each([
+    { maxVerifications: 1 },
+    { maxRequests: 4 },
+    { maxTokens: 45_000 },
+    { wallSeconds: 100 },
+  ])(
+    'protects the full check of existing reports before an optional repair: %j',
+    async (budget) => {
+      const verify = planned({})
+      const { result, provider } = await run(
+        (req, i) =>
+          isVerifier(req) ? verify(req, i) : { toolCalls: [report(1), anchored(1), finish] },
+        {},
+        contextRepo(),
+        { budget },
+      )
+      expect(provider.requests.filter((req) => !isVerifier(req))).toHaveLength(1)
+      expect(provider.requests.filter(isVerifier)).toHaveLength(2)
+      expect(result.complete).toBe(true)
+      expect(result.findings).toMatchObject([{ title: issue(1).title }])
+    },
+  )
+
+  it('does not request a second correction when a final batch already contains the fix', async () => {
+    const verify = planned({})
+    const { result, provider } = await run(
+      (req, i) =>
+        isVerifier(req) ? verify(req, i) : { toolCalls: [anchored(1), anchored(2), finish] },
+      {},
+      contextRepo(),
+    )
+    expect(provider.requests.filter((req) => !isVerifier(req))).toHaveLength(1)
+    expect(result.findings).toMatchObject([{ line: 2, title: misplaced.title }])
+  })
+
+  it('skips the repair if changing the line could not produce a usable report', async () => {
+    const bad = { name: 'reportFinding', arguments: { ...misplaced, evidence: ['no location'] } }
+    const { provider, result } = await run(() => ({ toolCalls: [bad, finish] }), {}, contextRepo())
+    expect(provider.requests).toHaveLength(1)
+    expect(result.rejected[0].reason).toContain('none of its evidence')
+  })
+
+  it('will not pick between two different proposed additions for the same failure', async () => {
+    const repo = makeRepo({
+      base: { 'src/values.ts': 'const input = read()\n' },
+      changes: [{ 'src/values.ts': 'const input = read()\ninput.name\ninput.name.length\n' }],
+    })
+    const { result, provider } = await run(
+      (_req, i) => ({ toolCalls: i === 0 ? [anchored(1), finish] : [anchored(2), anchored(3)] }),
+      {},
+      repo,
+    )
+    expect(provider.requests).toHaveLength(2)
+    expect(result.findings).toEqual([])
+    expect(result.rejected).toHaveLength(1)
+  })
+
+  it('never retries a bad anchor when only the finish fits', async () => {
+    const { result, provider } = await run(
+      () => ({ toolCalls: [anchored(1), finish] }),
+      {},
+      contextRepo(),
+      { budget: { maxRequests: 1 } },
+    )
+    expect(provider.requests).toHaveLength(1)
+    expect(result.complete).toBe(true)
+    expect(result.findings).toEqual([])
+    expect(result.rejected).toHaveLength(1)
+  })
+
+  it('does not tell the model an invalid repeated anchor was recorded', async () => {
+    const invalid = { name: 'reportFinding', arguments: issue(0, { line: 999 }) }
+    const { result, provider } = await run((_req, i) => ({
+      toolCalls: i === 0 ? [invalid, invalid] : [finish],
+    }))
+    const replies = provider.requests[1].messages.filter((m) => m.role === 'tool').map(textOf)
+    expect(replies).toHaveLength(2)
+    for (const reply of replies) {
+      expect(reply).toContain('Not queued')
+    }
+    expect(result.rejected).toHaveLength(1)
+    expect(result.findings).toHaveLength(0)
+  })
 
   it('accepts a direct finish, without spending another request', async () => {
     const { result, provider } = await run(() => ({ toolCalls: [finish] }))
@@ -726,22 +942,15 @@ describe('candidates of a conversation that did not finish', () => {
 
 describe('what counts as a defect', () => {
   it('leaves repeated or slower work to the author unless something ends up wrong', () => {
-    expect(INVESTIGATOR_SYSTEM).toContain(
-      'The consequence must be something that ends up wrong. Work that is only repeated, slower or heavier than it could be, such as a retry without a pause, is a "consider" remark.',
-    )
-    expect(INVESTIGATOR_SYSTEM).toContain(
-      'It becomes a defect only when a documented limit or contract requires the missing behavior, or when it can hang, leak or exhaust a resource.',
-    )
-    expect(COMPACT_INVESTIGATOR).toContain(
-      'Work that is only repeated, slower or heavier than it could be is not a defect',
-    )
+    for (const prompt of [INVESTIGATOR_SYSTEM, COMPACT_INVESTIGATOR]) {
+      expect(prompt).toContain(
+        'Work that is only repeated, slower or heavier than it could be is not a defect unless it breaks a contract or risks hangs, leaks or exhaustion.',
+      )
+    }
     expect(VERIFIER_SYSTEM).toContain(
       'The only consequence is work that is repeated, slower or heavier than it could be. Nothing ends up wrong, stuck, leaked or exhausted, and no documented limit or contract is broken.',
     )
-    // The defect list itself is unchanged.
-    expect(INVESTIGATOR_SYSTEM).toContain(
-      'Lifetime and limits: unbounded caches, queues or buffers, missing timeouts, slow work under a lock.',
-    )
+    expect(VERIFIER_SYSTEM).toContain('If they settle the claim, return the verdict immediately.')
   })
 
   it('requires evidence of an external failure without dismissing accepted inputs', () => {

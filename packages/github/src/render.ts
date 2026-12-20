@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto'
 import {
   checkReplacement,
+  earlierConcern,
   groupWalkthrough,
   hasCompleteCoverage,
+  hasSeparateScenario,
+  proposalGroups,
   publishableGap,
   verificationPending,
+  withoutCoverageWarning,
 } from '@rook/core'
 import type { CoverageGap, Finding, Publication, Replacement, Review } from '@rook/core'
 import { parseUnifiedDiff } from './diff'
@@ -36,6 +40,8 @@ export interface InlineComment {
   fingerprint: string
   /** Older threads used the site alone. Reuse those only for the same scenario. */
   legacyFingerprint: string
+  /** For comparing old bot comments only, never sent to GitHub. */
+  legacyBody?: string
   /** The finding's title, so a later push can find this thread again. */
   title: string
 }
@@ -104,10 +110,15 @@ function suggestionBlock(edit: Replacement): string {
   return `\`\`\`suggestion\n${edit.after.join('\n')}\n\`\`\``
 }
 
-function commentBody(finding: Finding, fp: string, edit?: Replacement): string {
+function commentBody(
+  finding: Finding,
+  fp: string,
+  edit?: Replacement,
+  showScenario = hasSeparateScenario(finding),
+): string {
   const parts = [`**${label(finding)}** · ${inlineText(finding.title, 120, false)}`]
   parts.push(inlineText(finding.explanation, 1500))
-  if (finding.failureScenario.trim() !== '') {
+  if (showScenario) {
     parts.push(`**Failure scenario:** ${inlineText(finding.failureScenario, 1000)}`)
   }
   const evidence = finding.evidence
@@ -193,7 +204,9 @@ function listedFinding(finding: Finding): string {
       : finding.path
   const head = `- **${label(finding)}** · ${codeSpan(where, 200)} — ${inlineText(finding.title, 120, false)}`
   const why = inlineText(finding.explanation, 400, false)
-  const scenario = inlineText(finding.failureScenario ?? '', 300, false)
+  const scenario = hasSeparateScenario(finding)
+    ? inlineText(finding.failureScenario, 300, false)
+    : ''
   return [head, why, scenario !== why ? scenario : ''].filter(Boolean).join('\n  ')
 }
 
@@ -277,10 +290,9 @@ function compose(
     if (skipped.length > MAX_SKIPPED) {
       rows.push(`- … and ${skipped.length - MAX_SKIPPED} more`)
     }
-    if (result.rejected.length > 0) {
-      rows.push(
-        `- ${result.rejected.length} possible issue${result.rejected.length === 1 ? ' was' : 's were'} set aside during verification`,
-      )
+    const { setAside } = proposalGroups(result)
+    if (setAside.length > 0) {
+      rows.push(`- ${setAside.length} proposal${setAside.length === 1 ? '' : 's'} set aside`)
     }
     if (rows.length > 0) {
       parts.push(`<details>\n<summary>Coverage</summary>\n\n${rows.join('\n')}\n\n</details>`)
@@ -406,6 +418,9 @@ export function render(
       line: finding.line,
       ...(start < finding.line ? { startLine: start } : null),
       body: commentBody(finding, fp, edit),
+      ...(finding.failureScenario.trim() && !hasSeparateScenario(finding)
+        ? { legacyBody: commentBody(finding, fp, edit, true) }
+        : null),
       fingerprint: fp,
       legacyFingerprint,
       title: finding.title,
@@ -448,7 +463,7 @@ export function render(
     const count = (key: (typeof findings)[number]['status']) =>
       findings.filter((f) => f.status === key).length
     const open = count('unconfirmed') + count('outdated')
-    if (!total && open) {
+    if (!total && findings.some(earlierConcern)) {
       status = '**No new findings.** Earlier concerns still need review.'
     }
     const changes = [
@@ -468,15 +483,7 @@ export function render(
   // It can never authorize an edit to the author's description by itself.
   // A posted gap names what was missed in Rook's own words. Drop the reviewer's incompleteness
   // paragraph, which repeats it and may describe an error in more detail than belongs on GitHub.
-  const text = summaryText(
-    gap
-      ? result.summary.replace(
-          /(?:^|\n\n)This review is incomplete\.[\s\S]*?(?=\n\nAlso in this pull request: |$)/,
-          '',
-        )
-      : result.summary,
-    1200,
-  )
+  const text = summaryText(gap ? withoutCoverageWarning(result.summary) : result.summary, 1200)
   const summary = result.summaryPlacement === 'off' ? '' : text
   // Older results without a recorded placeholder keep the defaults, but never revive an off summary.
   const placeholders = [

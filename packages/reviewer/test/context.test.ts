@@ -116,6 +116,35 @@ describe('compactPrompt', () => {
     ]),
   ])
 
+  it.each([
+    { result: 'src/a.ts @ head, lines 1-1 of 1\n    1  ok', shrink: false },
+    { result: 'Not queued. Report again with a relevant + line.', shrink: false },
+    { result: `Read a file\n${'x'.repeat(1000)}${OMITTED}`, shrink: true },
+  ])(
+    'only compacts a tool response when the replacement is smaller (shrink: $shrink)',
+    ({ result, shrink }) => {
+      const original = Prompt.fromMessages([
+        Prompt.toolMessage({
+          content: [
+            Prompt.toolResultPart({
+              id: 'tool',
+              name: 'readFile',
+              isFailure: false,
+              providerExecuted: false,
+              result,
+            }),
+          ],
+        }),
+      ])
+      const compacted = compactPrompt(original, 0)
+      expect(compacted.changed).toBe(shrink)
+      expect(estimatePrompt(compacted.prompt)).toBeLessThanOrEqual(estimatePrompt(original))
+      if (!shrink) {
+        expect(compacted.prompt.content).toEqual(original.content)
+      }
+    },
+  )
+
   it('shrinks older tool output first and keeps every call paired with its result', () => {
     const before = estimatePrompt(prompt)
     const { prompt: compacted, changed } = compactPrompt(prompt, 1)

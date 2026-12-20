@@ -77,6 +77,33 @@ describe('ReviewWorkspace', () => {
     expect(screen.getAllByText(/unknown/i).length).toBeGreaterThan(0)
   })
 
+  it('separates unfinished checks from set-aside proposals without claiming skipped coverage', () => {
+    const review = seeded('seed-clean')
+    const result = review.result!
+    mount({
+      ...review,
+      phase: 'incomplete',
+      result: {
+        ...result,
+        complete: false,
+        skipped: [],
+        coverage: { ...result.coverage!, unverified: 1 },
+        rejected: [
+          { title: 'Check this caller', reason: 'Not verified because the request budget ran out' },
+          { title: 'Same title', reason: 'Duplicate of another possible issue' },
+          { title: 'Same title', reason: 'Ruled out during verification.' },
+        ],
+      },
+    })
+    openDiagnostics()
+    expect(screen.queryByRole('heading', { name: /^Skipped coverage/i })).toBeNull()
+    const waiting = screen.getByRole('heading', { name: /^Verification pending/i }).parentElement!
+    const discarded = screen.getByRole('heading', { name: /^Set aside/i }).parentElement!
+    expect(within(waiting).getByText('Check this caller')).toBeTruthy()
+    expect(within(discarded).queryByText('Check this caller')).toBeNull()
+    expect(within(discarded).getAllByText('Same title')).toHaveLength(2)
+  })
+
   it('shows reported coverage for a partial run, open and flagged', () => {
     mount(seeded('seed-incomplete'))
     openDiagnostics()

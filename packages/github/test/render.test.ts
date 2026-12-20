@@ -19,6 +19,40 @@ describe('publication preview', () => {
     expect(pub.body).toContain('/rook review')
   })
 
+  it('does not call a follow-up clean when a recheck confirmed an earlier problem', () => {
+    const followUp = {
+      head: 'b'.repeat(40),
+      previousId: 'earlier',
+      changedFiles: 1,
+      impactedFiles: 0,
+      reusedFiles: 0,
+      findings: [
+        { path: 'src/a.ts', line: 2, title: 'Earlier issue', status: 'still-present' as const },
+      ],
+    }
+    const { body } = publication(review({ result: result({ followUp }) }))
+    expect(body).not.toContain('No issues found')
+    expect(body).toContain('No new findings')
+    expect(body).toContain('1 still present')
+    expect(body).not.toContain('Earlier issue')
+  })
+
+  it('does not repeat the explanation as a scenario, even when the summary has shorter limits', () => {
+    const explanation = `A missing entry causes a failure. ${'Context. '.repeat(45)}`.trim()
+    const item = finding({ explanation, failureScenario: ` ${explanation} ` })
+    const inline = publication(review({ result: result({ findings: [item] }) }))
+    expect(inline.comments[0].body).not.toContain('Failure scenario:')
+    const extra = publication(review({ diff: undefined, result: result({ findings: [item] }) }))
+    expect(extra.body.split('A missing entry')).toHaveLength(2)
+    const distinct = finding({
+      explanation,
+      failureScenario: 'A missing entry causes a failure for a different caller.',
+    })
+    expect(
+      publication(review({ result: result({ findings: [distinct] }) })).comments[0].body,
+    ).toContain('Failure scenario:')
+  })
+
   it('shows grouped release notes as a Markdown list in the comment and description', () => {
     const summary =
       '* **Bug Fixes**\n  * Browsers no longer download a GeoIP database on proxied launches.\n\n* **Chores**\n  * Node base image is now pulled from the public ECR mirror.'
@@ -254,6 +288,21 @@ describe('an unfinished automatic review posted with a gap', () => {
     expect(body).not.toContain('Not reviewed')
     expect(body).not.toContain('No issues found')
     expect(body).toContain('1 possible issue could not be verified')
+    expect(body).not.toContain('set aside')
+    expect(body).not.toContain('Maybe')
+    const mixed = publication(
+      review({
+        result: {
+          ...r,
+          rejected: [
+            ...r.rejected,
+            { title: 'Duplicate', reason: 'Duplicate of another possible issue' },
+          ],
+        },
+      }),
+    )
+    expect(mixed.body).toContain('1 proposal set aside')
+    expect(mixed.body).not.toContain('Duplicate')
   })
 
   it('names every file and line count it did not cover, in plain words', () => {
@@ -298,6 +347,15 @@ describe('an unfinished automatic review posted with a gap', () => {
     ).body
     expect(followUp).toContain('Also in this pull request: Adds a cache.')
     expect(followUp).not.toContain('gateway.example.invalid')
+  })
+
+  it('does not repeat an older follow-up warning as the summary of a partial review', () => {
+    const summary =
+      'Updated areas: This review is incomplete. 1 possible issue could not be verified.\n\nAlso in this pull request: Preserves sessions.'
+    const { body } = publication(review({ result: gapResult({ summary }) }))
+    expect(body).toContain('Also in this pull request: Preserves sessions.')
+    expect(body).not.toContain('Updated areas:')
+    expect(body.split('1 possible issue could not be verified')).toHaveLength(2)
   })
 
   it('names a file without changed lines instead of posting an empty list', () => {

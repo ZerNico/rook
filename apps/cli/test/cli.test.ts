@@ -100,6 +100,17 @@ describe('rook CLI', () => {
     expect(result).toMatchObject({ complete: true, findings: [{ path: 'src/users.ts', line: 10 }] })
     expect(json.stderr).toContain('[verifying] [1/1]')
 
+    const previous = join(bug.dir, 'previous.json')
+    writeFileSync(previous, json.stdout)
+    const compared = await cli(
+      ['review', '-C', bug.dir, '--base', 'main', '--head', 'feature', '--previous', previous],
+      env,
+    )
+    expect(compared.code).toBe(0)
+    expect(compared.stdout).toContain('Already reported in an earlier review')
+    expect(compared.stdout).toContain('No new findings')
+    expect(compared.stdout).not.toContain('No issues found')
+
     const clean = fixture(1)
     const md = await cli(
       ['review', '-C', clean.dir, '--base', 'main', '--head', 'feature', '--quiet'],
@@ -238,6 +249,74 @@ describe('rook CLI', () => {
 })
 
 describe('markdown rendering', () => {
+  it('keeps unresolved checks separate and prints a repeated scenario once', () => {
+    const explanation = 'The lookup fails on a miss.'
+    const md = renderMarkdown(
+      {
+        summary: 'Changes lookup.',
+        walkthrough: [],
+        complete: false,
+        skipped: [],
+        coverage: {
+          groupsPlanned: 1,
+          groupsCompleted: 1,
+          filesPlanned: 1,
+          filesCompleted: 1,
+          changedLines: 5,
+          reviewedLines: 5,
+          contextWindowTokens: 32_768,
+          contextRetries: 0,
+          unverified: 1,
+        },
+        findings: [
+          {
+            path: 'a.ts',
+            line: 1,
+            severity: 'major',
+            title: 'Lookup fails',
+            explanation,
+            failureScenario: ` ${explanation} `,
+            evidence: [],
+          },
+        ],
+        rejected: [
+          { title: 'Pending claim', reason: 'Not verified because time ran out' },
+          { title: 'Another claim', reason: 'Ruled out during verification.' },
+        ],
+        usage: { inputTokens: 123, outputTokens: 20, toolCalls: 1 },
+      },
+      { base: 'main', head: 'HEAD', model: 'test' },
+    )
+    expect(md.split(explanation)).toHaveLength(2)
+    expect(md).toContain('## Verification pending\n- Pending claim')
+    expect(md).toContain('## Set aside\n- Another claim')
+    expect(md).not.toContain('## Not reviewed')
+  })
+
+  it('does not report a rechecked issue as a clean review', () => {
+    const md = renderMarkdown(
+      {
+        summary: 'Updated lookup.',
+        walkthrough: [],
+        findings: [],
+        complete: true,
+        rejected: [],
+        skipped: [],
+        usage: { inputTokens: 100, outputTokens: 1, toolCalls: 0 },
+        followUp: {
+          previousId: 'prior',
+          head: 'b'.repeat(40),
+          changedFiles: 1,
+          impactedFiles: 0,
+          reusedFiles: 0,
+          findings: [{ path: 'a.ts', line: 1, title: 'Lookup fails', status: 'still-present' }],
+        },
+      },
+      { base: 'main', head: 'HEAD', model: 'test' },
+    )
+    expect(md).not.toContain('No issues found')
+    expect(md).toContain('No new findings')
+  })
   it('distinguishes a partial stage from an unused one', () => {
     const md = renderMarkdown(
       {

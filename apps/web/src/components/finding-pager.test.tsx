@@ -77,6 +77,15 @@ describe('finding text helpers', () => {
     expect(text).toContain(`- ${base.evidence[0]}`)
   })
 
+  it('does not repeat the same explanation when copying or displaying the scenario', () => {
+    const explanation = 'The lookup fails on a miss.'
+    const f = make({ explanation, failureScenario: ` ${explanation} ` })
+    expect(findingText(f).split(explanation)).toHaveLength(2)
+    mount([f])
+    expect(screen.getAllByText(explanation)).toHaveLength(1)
+    expect(screen.queryByText('How it fails.')).toBeNull()
+  })
+
   it('unwraps fenced suggestions and leaves prose alone', () => {
     expect(suggestionCode('```ts\nconst a = 1\n```')).toBe('const a = 1')
     expect(suggestionCode('Handle the null.')).toBeUndefined()

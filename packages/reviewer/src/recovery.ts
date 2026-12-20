@@ -7,8 +7,8 @@ import type { EntryNeed, Investigation } from './prompts'
 import type { ReviewGroup } from './planner'
 import { MAX_READ_LOG } from './tools'
 
-export interface CheckedGroup<P extends ReviewGroup> {
-  part: P
+/** Result of one conversation, shared by initial assessments and gap recovery. */
+export interface Investigated {
   checked?: ReadonlySet<number>
   stopped: ReviewStopCode | undefined
   /** What ended the conversation while entries were still open. */
@@ -20,6 +20,10 @@ export interface CheckedGroup<P extends ReviewGroup> {
   /** Compact descriptions of earlier reads that returned code. */
   reads?: ReadonlyArray<string>
   final: Investigation
+}
+
+export interface CheckedGroup<P extends ReviewGroup> extends Investigated {
+  part: P
 }
 
 export interface LostGroup<P extends ReviewGroup> {
@@ -63,7 +67,7 @@ export function recoveryBatches<P extends ReviewGroup>(
   }
   for (const result of done) {
     if (
-      result.stopped === 'needs-context' ||
+      (result.stopped === 'needs-context' && result.cause !== 'provider') ||
       result.stopped === 'invalid-output' ||
       result.stopped === 'output'
     ) {
@@ -117,7 +121,7 @@ export const mergeInvestigation = (
  * credited work. Preserve gaps, including when a later hunk succeeded first. */
 export function mergeRecovery<P extends ReviewGroup>(
   batch: RetryBatch<P>,
-  answer: Omit<CheckedGroup<P>, 'part'>,
+  answer: Investigated,
   done: Array<CheckedGroup<P>>,
   failed: Array<LostGroup<P>>,
 ) {

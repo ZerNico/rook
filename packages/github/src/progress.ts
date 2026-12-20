@@ -113,9 +113,11 @@ function counts(progress: HostProgress): Array<string> {
   if (progress.files && progress.files.total > 0) {
     out.push(`${progress.files.completed} of ${plural(progress.files.total, 'file')} reviewed`)
   }
-  if (progress.verifications && progress.verifications.total > 0) {
+  // A processed check may be rejected or still pending. Final outcomes are
+  // authoritative, not the number of items the verifier got through.
+  if (!isTerminal(progress) && progress.verifications && progress.verifications.total > 0) {
     out.push(
-      `${progress.verifications.completed} of ${plural(progress.verifications.total, 'possible issue')} verified`,
+      `${progress.verifications.completed} of ${plural(progress.verifications.total, 'possible issue')} processed`,
     )
   }
   return out

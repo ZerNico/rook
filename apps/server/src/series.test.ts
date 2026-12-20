@@ -1407,6 +1407,24 @@ describe('one-time manual GitHub publication', () => {
     expect(state.reviews).toHaveLength(2)
   })
 
+  it('leaves an older follow-up warning out of the completed series', async () => {
+    const { client, running, providerId, state } = await ready()
+    passSummaries(state, [
+      'Updated areas: This review is incomplete. 1 possible issue could not be verified.',
+      'Checks callers.',
+    ])
+    const root = await start(client, providerId)
+    await drain(running)
+    const second = await client.post(`/api/reviews/${root}/continue`)
+    await drain(running)
+    const url = `/api/reviews/${second.json.id}`
+    const plan = (await client.get(`${url}/publication`)).json
+    const res = await client.post(`${url}/publish`, { confirmation: plan.confirmation })
+    expect(res.status).toBe(200)
+    expect(state.published[0].result?.summary).toBe('Checks callers.')
+    expect((await get(client, root)).result.summary).toContain('This review is incomplete.')
+  })
+
   it('merges grouped release notes across passes and drops pass-level notes', async () => {
     const { client, running, providerId, state } = await ready()
     passSummaries(state, [

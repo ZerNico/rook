@@ -8,15 +8,12 @@ import {
   changedLinesOf,
   fileProgress,
   newLogicLines,
-  supportingFile,
   plural,
 } from './assemble'
 import { BYTES_PER_TOKEN, estimateText, isContextOverflow, isNamed, tokensToBytes } from './context'
 import { renderInventory } from './diff'
 import { commitMessages } from './git'
 import type { VerificationQueue } from './verification'
-import type { FileDiff } from './diff'
-import type { Relationships } from './relationships'
 import { describeError } from './model'
 import { importLinks, planRelated, relationshipHints, linkedOutline } from './relationships'
 import { boundaryLinks, contractContext } from './reconcile'
@@ -105,24 +102,6 @@ const SYNTHESIS_TURNS = 4
 
 const toParts = (groups: ReadonlyArray<ReviewGroup>, depth: number): Array<Part> =>
   groups.map((g) => ({ ...g, depth, whole: false }))
-
-// Avoid carrying a large secondary diff through every read of the implementation.
-// A direct import across the boundary is a reason to keep the context together.
-const splitSupport = (files: Array<FileDiff>, links: Relationships) => {
-  const support = files.filter(supportingFile)
-  if (
-    support.reduce((n, f) => n + f.bytes, 0) < 12_000 ||
-    newLogicLines(files) < SUBSTANTIAL_LOGIC
-  ) {
-    return undefined
-  }
-  const paths = new Set(support.map((f) => f.path))
-  if (links.edges.some(([a, b]) => paths.has(links.paths[a]) !== paths.has(links.paths[b]))) {
-    return undefined
-  }
-  // Earlier groups return unused budget to later ones. Leave the dense work last.
-  return [support, files.filter((f) => !supportingFile(f))]
-}
 
 /** Size the inventory once, before the first provider call. */
 const planChange = (
@@ -244,18 +223,11 @@ const planChange = (
       2 * estimateText(snap.inventory) > Math.min(readTokens, standardPass.maxTokens * 0.65)
     const entryCap = Math.max(1, Math.floor(reply / (tightInventory ? 256 : 128)))
     const changeCap = tightInventory ? tokensToBytes(6 * reply) : Infinity
-    const fits =
+    const wholeFits =
       (!tightInventory || snap.files.length <= entryCap) &&
       Buffer.byteLength(snap.inventory) <= changeCap &&
       wholeTokens <= ctx.initialTarget &&
       wholeTokens <= (direct ? readTokens - ROUND_OUTPUT - 128 : affordable(readTokens / 2, 1))
-    // Only split an otherwise single conversation with room for two read/answer
-    // pairs. Preserve the existing order for continuations and incremental work.
-    const separate =
-      fits && !options.resume && !snap.followUp && reads.requests >= 4 && reads.toolCalls >= 2
-        ? splitSupport(snap.files, links)
-        : undefined
-    const wholeFits = fits && !separate
     // Inventory budget per part: the initial target minus everything sent besides the inventory.
     // Avoid charging every group for unrelated trusted directory policies.
     // Never truncate guidance: if the union is large, isolate equal scopes.
@@ -267,7 +239,7 @@ const planChange = (
       bucket.push(f)
       scopes.set(key, bucket)
     }
-    const buckets = separate ?? [...scopes.values()]
+    const buckets = [...scopes.values()]
     const groupCost = (files: typeof snap.files) =>
       systemTokens +
       estimateText(ASSESSMENT_RULE) +
@@ -548,6 +520,10 @@ export const coverChange = (
             ctx.retries >= 2 ? '' : linkedOutline(links, part.files, outline),
           )
       const talk = makeTalk(ceiling, maxTurns, 'investigating', FINISH_TOKENS, snap.files)
+      if (part.whole && !options.resume) {
+        talk.repairLimit = (checks) =>
+          beforeChecks(context.optional, startedAt, checks, context.perCandidateTokens, true)
+      }
       const outcome = yield* Effect.result(
         investigation(e, prompt, talk, part.files.length, assess ? batchLimit : maxTurns),
       )

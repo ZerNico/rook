@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { hasSeparateScenario } from '@rook/core'
 import type { Finding, Severity } from '@rook/core'
 import {
   BadgeCheckIcon,
@@ -114,7 +115,7 @@ export function findingContext(
 /** Plain text for "Copy finding": everything a reader needs without opening Rook. */
 export function findingText(f: Finding): string {
   const parts = [`${f.title} (${SEVERITY_LABEL[f.severity]})\n${f.path}:${f.line}`, f.explanation]
-  if (f.failureScenario && f.failureScenario !== f.explanation) {
+  if (hasSeparateScenario(f)) {
     parts.push(`How it fails: ${f.failureScenario}`)
   }
   if (f.suggestion) {
@@ -531,7 +532,7 @@ function FindingArticle({
       </div>
       <div className="mt-2.5 space-y-3 text-[0.94rem] leading-[1.57] text-[color-mix(in_oklch,var(--foreground)_76%,var(--muted-foreground))] [overflow-wrap:anywhere] @max-md/detail:text-[0.9rem]">
         <p>{renderInline(f.explanation)}</p>
-        {f.failureScenario && f.failureScenario !== f.explanation && (
+        {hasSeparateScenario(f) && (
           <p>
             <span className="font-medium text-foreground">How it fails. </span>
             {renderInline(f.failureScenario)}

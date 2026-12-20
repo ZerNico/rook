@@ -103,6 +103,7 @@ describe('reportProgress: check run', () => {
         phase: 'incomplete',
         outcome: 'incomplete',
         verificationPending: true,
+        verifications: { completed: 3, total: 3 },
         files: { completed: 2, total: 2 },
       }),
       delivery().value,
@@ -111,6 +112,9 @@ describe('reportProgress: check run', () => {
       conclusion: 'neutral',
       output: { title: 'Verification pending' },
     })
+    expect(JSON.stringify(fake.checkRuns[0].output)).not.toContain(
+      '3 of 3 possible issues verified',
+    )
   })
 
   it.each([

@@ -310,6 +310,26 @@ describe('evidence', () => {
     expect(result.findings[0].evidence.some((e) => e.startsWith('Verification:'))).toBe(false)
   })
 
+  it('keeps distinct evidence instead of letting repeated citations crowd out the caller', async () => {
+    const line = 'src/store.ts:4 throws on a miss'
+    const caller = 'src/caller.ts:2 calls load without a catch'
+    const prior = 'src/store.ts:3@base returned a fallback'
+    const { input } = await setup(
+      withVerdict(
+        {
+          final: {
+            summary: 'Storage',
+            walkthrough: [],
+            candidates: [finding({ evidence: [line, ` ${line} `, line] })],
+          },
+        },
+        [line, caller, prior],
+      ),
+    )
+    const result = await runEffect(reviewWith(input))
+    expect(result.findings[0].evidence).toEqual([line, caller, prior])
+  })
+
   it('publishes only checkable locations from the candidate and the verifier', async () => {
     const { provider, input } = await setup(
       withVerdict(

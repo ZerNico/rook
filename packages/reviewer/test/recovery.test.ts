@@ -168,6 +168,117 @@ describe('focused recovery within a pass', () => {
     expect(cursors.at(-1)).toMatchObject({ completedFiles: 2, reviewedLines: 2, canContinue: true })
   })
 
+  it.each(['open', 'blocked'] as const)(
+    'does not count an entry reopened as %s in a later valid assessment',
+    async (status) => {
+      const { run, cursors, provider } = await fixture((req, i) => {
+        if (i === 0) {
+          return { toolCalls: [{ name: 'readFile', arguments: { path: 'a.ts' } }] }
+        }
+        if (i === 1) {
+          return assessed([1, 2, 3], 4)
+        }
+        if (prompt(req).includes('## Focused follow-up')) {
+          return assessed([], ids(prompt(req)).length)
+        }
+        return {
+          review: {
+            summary: 'Checked the other files.',
+            walkthrough: [],
+            candidates: [],
+            files: [
+              { id: 1, status, reason: 'Needs another caller' },
+              ...[2, 3, 4].map((id) => ({ id, status: 'checked' })),
+            ],
+          },
+        }
+      })
+      const result = await run()
+      expect(result.complete).toBe(false)
+      expect(result.coverage).toMatchObject({
+        filesCompleted: 3,
+        reviewedLines: 3,
+        changedLines: 4,
+      })
+      expect(result.skipped.map((f) => f.path)).toEqual(['a.ts'])
+      expect(cursors.at(-1)).toMatchObject({ completedFiles: 3, canContinue: true })
+      const retries = provider.requests.filter((req) =>
+        prompt(req).includes('## Focused follow-up'),
+      )
+      expect(retries).toHaveLength(status === 'blocked' ? 0 : 1)
+      if (retries.length) {
+        expect(prompt(retries[0])).toContain('### File 1: a.ts')
+      }
+    },
+  )
+
+  it('preserves blocked entries and only retries the open file after an invalid extension', async () => {
+    const verify = planned({})
+    const claim = candidate({ path: 'c.ts', line: 1, evidence: ['c.ts:1 new value'] })
+    const { run, provider } = await fixture((req, i) => {
+      if (prompt(req).includes('## Claim to verify')) {
+        return verify(req, i)
+      }
+      if (i === 0) {
+        return { toolCalls: [{ name: 'readFile', arguments: { path: 'a.ts' } }] }
+      }
+      if (i === 1) {
+        return {
+          review: {
+            summary: 'First look.',
+            walkthrough: [],
+            candidates: [],
+            files: [
+              { id: 1, status: 'checked', reason: null },
+              { id: 2, status: 'blocked', reason: 'Missing dependency' },
+              { id: 3, status: 'open', reason: null },
+              { id: 4, status: 'checked', reason: null },
+            ],
+          },
+        }
+      }
+      if (i === 2) {
+        return {
+          review: {
+            ...assessed([1, 1, 3, 4]).review,
+            summary: 'Invalid extension.',
+            candidates: [claim],
+          },
+        }
+      }
+      return assessed(ids(prompt(req)))
+    })
+    const result = await run()
+    expect(result.summary).not.toContain('Invalid extension.')
+    expect(result.findings).toMatchObject([{ path: 'c.ts', line: 1 }])
+    expect(
+      provider.requests.filter((req) => !prompt(req).includes('## Claim to verify')),
+    ).toHaveLength(4)
+    expect(prompt(provider.requests[3])).toContain('### File 1: c.ts')
+    expect(prompt(provider.requests[3])).not.toContain('const b =')
+    expect(result.complete).toBe(false)
+    expect(result.skipped.map((f) => f.path)).toEqual(['b.ts'])
+    expect(result.coverage?.reviewedLines).toBe(3)
+  })
+
+  it('retains the last good assessment without resending the group after an interrupted extension', async () => {
+    const { provider, run, cursors } = await fixture((_req, i) => {
+      if (i === 0) {
+        return { toolCalls: [{ name: 'readFile', arguments: { path: 'a.ts' } }] }
+      }
+      if (i === 1) {
+        return assessed([1, 2, 3], 4)
+      }
+      return { status: 401, body: { error: { message: 'Access denied' } } }
+    })
+    const result = await run()
+    expect(result.complete).toBe(false)
+    expect(result.coverage?.reviewedLines).toBe(3)
+    expect(cursors.at(-1)).toMatchObject({ completedFiles: 3, canContinue: true })
+    expect(result.diagnostics?.stops).toContainEqual({ stage: 'investigation', code: 'provider' })
+    expect(provider.requests).toHaveLength(3)
+  })
+
   it('never retries auth or transport errors as malformed tool calls', async () => {
     const { provider, run } = await fixture(() => ({
       status: 401,

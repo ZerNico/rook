@@ -427,9 +427,16 @@ const inference = (
       }
       options.onCheckpoint?.(checkpoint)
     }
+    const setAside = rejected.length - unverified
     run.progress({
       phase: complete ? 'completed' : 'incomplete',
-      message: `${complete ? 'Review finished' : 'Review incomplete'} with ${plural(findings.length, 'finding')} and ${rejected.length} set aside`,
+      message: [
+        `${complete ? 'Review finished' : 'Review incomplete'} with ${plural(findings.length, 'finding')}`,
+        unverified ? `${unverified} pending verification` : '',
+        setAside ? `${setAside} set aside` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
     })
     return result
   })

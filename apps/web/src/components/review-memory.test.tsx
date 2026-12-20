@@ -169,6 +169,30 @@ describe('follow-up panel', () => {
     )
   })
 
+  it('distinguishes earlier failures with one title and location', () => {
+    const issue = {
+      path: 'src/a.ts',
+      line: 3,
+      title: 'Lookup fails',
+      status: 'still-present' as const,
+    }
+    mount(
+      withResult(clean(), {
+        findings: [],
+        followUp: followUp([
+          { ...issue, failureScenario: 'An expired account.' },
+          { ...issue, failureScenario: 'A missing cache entry.' },
+        ]),
+      }),
+    )
+    const panel = screen.getByRole('region', { name: 'Since the previous review' })
+    expect(within(panel).getByText('An expired account.')).toBeTruthy()
+    expect(within(panel).getByText('A missing cache entry.')).toBeTruthy()
+    expect(panel.textContent).toContain('2 still present')
+    expect(screen.queryAllByText(/Rook didn’t confirm/)).toHaveLength(0)
+    expect(screen.queryByRole('heading', { name: 'No issues found' })).toBeNull()
+  })
+
   it('may call a review clean once every earlier concern was addressed', () => {
     mount(
       withResult(clean(), {

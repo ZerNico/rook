@@ -14,15 +14,15 @@ When space permits, Rook also includes up to 2,000 characters from recent commit
 
 ## How Rook investigates the change
 
-Rook groups related files where possible and splits large patches to fit the model's context window. If bulky supporting changes would otherwise travel with a substantial implementation on every read, Rook can review them separately. It keeps files together when it detects an import between the two groups. Each group gets a fresh conversation with read-only tools to list files, search code, read lines and inspect diffs. The model never gets a shell, network access or credentials.
+Rook reviews the implementation, tests and documentation together when they fit in one conversation. For larger changes it groups related files and splits patches to fit the model and review limits. Each group gets a fresh conversation with read-only tools to list files, search code, read lines and inspect diffs. The model never gets a shell, network access or credentials.
 
-The model reads new code as its first reviewer. For every new or rewritten function it tries unusual inputs, failures and retries, cancellation and cleanup, two callers at once, unbounded growth, permission checks, error states in the UI and differences from the code it replaces. For changed contracts it also checks existing callers. It lists every defect it believes with a concrete trigger. A separate verifier drops the wrong ones, so the model doesn't hold back a plausible defect it couldn't fully prove. Work that is only repeated, slower or heavier than it could be, such as a retry without a pause, is not a defect unless a documented limit requires otherwise or it can hang, leak or exhaust a resource.
+The investigator starts with the patch. It can finish from the diff alone or read related code to answer specific questions. For example, if a new module is imported at runtime, does the published package actually include it? If a callback changes, what happens when the request times out? Findings need a concrete trigger and a consequence. Extra work alone is not a defect unless it breaks a contract or risks a hang, leak or resource exhaustion.
 
-The investigator checks one behavior at a time and calls `reportFinding` as soon as it can point to a concrete failure. This puts a claim in a private queue, not on GitHub. If the report points outside the diff, lacks a concrete trigger or has no evidence location, the tool tells the investigator what to correct. Rook never guesses a different line. If a later reply gets cut off, earlier valid reports still go to verification. Rook never looks for findings in chat text.
+The investigator checks one behavior at a time and calls `reportFinding` as soon as it can point to a concrete failure. This puts a claim in a private queue, not on GitHub. If the report points outside the diff, lacks a concrete trigger or has no evidence location, the tool tells the investigator what to correct. If the investigator reports a defect on an unchanged context line and finishes in the same response, Rook can give it one chance to identify the added line that caused the failure. Rook never guesses a different line. If a later reply gets cut off, earlier valid reports still go to verification. Rook never looks for findings in chat text.
 
 The investigator calls `finishReview` to give a summary and mark every numbered file or section:
 
-- **Checked** means the model went through the defect list for its new code and checked the callers of what changed, with or without findings.
+- **Checked** means the model reports that it examined the changes and relevant callers, with or without findings.
 - **Open** means it needs more context, such as a caller of the changed function.
 - **Blocked** means it can't read code it needs.
 

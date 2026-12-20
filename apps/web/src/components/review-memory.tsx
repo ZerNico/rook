@@ -53,8 +53,9 @@ export function FollowUpPanel({
           <TriangleAlertIcon aria-hidden className="mt-[3px] size-3.5 shrink-0" />
           <span>
             {plural(model.unresolved, 'earlier finding')}{' '}
-            {model.unresolved === 1 ? 'needs' : 'need'} a look. Rook didn’t confirm{' '}
-            {model.unresolved === 1 ? 'it was' : 'they were'} fixed.
+            {model.unresolved === 1 ? 'needs' : 'need'} a look.
+            {!model.groups.some((group) => group.status === 'still-present') &&
+              ` Rook didn’t confirm ${model.unresolved === 1 ? 'it was' : 'they were'} fixed.`}
           </span>
         </p>
       )}
@@ -90,14 +91,16 @@ export function FollowUpPanel({
                   </p>
                   <ul className="m-0 mt-1.5 list-none space-y-1.5 p-0">
                     {g.items.map((f) => (
-                      <li
-                        key={`${f.path}:${f.line}:${f.title}`}
-                        className="text-[0.86rem] leading-snug"
-                      >
+                      <li key={f.index} className="text-[0.86rem] leading-snug">
                         <span className="[overflow-wrap:anywhere]">{f.title}</span>
                         <code className="block font-mono text-[0.75rem] text-muted-foreground [overflow-wrap:anywhere]">
                           {f.path}:{f.line}
                         </code>
+                        {f.failureScenario && f.failureScenario !== f.title && (
+                          <span className="mt-0.5 block text-[0.8rem] [overflow-wrap:anywhere]">
+                            {f.failureScenario}
+                          </span>
+                        )}
                         {f.reason && (
                           <span className="mt-0.5 block text-[0.8rem] text-muted-foreground [overflow-wrap:anywhere]">
                             {f.reason}

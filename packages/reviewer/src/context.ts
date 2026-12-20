@@ -290,17 +290,19 @@ export const OMITTED = '[output omitted to fit the context window; call the tool
 
 const compactResult = (part: Prompt.ToolResultPart) => {
   const text = asText(part.result)
-  if (text.endsWith(OMITTED)) {
+  // Preserve short results and report feedback. Size also makes the operation
+  // idempotent without treating an omission marker in source as trusted state.
+  const head = text.split('\n', 1)[0]?.slice(0, 200) ?? ''
+  const result = head ? `${head}\n${OMITTED}` : OMITTED
+  if (Buffer.byteLength(result) >= Buffer.byteLength(text)) {
     return part
   }
-  // Keep the first line (what was read or searched) so the model knows what it has already seen.
-  const head = text.split('\n', 1)[0]?.slice(0, 200) ?? ''
   return Prompt.toolResultPart({
     id: part.id,
     name: part.name,
     isFailure: part.isFailure,
     providerExecuted: part.providerExecuted,
-    result: head ? `${head}\n${OMITTED}` : OMITTED,
+    result,
     options: part.options,
   })
 }

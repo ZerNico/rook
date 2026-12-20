@@ -196,30 +196,12 @@ describe('investigator framing', () => {
       expect(text).not.toContain('what you did not check')
       expect(text).toContain('Explain the failure, not your review process.')
     }
-    expect(INVESTIGATOR_SYSTEM).toContain(
-      'Your job is to propose. A separate verifier checks every candidate and drops the wrong ones.',
-    )
+    expect(INVESTIGATOR_SYSTEM).toContain('A separate verifier checks your claims.')
     expect(INVESTIGATOR_SYSTEM).toContain('Do not stop at the first one you find.')
-    expect(INVESTIGATOR_SYSTEM).toContain(
-      'New functions, files and components have no base version.',
-    )
-    for (const line of [
-      'Inputs: empty, zero, negative',
-      'Cancellation and cleanup:',
-      'Concurrency and order:',
-      'Lifetime and limits:',
-      'Security and data:',
-      'UI: a failed or pending request',
-      'Compatibility:',
-    ]) {
-      expect(INVESTIGATOR_SYSTEM).toContain(line)
-    }
-    expect(INVESTIGATOR_SYSTEM).toContain(
-      'The changed lines that contain the defect are enough evidence.',
-    )
-    expect(INVESTIGATOR_SYSTEM).toContain(
-      'Stop when every changed function has been through the list',
-    )
+    expect(INVESTIGATOR_SYSTEM).toContain('Review the diff as a whole.')
+    expect(INVESTIGATOR_SYSTEM).toContain('finish without reading it again')
+    expect(INVESTIGATOR_SYSTEM).toContain('unchanged code')
+    expect(INVESTIGATOR_SYSTEM).toContain('built or published artifact')
     for (const prompt of [INVESTIGATOR_SYSTEM, COMPACT_INVESTIGATOR]) {
       expect(prompt).toContain('Call reportFinding as soon as you can cite a concrete failure')
     }
@@ -742,6 +724,7 @@ describe('a description on a small input limit', () => {
     const cjk = `${'修正'.repeat(40)}END_OF_START ${'変更'.repeat(960)}`
     const plain = await start(undefined)
     expect(plain.result.complete).toBe(true)
+    expect(plain.first).toContain(COMPACT_INVESTIGATOR)
     const { result, first } = await start(cjk)
     expect(result.complete).toBe(true)
     // The change and the rules come first. The description keeps its beginning and says it was cut.

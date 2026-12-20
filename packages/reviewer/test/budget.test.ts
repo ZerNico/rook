@@ -484,6 +484,63 @@ describe('budget scheduling (scripted provider)', () => {
     expect(result.complete).toBe(true)
   })
 
+  it.each(['direct', 'structured'] as const)(
+    'keeps an inconclusive %s verdict pending when a context retry removed evidence',
+    async (mode) => {
+      const plan = planned({ final: { ...twoCandidates, candidates: [candidate()] } })
+      const { input, provider } = await setup(
+        (req, i) => {
+          if (!isVerifier(req)) {
+            return plan(req, i)
+          }
+          const output = req.messages
+            .filter((m) => m.role === 'tool')
+            .map(textOf)
+            .join('\n')
+          if (!output) {
+            return { toolCalls: [{ name: 'readFile', arguments: { path: 'caller.ts' } }] }
+          }
+          if (mode === 'structured' && !req.response_format) {
+            return { content: 'checked' }
+          }
+          if (output.includes('callerEvidence')) {
+            return {
+              status: 400,
+              body: {
+                error: {
+                  code: 'context_length_exceeded',
+                  message: 'Maximum context length exceeded',
+                },
+              },
+            }
+          }
+          return {
+            content: JSON.stringify({
+              verdict: 'insufficient',
+              reason: 'Caller evidence is missing.',
+              evidence: [],
+            }),
+          }
+        },
+        {
+          base: { ...regression.base, 'caller.ts': 'const callerEvidence = true\n'.repeat(50) },
+          changes: [regression.change],
+        },
+      )
+      const result = await runEffect(reviewWith(input))
+      expect(provider.requests.filter(isVerifier).at(-1)?.messages.map(textOf).join(' ')).toContain(
+        'output omitted',
+      )
+      expect(result.coverage?.reviewedLines).toBe(result.coverage?.changedLines)
+      expect(result.coverage?.unverified).toBe(1)
+      expect(result.complete).toBe(false)
+      expect(result.diagnostics?.stops).toContainEqual({
+        stage: 'verification',
+        code: 'context-unavailable',
+      })
+    },
+  )
+
   it('sets aside a fully examined but inconclusive claim without demanding another pass', async () => {
     const plan = planned({ final: { ...twoCandidates, candidates: [candidate()] } })
     const { input } = await setup((req, i) =>
@@ -548,7 +605,7 @@ describe('budget scheduling (scripted provider)', () => {
   })
 
   it('shares one extra allowance across all groups instead of resetting it after every read', async () => {
-    const source = Array.from({ length: 100 }, (_, i) => `export const n${i}=compute(${i})\n`).join(
+    const source = Array.from({ length: 380 }, (_, i) => `export const n${i}=compute(${i})\n`).join(
       '',
     )
     const { input, provider } = await setup(
@@ -570,7 +627,7 @@ describe('budget scheduling (scripted provider)', () => {
     )
     const r = await runEffect(
       reviewWith(
-        { ...input, model: { ...input.model, contextWindowTokens: 1_000_000 } },
+        { ...input, model: { ...input.model, contextWindowTokens: 24_000 } },
         { budget: { investigators: 2 } },
       ),
     )
@@ -636,7 +693,7 @@ describe('budget scheduling (scripted provider)', () => {
     'uses the last optional check on source with cross-group report: %s',
     async (extra) => {
       const source = Array.from(
-        { length: 90 },
+        { length: 380 },
         (_, i) => `export const n${i}=compute(${i})\n`,
       ).join('')
       const first = candidate({
@@ -686,7 +743,7 @@ describe('budget scheduling (scripted provider)', () => {
       )
       const result = await runEffect(
         reviewWith(
-          { ...input, model: { ...input.model, contextWindowTokens: 200_000 } },
+          { ...input, model: { ...input.model, contextWindowTokens: 24_000 } },
           { budget: { investigators: 2, maxVerifications: 2 } },
         ),
       )

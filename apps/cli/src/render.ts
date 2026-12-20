@@ -1,4 +1,10 @@
-import { verificationPending } from '@rook/core'
+import {
+  earlierConcern,
+  hasCompleteCoverage,
+  hasSeparateScenario,
+  proposalGroups,
+  verificationPending,
+} from '@rook/core'
 import type { Progress, ProviderCheck, ReviewResult } from '@rook/core'
 
 const ZERO_WIDTH_SPACE = String.fromCharCode(0x20_0b)
@@ -19,31 +25,42 @@ const quoteBlock = (text: string) =>
 
 export const renderMarkdown = (
   result: ReviewResult,
-  meta: { base: string; head: string; model: string },
+  meta: { base: string; head: string; model: string; comparing?: boolean },
 ) => {
   const out: Array<string> = []
   const pending = verificationPending(result)
+  const complete = hasCompleteCoverage(result)
   out.push(
     `# Rook review`,
-    `${meta.base} → ${meta.head} · model \`${meta.model}\` · ${result.complete ? 'complete' : pending ? '**verification pending**' : '**incomplete**'}`,
+    `${meta.base} → ${meta.head} · model \`${meta.model}\` · ${complete ? 'complete' : pending ? '**verification pending**' : '**incomplete**'}`,
     safe(result.summary),
   )
   if (result.findings.length === 0) {
-    out.push(
-      result.complete
-        ? '**No issues found.**'
-        : pending
+    if (complete) {
+      out.push(
+        result.followUp?.findings.some(earlierConcern)
+          ? '**No new findings.** Earlier concerns still need review.'
+          : meta.comparing
+            ? '**No new findings.** Earlier findings were excluded from this comparison.'
+            : '**No issues found.**',
+      )
+    } else {
+      out.push(
+        pending
           ? '**No confirmed findings yet.**'
           : '**No verified issues, but the review is incomplete.**',
-    )
+      )
+    }
   } else {
     out.push(`## Findings (${result.findings.length})`)
     for (const f of result.findings) {
       out.push(
         `### ${SEVERITY[f.severity]}: ${safe(f.title)}\n\`${f.path}:${f.line}\``,
         safe(f.explanation),
-        `**Failure scenario:** ${safe(f.failureScenario)}`,
       )
+      if (hasSeparateScenario(f)) {
+        out.push(`**Failure scenario:** ${safe(f.failureScenario)}`)
+      }
       if (f.evidence.length > 0) {
         out.push(['**Evidence:**', ...f.evidence.map((e) => `- ${safe(e)}`)].join('\n'))
       }
@@ -75,12 +92,16 @@ export const renderMarkdown = (
       ),
     )
   }
-  if (result.rejected.length > 0) {
-    out.push(
-      ['## Set aside', ...result.rejected.map((r) => `- ${safe(r.title)}: ${safe(r.reason)}`)].join(
-        '\n',
-      ),
-    )
+  const proposals = proposalGroups(result)
+  for (const [title, items] of [
+    ['Verification pending', proposals.pending],
+    ['Set aside', proposals.setAside],
+  ] as const) {
+    if (items.length) {
+      out.push(
+        [`## ${title}`, ...items.map((r) => `- ${safe(r.title)}: ${safe(r.reason)}`)].join('\n'),
+      )
+    }
   }
   if (result.diagnostics) {
     const { stages, stops } = result.diagnostics

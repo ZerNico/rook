@@ -227,7 +227,7 @@ describe('slice investigation', () => {
       planned({ final: { summary: 'Values', walkthrough: [], candidates: [issue(43)] } }),
     )
     const blocked = await runEffect(
-      investigateSlice(tight.input, late, { ...allowance, maxTokens: 2000 }),
+      investigateSlice(tight.input, late, { ...allowance, maxTokens: 1000 }),
     )
     expect(blocked).toMatchObject({ requests: 0, toolCalls: 0, stopped: 'tokens', candidates: [] })
     expect(tight.provider.requests).toHaveLength(0)

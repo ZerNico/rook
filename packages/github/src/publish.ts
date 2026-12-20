@@ -316,7 +316,10 @@ export async function publish(
         }
         // Pre-upgrade threads used only the anchor. Reuse an identical post,
         // not an unrelated scenario, and keep the original receipt for replies.
-        if (known.get(c.legacyFingerprint) === c.body.replace(FINDING_MARKER_RE, '').trimEnd()) {
+        if (
+          known.get(c.legacyFingerprint) ===
+          (c.legacyBody ?? c.body).replace(FINDING_MARKER_RE, '').trimEnd()
+        ) {
           reused.set(c.fingerprint, c.legacyFingerprint)
           return false
         }
