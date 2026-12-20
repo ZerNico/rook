@@ -7,6 +7,7 @@ import {
   parseNotes,
   publishableGap,
   renderNotes,
+  withoutCoverageWarning,
 } from '@rook/core'
 import type { Publication, ReleaseNote, Repository, Review, ReviewResult } from '@rook/core'
 import type { ReviewRow } from './db/store'
@@ -163,13 +164,12 @@ export function seriesPublication(
     }
     // Grouped notes merge across passes. Otherwise keep the first line of the prose summary,
     // without the reviewer's mechanical partial-coverage suffix.
-    const grouped = parseNotes(r.summary)
-    const summary = grouped ? undefined : r.summary.trim().split('\n')[0]?.trim()
-    const warning =
-      !r.complete && /^(?:This review is incomplete\.|Incomplete review:)/.test(summary ?? '')
+    const text = r.complete ? r.summary : withoutCoverageWarning(r.summary)
+    const grouped = parseNotes(text)
+    const summary = grouped ? undefined : text.trim().split('\n')[0]?.trim()
     if (grouped) {
       notes.push(grouped.notes)
-    } else if (summary && !warning && !summaries.includes(summary)) {
+    } else if (summary && !summaries.includes(summary)) {
       summaries.push(summary)
     }
     if (!completePatch && row.diff) {

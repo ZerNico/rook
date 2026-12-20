@@ -78,7 +78,7 @@ export function fileProgress(files: ReadonlyArray<FileDiff>) {
 const MECHANICAL =
   /(?:^|\/)(?:docs?|tests?|__tests__|spec|fixtures?|testdata|vendor|generated)\/|\.(?:md|mdx|rst|txt|json|jsonc|lock|snap|svg|csv|ya?ml|toml|ini|xml|html?)$|(?:^|[./_-])(?:test|spec)\.[a-z]+$|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.sum|Cargo\.lock)$/i
 
-export const supportingFile = (file: FileDiff) => MECHANICAL.test(file.path)
+const supportingFile = (file: FileDiff) => MECHANICAL.test(file.path)
 
 /** Added lines of logic in a group: non-blank added lines outside mechanical paths. */
 export const newLogicLines = (files: ReadonlyArray<FileDiff>) =>
@@ -389,7 +389,8 @@ export const summaryOf = (o: {
     notes.length > 0
       ? renderNotes(notes)
       : (
-          synthesis?.summary.trim() || parts.flatMap((p) => p.summary.trim() || []).join('\n\n')
+          synthesis?.summary.trim() ||
+          [...new Set(parts.map((p) => p.summary.trim()).filter(Boolean))].join('\n\n')
         ).slice(0, 4000)
   return [
     summary,
@@ -405,10 +406,12 @@ export const summaryOf = (o: {
  */
 export const followUpSummary = (summary: string, carried: string) => {
   const lead =
-    parseNotes(summary)?.before === ''
-      ? `Updated areas:\n\n${summary}`
-      : `Updated areas: ${summary}`
-  return carried ? `${lead}\n\nAlso in this pull request: ${carried}` : lead
+    !summary || summary.startsWith('This review is incomplete.')
+      ? summary
+      : parseNotes(summary)?.before === ''
+        ? `Updated areas:\n\n${summary}`
+        : `Updated areas: ${summary}`
+  return [lead, carried && `Also in this pull request: ${carried}`].filter(Boolean).join('\n\n')
 }
 
 /** First non-empty entry per reviewed path, in order, capped at `limit` entries. */

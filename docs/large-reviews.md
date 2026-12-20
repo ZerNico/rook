@@ -34,9 +34,11 @@ On continuations and large first passes the planner also accounts for the reply 
 
 If the assessment leaves entries open and the last read found new code, Rook can keep reading and ask for another assessment. There are at most 16 tool rounds by default, including these extra rounds.
 
-The limits for that conversation are fixed before it starts. Another read must leave room for the answer. If the conversation fails after a valid assessment, Rook keeps the checked entries and the claims it already received.
+The limits for that conversation are fixed before it starts. Another read must leave room for the answer. The latest valid assessment covers every entry. If new evidence reopens an entry, Rook no longer counts it as checked. If a later answer is malformed or interrupted, Rook keeps the previous assessment, including any blocked entries, and all completed reports.
 
-Rook tracks which file lines, search hits, paths and diff rows each conversation has seen at each revision. Changing the requested range without revealing new lines, searching without matches or reading past the end does not count as progress. These checks never award coverage. After two rounds with no new evidence or reports, Rook asks for a decision instead of repeating calls. After an assessment, one such round is enough to stop. If the model answered without reading anything, Rook does not extend the conversation. A simple change can be checked from the diff alone. When only one request is available, Rook asks directly for the status of each entry.
+Rook tracks which file lines, search hits, paths and diff rows each conversation has seen at each revision. If a call repeats an earlier lookup or asks for rows fully contained in a previous complete read, Rook points to the existing result rather than sending another copy. This does not spend another repository operation. Each model request still counts. The verifier starts with its own conversation, and if Rook shortens the history to fit the context window, the model can request the original code again.
+
+Changing the requested range without revealing new lines, searching without matches or reading past the end does not count as progress. These checks never award coverage. After two rounds with no new evidence or reports, Rook asks for a decision instead of repeating calls. After an assessment, one such round is enough to stop. If the model answered without reading anything, Rook does not extend the conversation. A simple change can be checked from the diff alone. When only one request is available, Rook asks directly for the status of each entry.
 
 When entries stay open, the diagnostics record what ended the conversation next to `needs-context`: the planned rounds, the turn limit, tool calls, tokens, requests, time, a round with nothing new, or code that could not be read. Activity and the coverage reason for each open file say the same in plain words, for example "more context was needed and the token budget ran out".
 
@@ -48,7 +50,7 @@ This is not unlimited. A single unsplittable line, inaccessible evidence, a pass
 
 **Built-in ceilings.** Rook estimates demand from the filtered, numbered inventory. A small input window means more conversations and repeated context. The token target is the larger of 600,000 tokens, 4.5 times estimated inventory tokens, the expected cost of the review conversations (about six rounds per group, each re-sending up to a full request of history) and 4,000 times the number of captured files, rounded up to 100,000-token steps, with a default ceiling of 4,000,000. These are scheduling heuristics, not tokenizer or billing guarantees. Rook scales the ordinary 60 requests, 80 tool calls and 600 seconds by the same ratio, to ceilings of 240 requests, 400 tool calls and 3,600 seconds. An explicit setting replaces automatic sizing for its own dimension. Repository policy is an upper bound. The ceilings apply to CLI and automatic GitHub work too.
 
-**When to separate supporting changes.** On a first review that would otherwise fit in one conversation, Rook can separate at least 12,000 bytes of tests, documentation, data or generated patches from at least 60 new lines of implementation. It skips this split if it detects an import across the boundary or the budget is too small for two groups. Supporting files go first so any unused allowance is available to the implementation. This is a grouping heuristic, not a guarantee of independence. Both groups can read related code.
+**When to split a change.** If the change fits the input window, response allowance and review budget, Rook keeps it in one conversation. A large test diff alone does not start a separate review. This lets the investigator compare the implementation with the tests without reading the same code in two groups. Larger changes still use the grouping and recovery rules below.
 
 **What can run.** Rook plans the groups once and works through them in order. It gives each group a turn before revisiting gaps. It then checks eligible claims, including any saved in a checkpoint, in order of severity. Required work can use the space between the initial estimate and the configured ceilings. There is no automatic second pass. Explicit settings, repository limits and remaining series limits always apply.
 
@@ -70,13 +72,15 @@ If another tool round would exceed the token budget, Rook uses the reserved fina
 
 An investigator calls `reportFinding` once per issue. It can send multiple reports in one turn, with independent reads or with `finishReview`. A finish cannot rely on reads requested in the same turn. Completed reports survive a later cut or failed request. A missing finish earns no new coverage. Rook never recovers findings from free text or asks for a second list. It accepts a complete finish directly, without another acknowledgement request.
 
+On a first pass that fits in one group, a misplaced report can arrive with `finishReview` before the investigator sees the tool feedback. If the report points to an unchanged context line and the assessment is complete, Rook can ask once for the added line that caused the failure. It offers only the reporting tools. This request must fit the existing allowance and an estimated 32,000 tokens including the reply. Rook accepts only an unambiguous added line in the same file for the same title, trigger and consequence. It keeps the original evidence, requires independent verification and never changes coverage based on this reply.
+
 The request, time and token limits apply to reporting too. The tool call limit counts repository operations. Rook bounds each report, screens the anchor and evidence, and verifies the claim before it can appear in the review. Checking interactions between groups or passes must fit the initial estimate and leave room for verification.
 
 **Second investigator.** With two investigators, Rook sets one shared limit for all independent reads and their checks after the primary review and any cross-group check. For each dimension it uses the larger of what remains of the estimate and half a standard pass (300,000 tokens, five minutes, 30 requests and 40 repository operations). It always clamps that allowance to what is left under the actual ceilings. It does not add the two allowances or reset the limit per group. An explicit limit is never raised. The second investigator can still be skipped if coverage or verification is unfinished or there is not enough room for both a read and a check.
 
 An optional read can report more issues than it reserved checks for. If the shared estimate no longer covers a check, Rook can use the remaining review budget for one request per eligible claim with complete excerpts. This request cannot use tools or start further investigation. The configured limits on time, tokens, requests and verifications still apply.
 
-Verification runs in severity order using fresh conversations seeded with bounded source excerpts. If the excerpts are too large, Rook drops surrounding lines before dropping cited lines. If an entire citation still cannot fit, Rook tries to keep the anchor and smaller citations, marks the evidence incomplete and does not rely on an excerpt-only verdict. A tight budget can allow an excerpt-only verdict. If the verifier cannot decide from excerpts alone, or a requested read or search was truncated, an inconclusive claim stays pending. A full, uninterrupted check that ends without enough evidence for a finding is recorded as not confirmed. See [Usage by stage](reviews.md#check-coverage-and-usage) in the UI for counts, reported usage and stop reasons. [Live results and caveats](research/public-replay.md).
+Verification runs in severity order using fresh conversations seeded with bounded source excerpts. If the excerpts are too large, Rook drops surrounding lines before dropping cited lines. If an entire citation still cannot fit, Rook tries to keep the anchor and smaller citations, marks the evidence incomplete and does not rely on an excerpt-only verdict. A tight budget can allow an excerpt-only verdict. An inconclusive claim stays pending if the verifier only had excerpts, a requested read or search was truncated, or the final request omitted tool results to fit the context window. A full, uninterrupted check that ends without enough evidence for a finding is recorded as not confirmed. See [Usage by stage](reviews.md#check-coverage-and-usage) in the UI for counts, reported usage and stop reasons. [Live results and caveats](research/public-replay.md).
 
 ### Recovering missed work in the same pass
 
@@ -151,19 +155,19 @@ Run `pnpm exec vpx ./benchmarks/large.ts` for the [local stress test](../benchma
 | Scenario | Lines delivered | Outcome |
 | --- | ---: | --- |
 | 319 files of varying sizes, adaptive budget, 32K window, estimated usage and reads | 19,805 / 19,805 | 40 groups, 122 requests |
-| 320 files, adaptive budget, 32K window, estimated usage and reads | 12,800 / 12,800 | 32 groups, 98 requests |
+| 320 files, adaptive budget, 32K window, estimated usage and reads | 12,800 / 12,800 | 30 groups, 92 requests |
 | 320 files, adaptive budget, 1M window, estimated usage and reads | 31,040 / 31,040 | 25 groups, 77 requests |
-| 320 files, fixed 60-request limit | 12,800 / 12,800 | 32 groups, 52 requests |
-| Same change with estimated usage | 6,000 / 12,800 | Incomplete, 150 of 320 files completed |
+| 320 files, fixed 60-request limit | 12,800 / 12,800 | 30 groups, 52 requests |
+| Same change with estimated usage | 6,640 / 12,800 | Incomplete, 166 of 320 files completed |
 | 320 files, 1.55 MB, 1M-token window, 600k review budget, stub usage | 31,040 / 31,040 | 25 groups, 52 requests |
-| Same 1M window with estimated usage | 11,349 / 31,040 | Incomplete, 9 of 25 groups completed |
+| Same 1M window with estimated usage | 12,610 / 31,040 | Incomplete, 10 of 25 groups completed |
 | Same 1M window with estimated usage and parallel file reads | 11,349 / 31,040 | 9 assessments, 18 tool calls, no synthesis on partial coverage |
-| Same 1M window with twice the estimated usage | 7,081 / 31,040 | Incomplete, only 4,559 lines earned credit |
-| 64,000-byte simulated message ceiling, 100 requests allowed | 12,800 / 12,800 | 32 groups plus synthesis |
+| Same 1M window with twice the estimated usage | 7,566 / 31,040 | Incomplete, only 5,044 lines earned credit |
+| 64,000-byte simulated message ceiling, 100 requests allowed | 12,800 / 12,800 | 30 groups plus synthesis |
 | File cap reduced to 150 | 6,000 / 12,800 | Incomplete, 170 skipped |
-| One 8,000-line hunk | 8,000 / 8,000 | 18 groups |
+| One 8,000-line hunk | 8,000 / 8,000 | 17 groups |
 | Provider rejects messages over 48,000 bytes despite a larger configured profile | 1,000 / 1,000 | Two context rejections recovered |
-| Four-request cap | 916 / 8,000 | Incomplete, two of 18 groups finished |
+| Four-request cap | 992 / 8,000 | Incomplete, two of 17 groups finished |
 
 ### Small windows and gateways
 
@@ -180,7 +184,7 @@ Run `pnpm exec vpx ./benchmarks/large.ts` for the [local stress test](../benchma
 | Fixture | Passes | Unique changed lines in initial investigation prompts |
 | --- | ---: | ---: |
 | 320 files | 3 | 31,040 / 31,040 |
-| 650 files, beyond the default file and patch caps | 7 | 65,000 / 65,000 |
+| 650 files, beyond the default file and patch caps | 6 | 65,000 / 65,000 |
 | One 46,000-line hunk | 5 | 46,000 / 46,000 |
 
 ## Acceptance checks

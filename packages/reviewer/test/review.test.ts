@@ -1,9 +1,18 @@
 import { reporting } from '../../../evals/scripted-provider'
+import type { ScriptedProvider } from '../../../evals/scripted-provider'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Progress } from '@rook/core'
 import { cases } from '../../../evals/cases'
 import { review, reviewWith, runEffect, testProvider } from '../src/index'
-import { bareClone, candidate, git, makeRepo, planned, startScriptedProvider } from './helpers'
+import {
+  bareClone,
+  candidate,
+  git,
+  makeRepo,
+  planned,
+  startScriptedProvider,
+  textOf,
+} from './helpers'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -16,6 +25,12 @@ const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms)
   })
+
+const lastToolResults = (provider: ScriptedProvider) =>
+  provider.requests
+    .at(-1)!
+    .messages.filter((m) => m.role === 'tool')
+    .map(textOf)
 
 const SECRET = 'SECRET_VALUE_8c1f0e'
 const regression = cases[0]
@@ -338,7 +353,7 @@ describe('review', () => {
       changes: [{ 'file.ts': src.replaceAll('value', 'updated') }],
     })
     const result = await runEffect(reviewWith(input))
-    const expected =
+    const attempts =
       kind === 'expanding'
         ? 8
         : kind === 'revisions'
@@ -346,13 +361,18 @@ describe('review', () => {
           : kind === 'past-end' || kind.startsWith('empty-')
             ? 2
             : 3
-    expect(result.usage.toolCalls).toBe(expected)
-    expect(reporting(provider.requests.at(-1)!)).toBe(true)
+    // Reused ranges still receive a tool message and still count as stalled turns.
+    const final = provider.requests.at(-1)!
+    expect(final.messages.filter((m) => m.role === 'tool')).toHaveLength(attempts)
+    const operations =
+      kind === 'subset' || kind === 'same-diff' ? 1 : kind === 'revisions' ? 2 : attempts
+    expect(result.usage.toolCalls).toBe(operations)
+    expect(reporting(final)).toBe(true)
     expect(result.complete).toBe(true)
   })
 
   it.each(['independent', 'linked', 'small', 'tight'] as const)(
-    'separates only substantial independent supporting files: %s',
+    'keeps implementation and supporting files in one conversation when they fit: %s',
     async (kind) => {
       const source = Array.from(
         { length: 100 },
@@ -371,19 +391,187 @@ describe('review', () => {
           kind === 'tight' ? { budget: { maxRequests: 1 } } : {},
         ),
       )
-      expect(result.coverage?.groupsPlanned).toBe(kind === 'independent' ? 2 : 1)
+      expect(result.coverage?.groupsPlanned).toBe(1)
       expect(result.complete).toBe(true)
       expect(result.coverage?.reviewedLines).toBe(result.coverage?.changedLines)
-      if (kind === 'independent') {
-        const first = String(provider.requests[0].messages[1].content)
-        expect(first).toContain('expect(check())')
-        expect(first).not.toContain('compute(0)')
-        expect(
-          provider.requests.some((r) => String(r.messages[1].content).includes('compute(0)')),
-        ).toBe(true)
-      }
+      const first = String(provider.requests[0].messages[1].content)
+      expect(first).toContain('expect(check())')
+      expect(first).toContain('compute(0)')
+      expect(result.diagnostics?.stages.synthesis.requests).toBe(0)
+      expect(provider.requests.filter(reporting)).toHaveLength(1)
     },
   )
+
+  it('sends a contained range once per conversation and keeps every tool result paired', async () => {
+    const turns = [
+      [{ name: 'readFile', arguments: { path: 'caller.ts', endLine: 110 } }],
+      [
+        {
+          name: 'readFile',
+          arguments: { path: './caller.ts', revision: 'head', startLine: 1, endLine: 110 },
+        },
+      ],
+      [{ name: 'readFile', arguments: { path: 'caller.ts', startLine: 8, endLine: 103 } }],
+    ]
+    const source =
+      Array.from(
+        { length: 220 },
+        (_, i) => `export const long_symbol_${i} = '${'x'.repeat(65)}'`,
+      ).join('\n') + '\n'
+    const { input, provider } = await setup(
+      planned({
+        turns,
+        verifierTurns: turns,
+        final: { summary: 'Example', walkthrough: [], candidates: [candidate()] },
+      }),
+      { base: { ...regression.base, 'caller.ts': source }, changes: [regression.change] },
+    )
+    const result = await runEffect(review(input))
+    expect(result.complete).toBe(true)
+    expect(result.findings).toHaveLength(1)
+    expect(result.diagnostics?.stages.investigation.toolCalls).toBe(1)
+    expect(result.diagnostics?.stages.verification.toolCalls).toBe(1)
+    const finalRequests = provider.requests.filter((req) => reporting(req) || req.response_format)
+    expect(finalRequests).toHaveLength(2)
+    for (const { messages } of finalRequests) {
+      const replies = messages.filter((m) => m.role === 'tool')
+      expect(replies).toHaveLength(3)
+      expect(replies.map((m) => m.tool_call_id)).toEqual(
+        messages.flatMap((m) => m.tool_calls?.map((c) => c.id) ?? []),
+      )
+      expect(
+        replies
+          .map(textOf)
+          .join('\n')
+          .match(/long_symbol_42 /g),
+      ).toHaveLength(1)
+    }
+  })
+
+  it('recognizes default arguments while keeping base, head and invalid revisions distinct', async () => {
+    const { provider, input } = await setup(
+      planned({
+        turns: [
+          [
+            { name: 'findFiles', arguments: { glob: '*.ts' } },
+            { name: 'searchCode', arguments: { literal: 'uniqueCall' } },
+            { name: 'getDiff', arguments: { path: 'item.ts' } },
+            { name: 'readFile', arguments: { path: 'item.ts' } },
+          ],
+          [
+            { name: 'findFiles', arguments: { glob: '*.ts', revision: 'head' } },
+            {
+              name: 'searchCode',
+              arguments: { literal: 'uniqueCall', glob: '', revision: 'head' },
+            },
+            { name: 'getDiff', arguments: { path: './item.ts', fromRow: 1 } },
+            { name: 'readFile', arguments: { path: './item.ts', revision: 'head', startLine: 1 } },
+          ],
+          [
+            { name: 'readFile', arguments: { path: 'item.ts', revision: 'base' } },
+            { name: 'readFile', arguments: { path: 'item.ts', revision: 'invalid' } },
+          ],
+        ],
+      }),
+      {
+        base: { 'item.ts': 'uniqueCall(before)\n' },
+        changes: [{ 'item.ts': 'uniqueCall(after)\n' }],
+      },
+    )
+    const result = await runEffect(review(input))
+    const replies = lastToolResults(provider)
+    expect(replies).toHaveLength(10)
+    expect(replies.join('\n')).toContain('uniqueCall(before)')
+    expect(replies.join('\n')).toContain('Invalid revision')
+    expect(result.usage.toolCalls).toBe(6)
+  })
+
+  it('does not reuse unseen lines when a previous range was clipped or only partly overlaps', async () => {
+    const source =
+      Array.from({ length: 300 }, (_, i) => `// ${i + 1} ${'a'.repeat(175)}`).join('\n') + '\n'
+    const { provider, input } = await setup(
+      planned({
+        turns: [
+          [{ name: 'readFile', arguments: { path: 'caller.ts', startLine: 1, endLine: 300 } }],
+          [{ name: 'readFile', arguments: { path: 'caller.ts', startLine: 280, endLine: 290 } }],
+          [{ name: 'readFile', arguments: { path: 'caller.ts', startLine: 285, endLine: 295 } }],
+        ],
+      }),
+      { base: { ...regression.base, 'caller.ts': source }, changes: [regression.change] },
+    )
+    const result = await runEffect(review(input))
+    const outputs = lastToolResults(provider)
+    expect(outputs[0]).toContain('not shown')
+    expect(outputs[1]).toContain('// 290 ')
+    expect(outputs[2]).toContain('// 295 ')
+    expect(result.usage.toolCalls).toBe(3)
+  })
+
+  it('never substitutes diff rows for source or hides later diff pages', async () => {
+    const source =
+      Array.from({ length: 220 }, (_, i) => `const row${i} = '${'x'.repeat(80)}'`).join('\n') + '\n'
+    const { provider, input } = await setup(
+      planned({
+        turns: [
+          [{ name: 'getDiff', arguments: { path: 'item.ts' } }],
+          [{ name: 'getDiff', arguments: { path: 'item.ts', fromRow: 120 } }],
+          [{ name: 'readFile', arguments: { path: 'item.ts', startLine: 160, endLine: 165 } }],
+        ],
+      }),
+      { base: { x: 'x' }, changes: [{ 'item.ts': source }] },
+    )
+    const result = await runEffect(
+      reviewWith({ ...input, model: { ...input.model, contextWindowTokens: 128_000 } }),
+    )
+    const replies = lastToolResults(provider)
+    expect(replies[0]).toContain('incomplete:')
+    expect(replies[1]).toContain('row219')
+    expect(replies[2]).toContain('item.ts @ head, lines 160-165')
+    expect(result.usage.toolCalls).toBe(3)
+  })
+
+  it('rereads after a reporting-only retry removed the original result', async () => {
+    const read = { name: 'readFile', arguments: { path: 'caller.ts', startLine: 1, endLine: 10 } }
+    const { provider, input } = await setup(
+      (_req, i) => {
+        if (i === 0 || i === 4) {
+          return { toolCalls: [read] }
+        }
+        if (i === 1) {
+          return { content: 'done' }
+        }
+        if (i === 2) {
+          return {
+            status: 400,
+            body: {
+              error: {
+                code: 'context_length_exceeded',
+                message: 'Maximum context length exceeded',
+              },
+            },
+          }
+        }
+        return {
+          review: {
+            summary: 'Checked',
+            walkthrough: [],
+            candidates: [],
+            files: [{ id: 1, status: i === 3 ? 'open' : 'checked' }],
+          },
+        }
+      },
+      {
+        base: { 'caller.ts': 'const callerEvidence = true\n'.repeat(10) },
+        changes: [{ 'new.ts': 'export const x = 1\n' }],
+      },
+    )
+    const result = await runEffect(review(input))
+    expect(result.complete).toBe(true)
+    expect(provider.requests[3].messages.map(textOf).join(' ')).toContain('output omitted')
+    const outputs = lastToolResults(provider)
+    expect(outputs.at(-1)).toContain('callerEvidence')
+    expect(result.usage.toolCalls).toBe(2)
+  })
 
   it('answers a repeated identical tool call from the conversation instead of charging it', async () => {
     const loop = { name: 'findFiles', arguments: { glob: '**/*.ts' } }
@@ -391,10 +579,7 @@ describe('review', () => {
     const result = await runEffect(review(input))
     expect(result.usage.toolCalls).toBe(1)
     expect(result.complete).toBe(true)
-    const tools = provider.requests
-      .at(-1)!
-      .messages.filter((m) => m.role === 'tool')
-      .map((m) => String(m.content))
+    const tools = lastToolResults(provider)
     expect(tools.filter((t) => t.includes('Same call as earlier'))).toHaveLength(2)
   })
 
@@ -426,7 +611,15 @@ describe('review', () => {
         },
       }),
     )
-    const result = await runEffect(reviewWith(input, { budget: { maxVerifications: 1 } }))
+    const events: Array<Progress> = []
+    const result = await runEffect(
+      reviewWith(
+        { ...input, onProgress: (p) => events.push(p) },
+        { budget: { maxVerifications: 1 } },
+      ),
+    )
+    expect(events.at(-1)?.message).toContain('1 pending verification')
+    expect(events.at(-1)?.message).not.toContain('set aside')
     expect(result.findings).toHaveLength(1)
     expect(result.rejected).toEqual([
       { title: 'Other', reason: 'Not verified because the verification limit was reached' },

@@ -332,6 +332,8 @@ describe('review continuations', () => {
       .map((req, index) => req.messages.map(textOf).join('\n'))
     expect(texts[0]).not.toContain('return lookup().name')
     const prompt = texts.find((t) => t.includes('## Cross-part check'))
+    expect(prompt).toContain('Use files: [] in finishReview')
+    expect(prompt).not.toContain('Mark checked only after')
     expect(prompt).toContain('+2 export function render() { return lookup().name }')
     expect(prompt).toContain('+1 export function lookup() { return null }')
     expect(texts.join('\n')).not.toContain('excludedMarker')

@@ -22,11 +22,12 @@ import {
 import { looksCut } from './candidates'
 import type { ContextBudget } from './context'
 import { describeError, withReplyLimit } from './model'
-import type { EntryNeed, Investigation } from './prompts'
+import type { Investigated } from './recovery'
 import { dispositionsOf } from './disposition'
 import { mergeInvestigation } from './recovery'
 import {
   FINISH_REVIEW,
+  FIX_ANCHOR,
   INVESTIGATOR_SYSTEM,
   COMPACT_INVESTIGATOR,
   ASSESSMENT_RULE,
@@ -252,6 +253,8 @@ interface Talk {
   /** Estimated input tokens the answer request adds (schema and prompt). */
   finalTokens: number
   recovery?: boolean
+  /** Only a whole first pass can spend spare capacity on a final anchor correction. */
+  repairLimit?: (checks: number) => Ceiling
   /** A later failed extension cannot erase an earlier valid assessment. */
   partial?: Investigated
   reports: Reports
@@ -375,6 +378,7 @@ export const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: Rou
       const fresh = talk.scope.fresh
       const prompt = notes.length ? notes.join('\n\n') : []
       const recorded = talk.reports.recorded
+      talk.reports.misplaced.clear()
       // Some reasoning models reject forced tool choice. Require a valid
       // finish locally, regardless of what the endpoint accepts.
       const request = reporting
@@ -451,10 +455,10 @@ export const investigate = (e: Engine, chat: Chat.Chat, talk: Talk, options: Rou
     }
   })
 
-/** The full prompt may take at most a quarter of the input window, else the compact one is used. */
-const FULL_SYSTEM_TOKENS = estimateText(INVESTIGATOR_SYSTEM)
+/** Keep at least three quarters of the room after tools for the diff and reads. */
+const FULL_SYSTEM_TOKENS = estimateText(INVESTIGATOR_SYSTEM + '\n' + ASSESSMENT_RULE)
 export const investigatorSystem = (ctx: ContextBudget) =>
-  ctx.inputLimit < 4 * FULL_SYSTEM_TOKENS || ctx.retries >= 2
+  ctx.inputLimit - INVESTIGATION_TOKENS < 4 * FULL_SYSTEM_TOKENS || ctx.retries >= 2
     ? COMPACT_INVESTIGATOR
     : INVESTIGATOR_SYSTEM
 const decodeFullVerdict = Schema.decodeUnknownOption(Verdict)
@@ -582,22 +586,6 @@ export const structured = <A>(
     )
   })
 
-/** The answer of one investigation conversation. */
-interface Investigated {
-  final: Investigation
-  stopped: ReviewStopCode | undefined
-  /** 1-based entries explicitly checked, when an assessment was planned. */
-  checked?: Set<number>
-  /** What ended the conversation while entries were still open. */
-  cause?: ReviewStopCode
-  /** Open entries and what each still needs. */
-  needs?: Map<number, EntryNeed | undefined>
-  /** Entries whose dependencies could not be read. */
-  blocked?: Set<number>
-  /** Compact descriptions of the reads that returned code. */
-  reads?: Array<string>
-}
-
 /**
  * Whether a conversation got nowhere because its replies ran into the length limit: a tool round
  * or the answer was cut and no entry was checked. Such a group is worth reviewing in smaller ones.
@@ -613,20 +601,27 @@ const finish = (e: Engine, chat: Chat.Chat, talk: Talk) =>
     const reports = talk.reports
     let retries = talk.recovery ? 0 : 1
     while (!reports.finishes.length) {
+      const history = yield* Ref.get(chat.history)
       if (!(yield* ensureFit(e.ctx, chat, FINISH_TOKENS))) {
         return yield* Effect.fail(
           new ContextOverflow('The reporting tools do not fit the context window'),
         )
       }
-      let input = estimatePrompt(yield* Ref.get(chat.history)) + FINISH_TOKENS
+      let before = yield* Ref.get(chat.history)
+      let input = estimatePrompt(before) + FINISH_TOKENS
       if (
         Math.ceil(e.calibration * input) >= talk.ceiling.tokens - e.run.tokensSeen &&
         (yield* compactAll(chat))
       ) {
-        input = estimatePrompt(yield* Ref.get(chat.history)) + FINISH_TOKENS
+        before = yield* Ref.get(chat.history)
+        input = estimatePrompt(before) + FINISH_TOKENS
       }
-      const before = yield* Ref.get(chat.history)
+      // An open assessment can resume reads after this reporting turn.
+      if (before !== history) {
+        talk.scope.seen.clear()
+      }
       const n = reports.recorded
+      reports.misplaced.clear()
       const { result, budgetCapped } = yield* attemptRequest(
         e,
         input,
@@ -643,6 +638,7 @@ const finish = (e: Engine, chat: Chat.Chat, talk: Talk) =>
           (yield* compactAll(chat))
         ) {
           e.ctx.retries++
+          talk.scope.seen.clear()
           retries--
           continue
         }
@@ -676,9 +672,70 @@ const finish = (e: Engine, chat: Chat.Chat, talk: Talk) =>
     return finishes[0]
   })
 
+/** One optional reporting-only turn for a context line submitted alongside
+ * finishReview. Never restart a review or spend the reserve for verification. */
+const correctAnchors = (e: Engine, chat: Chat.Chat, talk: Talk) =>
+  Effect.gen(function* () {
+    const { reports, ceiling } = talk
+    const fixes = [...reports.misplaced.keys()].filter(
+      (index) => !reports.candidates.some((c) => reports.matchesCorrection(index, c)),
+    )
+    const checks = reports.recorded + fixes.length
+    const reserve = talk.repairLimit?.(checks)
+    if (!reserve || !fixes.length || checks > e.run.budget.maxVerifications) {
+      return
+    }
+    const used = usageNow(e.run)
+    const left = leftUnder(ceiling, used)
+    const spare = leftUnder(reserve, used)
+    const input =
+      estimatePrompt(yield* Ref.get(chat.history)) +
+      estimateToolkit(ReportingTools) +
+      estimateText(FIX_ANCHOR)
+    const estimated = Math.ceil(e.calibration * input)
+    if (
+      Math.min(left.requests, spare.requests) < 1 ||
+      Math.min(left.ms, spare.ms) <= e.requestMs ||
+      estimated > e.ctx.inputLimit ||
+      estimated + FINAL_OUTPUT > Math.min(32_000, left.tokens, spare.tokens)
+    ) {
+      return
+    }
+    e.run.progress({
+      phase: talk.phase,
+      message: 'Checking which changed line introduced a reported issue',
+    })
+    const corrections = new Reports(reports.files)
+    const { result } = yield* attemptRequest(
+      e,
+      input,
+      {
+        ...ceiling,
+        requests: used.requests + 1,
+        tokens: used.tokens + estimated + FINAL_OUTPUT,
+      },
+      chat
+        .generateText({ prompt: FIX_ANCHOR, toolkit: ReportingTools })
+        .pipe(Effect.provide(corrections.layer)),
+    ).pipe(byDeadline(reserve.deadline, 'No time left to correct the finding location'))
+    if (result._tag === 'Success' && result.success.finishReason !== 'length') {
+      // Never pick between competing lines or change any other field.
+      for (const index of fixes) {
+        const valid = corrections.candidates.filter((c) => reports.matchesCorrection(index, c))
+        if (valid.length === 1) {
+          reports.candidates[index] = { ...reports.candidates[index], line: valid[0].line }
+        }
+      }
+    }
+  })
+
 const readGroup = (e: Engine, prompt: string, talk: Talk, entries: number, batchLimit: number) =>
   Effect.gen(function* () {
-    const system = investigatorSystem(e.ctx) + '\n' + ASSESSMENT_RULE
+    const task =
+      entries === 0
+        ? 'This is a cross-part check, not a file assessment. Use files: [] in finishReview. Part numbers are not file IDs.'
+        : ASSESSMENT_RULE
+    const system = investigatorSystem(e.ctx) + '\n' + task
     const rounds = Math.min(
       batchLimit,
       plannedRounds(e, talk, estimateText(system) + estimateText(prompt)),
@@ -690,28 +747,39 @@ const readGroup = (e: Engine, prompt: string, talk: Talk, entries: number, batch
         content: `${prompt}\n\n${budgetSection(rounds, Math.max(0, talk.ceiling.toolCalls - e.run.toolCalls))}`,
       },
     ])
-    const checked = new Set<number>()
     let answer = yield* investigate(e, chat, talk, { reporting: true, limit: batchLimit })
     for (;;) {
       const report = yield* finish(e, chat, talk)
+      const d = dispositionsOf(report.files, entries)
+      if (!d && talk.partial) {
+        // The last valid assessment still owns the open and blocked entries.
+        // Its candidate list is shared with this turn, even on a bad finish.
+        return { ...talk.partial, cause: 'invalid-output' } satisfies Investigated
+      }
       const final = mergeInvestigation(talk.partial?.final, {
         summary: report.summary,
         notes: report.notes,
         walkthrough: report.walkthrough,
         candidates: talk.reports.candidates,
       })
-      const d = dispositionsOf(report.files, entries)
       if (!d) {
-        return { final, stopped: 'invalid-output', checked } satisfies Investigated
+        return {
+          final,
+          stopped: 'invalid-output',
+          checked: new Set<number>(),
+        } satisfies Investigated
       }
-      for (const id of d.checked) {
-        checked.add(id)
-      }
+      // Each valid finish replaces the entire assessment. A later read can
+      // reveal a missing dependency for an entry previously marked checked.
+      const { checked, needs, blocked } = d
       if (checked.size === entries) {
-        return { final, stopped: undefined } satisfies Investigated
+        const complete: Investigated = { final, stopped: undefined }
+        if (talk.repairLimit && talk.reports.misplaced.size) {
+          talk.partial = complete
+          yield* correctAnchors(e, chat, talk)
+        }
+        return complete
       }
-      const needs = new Map([...d.needs].filter(([id]) => !checked.has(id)))
-      const blocked = new Set([...d.blocked].filter((id) => !checked.has(id)))
       const open = (cause: ReviewStopCode): Investigated => ({
         final,
         stopped: 'needs-context',
@@ -780,6 +848,8 @@ export const investigation = (
       if (!partial) {
         return Effect.fail(error)
       }
-      return Effect.succeed({ ...partial, cause: codeOf(error) })
+      // A complete assessment only failed in optional work, such as an anchor
+      // correction. It has no open entries, so it carries no stop cause.
+      return Effect.succeed(partial.stopped ? { ...partial, cause: codeOf(error) } : partial)
     }),
   )

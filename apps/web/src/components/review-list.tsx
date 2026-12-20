@@ -1,4 +1,4 @@
-import { verificationPending } from '@rook/core'
+import { earlierConcern, verificationPending } from '@rook/core'
 import { Fragment, useEffect, useMemo, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { Review } from '@rook/core'
@@ -39,9 +39,7 @@ export function findingTotal(r: Pick<Review, 'result' | 'series'>): number {
 }
 
 const hasEarlierConcerns = (r: Pick<Review, 'result'>) =>
-  r.result?.followUp?.findings.some(
-    (f) => f.status === 'unconfirmed' || f.status === 'outdated',
-  ) === true
+  r.result?.followUp?.findings.some(earlierConcern) === true
 
 /** Include actionable review feedback as well as operational failures. */
 export function needsAttention(r: Pick<Review, 'phase' | 'error' | 'result' | 'series'>): boolean {
@@ -112,7 +110,9 @@ export function rowStatus(r: Review): string {
       }
       const total = findingTotal(r)
       if (total === 0 && hasEarlierConcerns(r)) {
-        return 'Recheck earlier finding'
+        return r.result?.followUp?.findings.some((f) => f.status === 'still-present')
+          ? 'Earlier finding still present'
+          : 'Recheck earlier finding'
       }
       return total === 0 ? 'No findings' : `${total} ${total === 1 ? 'finding' : 'findings'}`
     }

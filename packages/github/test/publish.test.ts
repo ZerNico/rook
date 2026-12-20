@@ -177,6 +177,20 @@ describe('publish: idempotence and reconciliation', () => {
     expect(fake.reviewComments).toHaveLength(2)
   })
 
+  it('recognizes a legacy thread with a previously repeated failure scenario', async () => {
+    const { api, fake } = setup(world())
+    const repeated = 'A missing user causes a crash.'
+    const item = finding({ explanation: repeated, failureScenario: repeated, evidence: [] })
+    const legacy = fingerprint(item.path, item.title, '  return table.get(k) ?? null')
+    const body = `**Major** · ${item.title}\n\n${repeated}\n\n**Failure scenario:** ${repeated}\n\n<!-- rook:finding:v1 fp=${legacy} -->`
+    fake.reviewComments = [{ id: 4, user: user(BOT, 'Bot'), body }]
+    const row = review({ result: result({ findings: [item] }) })
+    expect(publication(row).comments[0].body).not.toContain('Failure scenario:')
+    const receipt = await api.publish(CONFIG, REPO, row)
+    expect(receipt!.inline[0].fingerprint).toBe(legacy)
+    expect(fake.reviewComments).toHaveLength(1)
+  })
+
   it('posts the surviving sibling on a later push instead of mistaking it for the old owner', async () => {
     const { api, fake } = setup(world())
     const sibling = finding({

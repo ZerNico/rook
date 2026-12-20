@@ -69,7 +69,8 @@ export const ReviewTools = Toolkit.make(ReadFile, SearchCode, FindFiles, GetDiff
 // Only investigators receive the handlers, scoped to a single conversation.
 export const ReportingTools = Toolkit.make(
   Tool.make('reportFinding', {
-    description: 'Queue one possible issue for independent verification. Never posts to GitHub.',
+    description:
+      'Queue one issue for verification. Set line to the + line that introduced it. Cite unchanged code in evidence instead. Never posts to GitHub.',
     parameters: Candidate,
     success: Schema.String,
   }),
@@ -83,22 +84,44 @@ export const ReportingTools = Toolkit.make(
 export const InvestigationTools = Toolkit.merge(ReviewTools, ReportingTools)
 
 export class Reports {
-  constructor(private readonly files: ReadonlyArray<FileDiff> = []) {}
+  constructor(readonly files: ReadonlyArray<FileDiff> = []) {}
   /** Invalid reports remain in the private rejection list but cannot keep a stalled read alive. */
   recorded = 0
   readonly candidates: Array<Candidate> = []
   readonly finishes: Array<FinishReview> = []
+  /** Earlier failures already received their tool feedback. Only a report
+   * batched with the final assessment can miss that feedback entirely. */
+  readonly misplaced = new Map<number, ReadonlySet<number>>()
+
+  /** Only the original claim on an actual addition in the same file qualifies. */
+  matchesCorrection(index: number, c: Candidate) {
+    const original = this.candidates[index]
+    return (
+      this.misplaced.get(index)?.has(c.line) &&
+      c.path === original.path &&
+      c.title === original.title &&
+      c.trigger === original.trigger &&
+      c.consequence === original.consequence
+    )
+  }
+
   readonly layer = ReportingTools.toLayer({
     reportFinding: (raw) =>
       Effect.sync(() => {
         const c = boundCandidate(raw)
-        if (this.candidates.some((prior) => isDeepStrictEqual(prior, c))) {
-          return 'Already recorded.'
+        const repeated = this.candidates.some((prior) => isDeepStrictEqual(prior, c))
+        if (!repeated) {
+          this.candidates.push(c)
         }
-        this.candidates.push(c)
         const problem = reportProblem(this.files, normalize(c.path), c)
         if (problem) {
+          if (!repeated && problem.anchors) {
+            this.misplaced.set(this.candidates.length - 1, problem.anchors)
+          }
           return `Not queued. Report again with ${problem.hint} if the evidence supports it.`
+        }
+        if (repeated) {
+          return 'Already recorded.'
         }
         this.recorded++
         return 'Recorded for verification. Check for independent failures before finishing.'
@@ -118,6 +141,10 @@ const revisionOf = (value: string | undefined): Revision | undefined =>
       ? 'base'
       : undefined
 
+type VisibleRange = { path: string; from: number; to: number }
+type RangeLookup = { path: string; start: number; end?: number | undefined }
+type Lookup = RangeLookup | { glob: string; literal?: string }
+
 /**
  * Per-conversation tool state: an absolute ceiling on the run's tool calls (never above the hard
  * budget), calls refused at that ceiling, and results already returned in this conversation.
@@ -125,20 +152,24 @@ const revisionOf = (value: string | undefined): Revision | undefined =>
 export interface ToolScope {
   ceiling: number
   refused: number
-  /** Calls whose full result is still in the conversation; cleared when history is compacted. */
-  seen: Set<string>
+  /** Calls still in this conversation. Complete reads also record the rows shown.
+   * Cleared on compaction or rollback, unlike the progress counter. */
+  seen: Map<string, (VisibleRange & { tool: string; rev: Revision }) | undefined>
   /** Rows seen in this conversation, even after history compaction. */
   evidence: Map<string, Set<number>>
   /** Calls that returned new, readable evidence. */
   fresh: number
-  /** Calls that repeated an earlier one whose result is still above. */
-  repeats: number
   /** Calls whose target could not be read: excluded, missing or failed. */
   unavailable: number
   /** Compact descriptions of calls that returned code, oldest first, bounded. */
   reads: Array<string>
-  /** Head lines this conversation was actually shown, by path. Evidence for a verified fix. */
-  shown: Array<{ path: string; from: number; to: number }>
+  /** Local tool results for the current verifier, not proof of delivery yet.
+   * Only a head read can also establish the source of a fix. */
+  outputs: Array<{
+    tool: string
+    result: string
+    head?: VisibleRange
+  }>
 }
 
 /** Longest list of earlier reads kept for a later conversation. */
@@ -148,14 +179,39 @@ const MAX_SHOWN = 64
 export const makeToolScope = (ceiling: number): ToolScope => ({
   ceiling,
   refused: 0,
-  seen: new Set(),
+  seen: new Map(),
   evidence: new Map(),
   fresh: 0,
-  repeats: 0,
   unavailable: 0,
   reads: [],
-  shown: [],
+  outputs: [],
 })
+
+/** A complete diff reaches the last row, so any later starting row within
+ * that result is covered. For source reads require an explicit end. */
+function alreadyShown(
+  scope: ToolScope,
+  tool: string,
+  rev: Revision | undefined,
+  args: RangeLookup,
+) {
+  const end = tool === 'getDiff' ? args.start : args.end
+  if (end === undefined || end < args.start) {
+    return false
+  }
+  for (const prior of scope.seen.values()) {
+    if (
+      prior?.tool === tool &&
+      prior.rev === rev &&
+      prior.path === args.path &&
+      prior.from <= args.start &&
+      end <= prior.to
+    ) {
+      return true
+    }
+  }
+  return false
+}
 
 /** Reader answers that carry no evidence: the target is excluded, missing or unreadable. */
 const UNAVAILABLE = /^(Not available:|Not found:|Tool failed:|Invalid )/
@@ -167,39 +223,40 @@ export const reviewToolsLayer = (
   phase: 'investigating' | 'verifying',
   scope: ToolScope = makeToolScope(run.budget.maxToolCalls),
 ) => {
-  const guard = <A extends { path?: string }>(
+  const guard = (
     tool: string,
-    params: A,
+    args: Lookup,
     message: string,
     rev: Revision | undefined,
     body: (observe: ReadObserver) => Effect.Effect<string, unknown>,
-    args: unknown = params,
     describe = message,
   ) =>
     Effect.gen(function* () {
-      // An identical call whose full result is still above costs a request's worth of context
-      // again for nothing; point back to it instead of charging the tool budget.
-      const key = `${tool}\0${JSON.stringify(args)}`
-      if (scope.seen.has(key)) {
-        scope.repeats++
-        return 'Same call as earlier in this conversation; its full result is above. Use it instead of repeating the call.'
+      const callKey = JSON.stringify([tool, rev, args])
+      if (scope.seen.has(callKey)) {
+        return 'Same call as earlier in this conversation. Use its result above.'
+      }
+      if ('path' in args && alreadyShown(scope, tool, rev, args)) {
+        return `These rows are in the earlier ${tool} result above.`
       }
       if (run.toolCalls >= Math.min(scope.ceiling, run.budget.maxToolCalls)) {
         scope.refused++
         return 'Tool budget exhausted. Do not call more tools; give your final answer now.'
       }
       run.toolCalls++
-      scope.seen.add(key)
+      scope.seen.set(callKey, undefined)
       run.progress({
         phase,
         message,
         tool,
-        ...(params.path ? { path: reader.normalize(params.path) } : null),
+        ...('path' in args && args.path ? { path: args.path } : null),
       })
       // A different query or range is not necessarily new evidence. Distinguish
       // search snippets from full lines, and never infer fix evidence from either
       // a search or a base-side read.
       let fresh = false
+      let read: VisibleRange | undefined
+      let incomplete = false
       const rows: ReadObserver['rows'] = (path, from, to) => {
         const key = `${tool}:${rev}:${path}`
         const seen = scope.evidence.get(key) ?? new Set<number>()
@@ -209,14 +266,14 @@ export const reviewToolsLayer = (
         }
         scope.evidence.set(key, seen)
         fresh ||= seen.size > before
-        if (tool === 'readFile' && rev === 'head' && scope.shown.length < MAX_SHOWN) {
-          scope.shown.push({ path, from, to })
+        if (tool === 'readFile' || tool === 'getDiff') {
+          read = { path, from, to }
         }
       }
       const out = yield* body({
         rows,
         incomplete: () => {
-          scope.unavailable++
+          incomplete = true
         },
       }).pipe(
         Effect.catch((error) =>
@@ -225,9 +282,20 @@ export const reviewToolsLayer = (
           ),
         ),
       )
-      if (UNAVAILABLE.test(out)) {
+      if (run.stage === 'verification' && scope.outputs.length < MAX_SHOWN) {
+        scope.outputs.push({
+          tool,
+          result: out,
+          ...(tool === 'readFile' && read && rev === 'head' ? { head: read } : null),
+        })
+      }
+      const failed = UNAVAILABLE.test(out)
+      if (failed || incomplete) {
         scope.unavailable++
-      } else if (fresh) {
+      } else if (read && rev) {
+        scope.seen.set(callKey, { ...read, tool, rev })
+      }
+      if (!failed && fresh) {
         scope.fresh++
         if (scope.reads.length < MAX_READ_LOG) {
           scope.reads.push(describe)
@@ -239,54 +307,57 @@ export const reviewToolsLayer = (
   return ReviewTools.toLayer({
     readFile: (p) => {
       const rev = revisionOf(p.revision)
+      const path = reader.normalize(p.path)
+      const start = Math.max(1, p.startLine ?? 1)
+      const end = p.endLine
       const range =
-        p.startLine !== undefined || p.endLine !== undefined
-          ? `:${p.startLine ?? 1}${p.endLine !== undefined ? `-${p.endLine}` : ''}`
+        p.startLine !== undefined || end !== undefined
+          ? `:${start}${end !== undefined ? `-${end}` : ''}`
           : ''
       return guard(
         'readFile',
-        p,
-        `Read ${reader.normalize(p.path)}`,
+        { path, start, end },
+        `Read ${path}`,
         rev,
         (observe) =>
           rev
-            ? reader.readFile(rev, p.path, p.startLine, p.endLine, observe)
+            ? reader.readFile(rev, p.path, start, end, observe)
             : Effect.succeed('Invalid revision; use head or base.'),
-        p,
-        `read ${reader.normalize(p.path)}${range}${rev === 'base' ? '@base' : ''}`,
+        `read ${path}${range}${rev === 'base' ? '@base' : ''}`,
       )
     },
     searchCode: (p) => {
       const rev = revisionOf(p.revision)
       return guard(
         'searchCode',
-        {},
+        { literal: p.literal, glob: p.glob ?? '' },
         `Search for ${JSON.stringify(p.literal.slice(0, 60))}`,
         rev,
         (observe) =>
           rev
             ? reader.search(p.literal, p.glob, rev, observe)
             : Effect.succeed('Invalid revision; use head or base.'),
-        p,
       )
     },
     findFiles: (p) => {
       const rev = revisionOf(p.revision)
       return guard(
         'findFiles',
-        {},
+        { glob: p.glob },
         `Find files ${p.glob.slice(0, 80)}`,
         rev,
         (observe) =>
           rev
             ? reader.findFiles(p.glob, rev, observe)
             : Effect.succeed('Invalid revision; use head or base.'),
-        p,
       )
     },
-    getDiff: (p) =>
-      guard('getDiff', p, `Diff ${reader.normalize(p.path)}`, 'head', (observe) =>
-        Effect.succeed(reader.getDiff(p.path, p.fromRow, observe)),
-      ),
+    getDiff: (p) => {
+      const path = reader.normalize(p.path)
+      const fromRow = Math.max(1, p.fromRow ?? 1)
+      return guard('getDiff', { path, start: fromRow }, `Diff ${path}`, 'head', (observe) =>
+        Effect.succeed(reader.getDiff(p.path, fromRow, observe)),
+      )
+    },
   })
 }

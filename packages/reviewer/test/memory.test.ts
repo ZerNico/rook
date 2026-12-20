@@ -25,6 +25,8 @@ async function pair(
     recheck?: { status: string; line: number; quote: string; reason: string; path?: string }
     /** Read the file with a tool before answering the recheck. */
     readFirst?: boolean
+    /** The provider rejects a turn before it can consume the readFile output. */
+    refuseRead?: 'once' | 'reread'
     repeat?: boolean
   } = {},
 ) {
@@ -73,7 +75,23 @@ async function pair(
     if (system.includes('You recheck one finding')) {
       const tools = req.messages.filter((m) => m.role === 'assistant' && m.tool_calls).length
       rechecks.push(req.messages.map(textOf).join('\n'))
-      if (!req.response_format && options.readFirst && tools === 0) {
+      if (
+        options.refuseRead &&
+        rechecks.length === 2 &&
+        req.messages.some((m) => m.role === 'tool' && textOf(m).includes(updated))
+      ) {
+        return {
+          status: 400,
+          body: {
+            error: { code: 'context_length_exceeded', message: 'Maximum context length exceeded' },
+          },
+        }
+      }
+      if (
+        !req.response_format &&
+        options.readFirst &&
+        (tools === 0 || (options.refuseRead === 'reread' && tools === 1))
+      ) {
         return { toolCalls: [{ name: 'readFile', arguments: { path: 'src/store.ts' } }] }
       }
       return {
@@ -290,6 +308,48 @@ describe('review memory', () => {
     expect(rechecks.at(-1)).toContain(fixed)
     expect(value.diagnostics?.stages.verification.toolCalls).toBeGreaterThanOrEqual(1)
   })
+  it.each(['once', 'reread'] as const)(
+    'only proves a fix with a read that survived a context retry: %s',
+    async (refuseRead) => {
+      const { run, rechecks } = await pair(
+        { 'src/store.ts': `${updated}\n${'// padding\n'.repeat(30)}` },
+        {
+          issue: true,
+          readFirst: true,
+          refuseRead,
+          recheck: {
+            status: 'addressed',
+            line: 1,
+            quote: updated,
+            reason: 'Falls back to a name.',
+          },
+        },
+      )
+      const proofs: Array<AddressedProofs> = []
+      const { value } = await run({ onProofs: (p) => proofs.push(p) })
+      expect(rechecks.at(-1)).toContain('output omitted')
+      // The change itself supplies a verbatim quote, but it does not prove a tool read.
+      expect(value.followUp?.findings).toMatchObject([{ status: 'addressed' }])
+      expect(proofs).toHaveLength(refuseRead === 'reread' ? 1 : 0)
+    },
+  )
+
+  it('does not use a clipped line as a proof even if the full quote was in the patch', async () => {
+    const line = `${updated} // ${'x'.repeat(460)}`
+    const { run } = await pair(
+      { 'src/store.ts': line + '\n' },
+      {
+        issue: true,
+        readFirst: true,
+        recheck: { status: 'addressed', line: 1, quote: line, reason: 'Falls back to a name.' },
+      },
+    )
+    const proofs: Array<AddressedProofs> = []
+    const { value } = await run({ onProofs: (p) => proofs.push(p) })
+    expect(value.followUp?.findings).toMatchObject([{ status: 'addressed' }])
+    expect(proofs).toEqual([])
+  })
+
   it('proves a fix only when the recheck read the cited line itself', async () => {
     const fixed = 'export const getName = () => lookup() ?? fallbackName'
     const file = [

@@ -1,3 +1,4 @@
+import { earlierConcern, hasSeparateScenario, proposalGroups } from '@rook/core'
 import type {
   Phase,
   Publication,
@@ -547,6 +548,8 @@ export function testPublication(review: Review): Publication | undefined {
   if (!r.complete) {
     status =
       '> **Incomplete review.** Rook did not finish, so this is **not** a clean result and no inline comments were posted.'
+  } else if (total === 0 && r.followUp?.findings.some(earlierConcern)) {
+    status = '**No new findings.** Earlier concerns still need review.'
   } else if (total === 0) {
     status =
       r.skipped.length > 0
@@ -563,10 +566,9 @@ export function testPublication(review: Review): Publication | undefined {
     )
   }
   const coverage = r.skipped.map((x) => `- \`${x.path}\` — ${x.reason}`)
-  if (r.rejected.length > 0) {
-    coverage.push(
-      `- ${r.rejected.length} possible issue${r.rejected.length === 1 ? ' was' : 's were'} set aside during verification`,
-    )
+  const { setAside } = proposalGroups(r)
+  if (setAside.length > 0) {
+    coverage.push(`- ${setAside.length} proposal${setAside.length === 1 ? '' : 's'} set aside`)
   }
   if (coverage.length > 0) {
     parts.push(`<details>\n<summary>Coverage</summary>\n\n${coverage.join('\n')}\n\n</details>`)
@@ -583,7 +585,7 @@ export function testPublication(review: Review): Publication | undefined {
           body: [
             `**${f.severity[0]?.toUpperCase()}${f.severity.slice(1)}** — ${f.title}`,
             f.explanation,
-            f.failureScenario,
+            hasSeparateScenario(f) ? f.failureScenario : '',
             f.suggestion
               ? `<details>\n<summary>Suggested fix (not applied)</summary>\n\n\`\`\`\n${f.suggestion}\n\`\`\`\n\n</details>`
               : '',

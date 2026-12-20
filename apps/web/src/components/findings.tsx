@@ -1,8 +1,7 @@
-import { verificationPending } from '@rook/core'
+import { earlierConcern, groupWalkthrough, proposalGroups, verificationPending } from '@rook/core'
 import { useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { groupWalkthrough } from '@rook/core'
 import type { Finding, Review, ReviewResult, Severity } from '@rook/core'
 import {
   ChevronRightIcon,
@@ -23,7 +22,6 @@ import { Markdown, renderInline } from '../lib/markdown'
 import type { DiffFile } from '../lib/diff'
 import { coverageModel } from '../lib/coverage'
 import { diagnosticsModel, stopHeadline } from '../lib/diagnostics'
-import { followUpModel } from '../lib/follow-up'
 import { findingKey, isActive, sortFindings } from '../lib/review'
 import { formatCount, formatDuration, plural } from '../lib/format'
 import { cn } from '../lib/utils'
@@ -214,9 +212,9 @@ export function FindingsPanel({
     const earlier = whole ? 0 : (review.series?.priorFindings ?? 0)
     // Concerns from the previous review that this one did not confirm as fixed. Nothing new is
     // not the same as nothing left.
-    const carried = followUpModel(result)?.unresolved ?? 0
+    const carried = result.followUp?.findings.some(earlierConcern)
     // A pass-only view of a continuation can't vouch for the series, even before it has loaded.
-    const passOnly = earlier > 0 || carried > 0 || scope === 'pass'
+    const passOnly = earlier > 0 || carried || scope === 'pass'
     body = (
       <StateHeading
         icon={
@@ -227,15 +225,15 @@ export function FindingsPanel({
           )
         }
         title={
-          carried > 0
+          carried
             ? 'No new issues, earlier findings need a look'
             : passOnly
               ? 'No new issues in this pass'
               : 'No issues found'
         }
         sub={
-          carried > 0
-            ? `${plural(carried, 'earlier finding')} from the previous review ${carried === 1 ? 'needs' : 'need'} a look. Rook didn’t confirm ${carried === 1 ? 'it was' : 'they were'} fixed. See the follow-up above.`
+          carried
+            ? 'See the follow-up above for details.'
             : earlier > 0
               ? `Earlier passes in this series reported ${plural(earlier, 'finding')}. Open a previous pass to see ${earlier === 1 ? 'it' : 'them'}.`
               : passOnly
@@ -489,6 +487,7 @@ function ReviewDetails({
   passOnly?: boolean
   whole?: boolean
 }) {
+  const { pending, setAside } = proposalGroups(result)
   return (
     <section aria-label="Review details" className="mt-9 min-w-0 border-t border-border pt-6">
       <h3 className="mb-3 text-sm font-semibold">
@@ -557,19 +556,9 @@ function ReviewDetails({
           <CoverageSection result={result} passOnly={whole} />
           <ChangeMapSection result={result} />
           <DiagnosticsSection result={result} />
-          {result.rejected.length > 0 && (
-            <DetailSection title="Set aside" count={result.rejected.length}>
-              <ul className="m-0 list-none space-y-2 p-0">
-                {result.rejected.map((r) => (
-                  <li key={r.title} className="text-[0.88rem] leading-snug">
-                    {r.title}
-                    <p className="mt-0.5 text-muted-foreground">{r.reason}</p>
-                  </li>
-                ))}
-              </ul>
-            </DetailSection>
-          )}
-          {(result.skipped.length > 0 || !result.complete) && (
+          <Proposals title="Verification pending" items={pending} />
+          <Proposals title="Set aside" items={setAside} />
+          {(result.skipped.length > 0 || (!result.complete && !verificationPending(result))) && (
             <DetailSection title="Skipped coverage" count={result.skipped.length}>
               {result.skipped.length ? (
                 <ul className="m-0 list-none space-y-1.5 p-0">
@@ -639,6 +628,24 @@ function ReviewDetails({
         </TabsContent>
       </Tabs>
     </section>
+  )
+}
+
+function Proposals({ title, items }: { title: string; items: ReviewResult['rejected'] }) {
+  if (!items.length) {
+    return null
+  }
+  return (
+    <DetailSection title={title} count={items.length}>
+      <ul className="m-0 list-none space-y-2 p-0">
+        {items.map((r, index) => (
+          <li key={index} className="text-[0.88rem] leading-snug [overflow-wrap:anywhere]">
+            {r.title}
+            <p className="mt-0.5 text-muted-foreground">{r.reason}</p>
+          </li>
+        ))}
+      </ul>
+    </DetailSection>
   )
 }
 

@@ -23,6 +23,12 @@ export type {
 } from './code-host'
 export * from './model-limits'
 export * from './coverage-gap'
+export {
+  earlierConcern,
+  hasSeparateScenario,
+  proposalGroups,
+  withoutCoverageWarning,
+} from './review-output'
 export * from './suggestion'
 export * from './github-app'
 export { groupWalkthrough, type ChangeGroup } from './walkthrough'

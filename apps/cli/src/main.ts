@@ -170,7 +170,12 @@ export const main = async (argv: Array<string>, signal: AbortSignal): Promise<nu
     write(
       format === 'json'
         ? JSON.stringify(result, null, 2)
-        : renderMarkdown(result, { base: values.base, head, model: model.model }),
+        : renderMarkdown(result, {
+            base: values.base,
+            head,
+            model: model.model,
+            comparing: Boolean(previous?.length),
+          }),
     )
     return result.complete ? 0 : 2
   }

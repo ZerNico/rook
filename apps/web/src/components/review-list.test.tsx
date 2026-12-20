@@ -195,6 +195,25 @@ describe('ReviewList', () => {
     expect(updated.getAttribute('datetime')).toBe('2026-12-13T09:02:05.000Z')
   })
 
+  it('keeps a still-present earlier finding in the attention list even without a new report', () => {
+    const r = makeReview({
+      phase: 'completed',
+      result: {
+        ...reviews[2].result!,
+        followUp: {
+          previousId: 'prior',
+          head: 'b'.repeat(40),
+          changedFiles: 1,
+          impactedFiles: 0,
+          reusedFiles: 0,
+          findings: [{ path: 'x.ts', line: 2, title: 'Still broken', status: 'still-present' }],
+        },
+      },
+    })
+    expect(rowStatus(r)).toBe('Earlier finding still present')
+    expect(needsAttention(r)).toBe(true)
+  })
+
   it('counts a live run by its elapsed time, not its last update', () => {
     mount({ reviews: reviews.slice(0, 1) })
     // Created 10:00:00, now 10:05:00.

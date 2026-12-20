@@ -114,12 +114,6 @@ export function reportProblem(files: ReadonlyArray<FileDiff>, path: string, c: C
       hint: 'a file in the supplied diff',
     }
   }
-  if (!Number.isInteger(c.line) || !file.added.has(c.line)) {
-    return {
-      reason: `it points at ${path}:${c.line}, which is not an added line in the diff`,
-      hint: 'the head line number of a relevant + line',
-    }
-  }
   if (!c.title.trim() || !c.trigger.trim() || !c.consequence.trim() || !c.explanation.trim()) {
     return {
       reason: 'it is missing a title, trigger, consequence or explanation',
@@ -130,6 +124,17 @@ export function reportProblem(files: ReadonlyArray<FileDiff>, path: string, c: C
     return {
       reason: 'none of its evidence has a file location',
       hint: 'evidence starting with path:line',
+    }
+  }
+  if (!Number.isInteger(c.line) || !file.added.has(c.line)) {
+    // Only an otherwise usable report on visible context can be repaired.
+    const context =
+      file.added.size > 0 &&
+      file.hunks.some((h) => h.lines.some((l) => l.kind === 'context' && l.newLine === c.line))
+    return {
+      reason: `it points at ${path}:${c.line}, which is not an added line in the diff`,
+      hint: 'the head line number of a relevant + line',
+      anchors: context ? file.added : undefined,
     }
   }
   return undefined

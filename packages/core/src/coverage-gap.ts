@@ -2,6 +2,7 @@
 // server, the publisher and the web preview share this rule so they never disagree.
 import { hasCompleteCoverage } from './model-limits'
 import type { ReviewCoverage } from './model-limits'
+import { notVerified } from './review-output'
 
 /**
  * Share of the changed lines an unfinished automatic review must have checked to be posted with
@@ -80,8 +81,7 @@ export function publishableGap(result: GapSource): CoverageGap | undefined {
   if (files.reduce((n, f) => n + f.lines, 0) !== c.changedLines - c.reviewedLines) {
     return undefined
   }
-  const unverified =
-    c.unverified ?? result.rejected.filter((r) => r.reason.startsWith('Not verified')).length
+  const unverified = c.unverified ?? result.rejected.filter(notVerified).length
   // A note with nothing to name would only say the review is partial.
   if (files.length === 0 && unverified === 0) {
     return undefined

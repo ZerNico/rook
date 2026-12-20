@@ -250,6 +250,12 @@ describe('summaryOf', () => {
     ).toBe('Prose.')
   })
 
+  it('shows an identical part summary once without merging different conditions', () => {
+    expect(
+      prose(undefined, [' Check retries. ', 'Check retries.', 'Check retries on timeout.'], []),
+    ).toBe('Check retries.\n\nCheck retries on timeout.')
+  })
+
   it('merges notes from the synthesis and every part into grouped release notes', () => {
     const summary = summaryOf({
       synthesis: {
@@ -300,6 +306,14 @@ describe('summaryOf', () => {
 })
 
 describe('followUpSummary', () => {
+  it('never labels a missing summary or a coverage warning as an updated area', () => {
+    expect(followUpSummary('', 'Retains lookup.')).toBe(
+      'Also in this pull request: Retains lookup.',
+    )
+    const warning = 'This review is incomplete. 1 possible issue could not be verified.'
+    expect(followUpSummary(warning, '')).toBe(warning)
+  })
+
   it('puts the label on its own line before a list and inline before prose', () => {
     const list = '* **New Features**\n  * Adds export.\n\nThis review is incomplete. n'
     expect(followUpSummary(list, 'Earlier text.')).toBe(

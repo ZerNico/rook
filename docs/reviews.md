@@ -16,6 +16,8 @@ Use `/` to search the inbox, `J` and `K` to move between reviews, and `Z` for fo
 
 A **partial review** has gaps in coverage. **Verification pending** means Rook checked the changes but still has possible issues to verify. Both can have confirmed findings. Compare the file and changed-line counts with the list of skipped paths. The diff may include changes Rook captured but didn't finish checking.
 
+In **Review details → Diagnostics**, **Verification pending** lists checks that did not finish. **Set aside** lists proposals that Rook won't retry, such as duplicate reports and issues it ruled out. Neither list is a set of confirmed findings.
+
 Open **Usage by stage** in the review details to see requests, tool calls, tokens and why work stopped. The [CLI](../apps/cli/README.md) shows the same breakdown. Older reviews may show only a total. A token subtotal is a minimum when the provider omits usage for some requests.
 
 Check which limit ran out before increasing it. A larger context window can fit more code into one request, but it doesn't buy more requests. See [review limits](configuration.md#review-limits) and [how large reviews work](large-reviews.md).

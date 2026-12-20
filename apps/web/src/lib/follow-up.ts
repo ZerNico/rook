@@ -1,3 +1,4 @@
+import { earlierConcern } from '@rook/core'
 import type { ReviewResult, ThreadOutcome } from '@rook/core'
 import { formatCount } from './format'
 
@@ -33,16 +34,6 @@ export const LIFECYCLE_HELP: Record<LifecycleStatus, string> = {
     'Rook couldn’t tell whether this was fixed. Check it yourself, then resolve the thread on GitHub.',
 }
 
-/**
- * Earlier concerns this review did not confirm as resolved. These keep the review from reading as
- * clean even when it reports nothing new.
- */
-const UNRESOLVED: ReadonlySet<LifecycleStatus> = new Set([
-  'still-present',
-  'unconfirmed',
-  'outdated',
-])
-
 export interface FollowUpGroup {
   status: LifecycleStatus
   label: string
@@ -74,7 +65,7 @@ export function followUpModel(result: Pick<ReviewResult, 'followUp'> | undefined
       ? [{ status, label: LIFECYCLE_LABEL[status], help: LIFECYCLE_HELP[status], items }]
       : []
   })
-  const unresolved = f.findings.filter((x) => UNRESOLVED.has(x.status)).length
+  const unresolved = f.findings.filter(earlierConcern).length
   return {
     previousId: f.previousId,
     head: f.head,

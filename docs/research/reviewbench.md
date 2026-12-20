@@ -137,6 +137,34 @@ We replayed seven claims twice each in fresh conversations, randomizing the orde
 
 The preset gate was at most one negative confirmation, at least five positive confirmations and no supported case missed twice. The revised verifier passed using 263,146 tokens in 34 requests, below the 500,000 token ceiling. No replies were cut. There was no matched old-verifier replay, so this is a targeted regression check, not an estimate of general precision or the effect size of the prompt change.
 
+## Keeping a change together
+
+On December 20, 2026 we compared the reviewer in 0.11.0 with a simpler version. The latter keeps supporting files with the implementation when the change fits. It asks the investigator to follow behavior rather than go through a checklist for every function, batch independent reads and check what ships when a new runtime file is introduced. It asks the verifier to decide from the supplied source when possible. Those changes were tested together, not individually.
+
+Each review used the CLI with one investigator, Opus 5.5, a 1M context window and up to 128k output tokens. The local comparison supplied the pinned Git history and diff, not hosted PR descriptions or comments. All six reviews finished with full coverage and no cut replies. Tokens include cached input. The table counts distinct, manually supported findings, not reference recall.
+
+| Pinned change | Tokens, 0.11.0 → trial | Requests | Distinct findings |
+| --- | ---: | ---: | ---: |
+| [gh-copilot-review #9](https://github.com/k1LoW/gh-copilot-review/compare/5f3765a9ef25d9c5a57699418bed105d9ac54691...f98281938e63acd1d2df9b89d6af98dcf58c9fa8), 54 lines | 44,640 → 47,637 | 7 → 8 | 2 → 2 |
+| [node-postgres #3650](https://github.com/brianc/node-postgres/compare/c6028a875f953eff9e8e403622b0aac127d1b4a6...b922f0ddfa3914cc7b05387cd12fc606bc658dc4), 568 lines | 302,398 → 91,138 | 22 → 7 | 1 → 2 |
+| [jadx-collaboration #3](https://github.com/ardevd/jadx-collaboration/compare/a9627c7cd6695e2389a68033c3985a0809f2978e...853179dcb73aed6afab52d11324ea3ff3eac8b8a), 93 lines | 136,596 → 64,784 | 11 → 5 | 2 → 1 |
+
+**Known examples.** We reused two earlier runs. Both Go reviews flagged pagination and the timestamp comparison. Both assume the API login is recognized, which the actual bot login on that PR did not satisfy. In node-postgres the original groups each reported the same timeout. The trial reported it once and also found the missing runtime file in the npm package. We knew about the packaging bug before writing the new prompt. This is a regression example, not independent evidence of better discovery.
+
+**Fresh example.** We selected the Kotlin change from the public test catalog without opening its labels. We randomized the build order, froze the outputs and assessed shuffled comments against source before opening the labels and mapping. Both found that two operations could overlap. Only 0.11.0 reported that one operation could overwrite intervening UI edits. The trial also proposed a background read concern on an unchanged line. It was set aside, not verified or counted. These comparisons predate the final reporting instructions, correction path, narrow-window sizing and repeated-read changes. We did not rerun the full comparison after those edits.
+
+The four new runs used 340,155 tokens. The two known cases had trial caps of 125,000 and 375,000 respectively. Each fresh run had a cap of 175,000. The spending guard reduced some per-request output allowances. No run exhausted its cap. With one attempt per build and different findings, this shows lower total token use on these examples, not a general quality or billing result. The four reserved medium cases remain untouched.
+
+### Following up on a misplaced report
+
+In a separate diagnostic, we reconstructed the Kotlin claim about reading editable project data from a background thread. We supplied a scripted first reply with the recorded title and unchanged line 550 in `Plugin.kt`, reconstructed evidence and a valid finish. The original complete proposal was not saved. This was not a new discovery run.
+
+Opus 5.5 used one reporting request to select added line 44, where the click starts a worker thread. An independent verifier read the code and corrected the trigger to edits made after the worker takes its snapshot. The final UI update replaces the lists and loses those edits. The correction used 8,711 tokens and verification used 36,251, for 44,962 live tokens under a 65,000 token ceiling. That result does not change the earlier comparison. It demonstrates one recoverable case, not the general success rate of correcting reports.
+
+### Offline checks after the trial
+
+Scripted providers exercised missing evidence, reopened files, correction limits and publication without contacting a model or GitHub. In seven synthetic read sequences we also measured the combined size of the serialized model requests. The four sequences with redundant reads sent 18% to 33% fewer bytes. The three controls, including overlapping reads that exposed new lines, were unchanged. Request counts, line coverage and finding counts stayed the same in each pair. These are deliberately constructed examples, not estimates of typical token or billing savings.
+
 ## Reproducing the input selection
 
 From the repository root, download the two input catalogs outside the checkout. `check` checks their exact digests, reproduces the selection and prints only case IDs and sizes. It never calls a model.
