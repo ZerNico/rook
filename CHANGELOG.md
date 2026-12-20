@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/ZerNico/rook/compare/v0.11.0...v0.12.0) (2026-12-20)
+
+
+### Features
+
+* simplify investigation and make review output more trustworthy ([#16](https://github.com/ZerNico/rook/issues/16)) ([94879b3](https://github.com/ZerNico/rook/commit/94879b3da2de080093128683dd08d90f2e8b74e5))
+
 ## [0.11.0](https://github.com/ZerNico/rook/compare/v0.10.0...v0.11.0) (2026-12-20)
 
 
