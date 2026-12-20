@@ -1,3 +1,4 @@
+import { verificationPending } from '@rook/core'
 import { Fragment, useEffect, useMemo, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { Review } from '@rook/core'
@@ -116,8 +117,14 @@ export function rowStatus(r: Review): string {
       return total === 0 ? 'No findings' : `${total} ${total === 1 ? 'finding' : 'findings'}`
     }
     case 'incomplete': {
+      if (r.series?.nextId) {
+        return 'Continued'
+      }
+      if (verificationPending(r.result)) {
+        return 'Verification pending'
+      }
       if (r.series) {
-        return r.series.nextId ? 'Continued' : 'Incomplete'
+        return 'Incomplete'
       }
       const s = r.result?.skipped.length
       return s ? `Incomplete · ${s} skipped` : 'Incomplete'

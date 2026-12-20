@@ -232,6 +232,62 @@ export const mergeBase = (cwd: string, a: string, b: string) =>
     Effect.mapError(() => new GitError('The base and head revisions have no merge base')),
   )
 
+/** Untrusted hints from the pinned PR range only. With -z a path cannot
+ * contain the empty field separating commits. Disable rename detection so
+ * both names must be eligible. Never use partial output for the scope test. */
+export const commitMessages = (
+  cwd: string,
+  base: string,
+  head: string,
+  allowed: ReadonlySet<string>,
+) =>
+  git(
+    cwd,
+    [
+      'log',
+      '--no-merges',
+      '--no-notes',
+      '--no-show-signature',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      '--format=%x00msg:%B',
+      '-8',
+      `${base}..${head}`,
+      '--',
+    ],
+    { maxBytes: 64 * 1024 },
+  ).pipe(
+    Effect.map((out) => {
+      const messages: Array<string> = []
+      if (out.truncated || !out.stdout.length) {
+        return messages
+      }
+      const raw = text(out)
+      if (!raw.startsWith('\0msg:') || !raw.endsWith('\0') || raw.includes('�')) {
+        return messages
+      }
+      for (const record of raw.slice(1, -1).split('\0\0')) {
+        const boundary = record.indexOf('\0\n')
+        if (!record.startsWith('msg:') || boundary < 4) {
+          continue
+        }
+        if (
+          record
+            .slice(boundary + 2)
+            .split('\0')
+            .every((path) => allowed.has(path))
+        ) {
+          messages.push(record.slice(4, boundary))
+        }
+      }
+      return messages
+    }),
+    Effect.catch(() => Effect.succeed([] as Array<string>)),
+  )
+
 export interface TreeEntry {
   mode: string
   type: string

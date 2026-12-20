@@ -60,6 +60,13 @@ export const LIMIT_FIELDS: ReadonlyArray<LimitField> = [
     help: 'Input and output tokens across all requests in one pass.',
     adaptive: true,
   },
+  {
+    key: 'investigators',
+    label: 'Investigators per group',
+    unit: 'investigators',
+    help: 'A second read checks for missed failures. It can cost more but stays within your limits.',
+    adaptive: false,
+  },
 ]
 
 export function limitRange(key: LimitKey): readonly [number, number] {

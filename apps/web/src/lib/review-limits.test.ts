@@ -19,6 +19,7 @@ const settings = (over: Partial<ReviewSettings> = {}): ReviewSettings => ({
   maxFindings: { value: 10, source: 'default' },
   maxFiles: { value: 200, source: 'default' },
   maxTokens: { value: 400_000, source: 'default' },
+  investigators: { value: 1, source: 'default' },
   ...over,
 })
 
@@ -33,6 +34,7 @@ describe('envName', () => {
       'ROOK_REVIEW_MAX_FINDINGS',
       'ROOK_REVIEW_MAX_FILES',
       'ROOK_REVIEW_MAX_TOKENS',
+      'ROOK_REVIEW_INVESTIGATORS',
     ])
   })
 })

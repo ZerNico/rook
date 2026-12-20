@@ -1,3 +1,4 @@
+import { reporting } from '../../../evals/scripted-provider'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Progress } from '@rook/core'
 import { cases } from '../../../evals/cases'
@@ -213,20 +214,23 @@ describe('review', () => {
   })
 
   it('retries one malformed result, then fails visibly', async () => {
-    const ok = await setup(
-      planned({
-        rawFinals: [
-          '{"summary": 1}',
-          JSON.stringify({ summary: 'ok', walkthrough: [], candidates: [] }),
-        ],
-      }),
-    )
+    let first = true
+    const ok = await setup((req) => {
+      if (!reporting(req)) {
+        return { content: 'done' }
+      }
+      if (first) {
+        first = false
+        return { content: 'wrong format' }
+      }
+      return { review: { summary: 'ok', walkthrough: [] } }
+    })
     const result = await runEffect(review(ok.input))
     expect(result.summary).toBe('ok')
     expect(result.usage.toolCalls).toBe(0)
 
     const bad = await setup(planned({ rawFinals: ['not json at all'] }))
-    await expect(runEffect(review(bad.input))).rejects.toThrow(/did not return a valid review/)
+    await expect(runEffect(review(bad.input))).rejects.toThrow(/did not call finishReview/)
   })
 
   it('reports unknown usage as null', async () => {
@@ -273,22 +277,113 @@ describe('review', () => {
 
   it('stops tools at the investigation share of the tool budget and marks the review incomplete', async () => {
     const turns = Array.from({ length: 50 }, (_, i) => [
-      { name: 'findFiles', arguments: { glob: `src/**/*${i}.ts` } },
+      { name: 'readFile', arguments: { path: 'src/users.ts', startLine: i + 1, endLine: i + 1 } },
     ])
-    const { input } = await setup(planned({ turns }))
+    const { input } = await setup(
+      planned({
+        turns,
+        final: { summary: 'Not finished', walkthrough: [], files: [{ id: 1, status: 'open' }] },
+      }),
+    )
     const result = await runEffect(
       reviewWith(input, { budget: { maxToolCalls: 10 }, maxInvestigationTurns: 20 }),
     )
-    // Investigation plans with 65% of the tool calls. While every round finds new code it may
-    // continue into released headroom, but never into the reserve of two expected candidates
-    // (3 of 10 tool calls).
+    // A small pass leaves a third of the calls for verification.
     expect(result.usage.toolCalls).toBe(7)
     expect(result.complete).toBe(false)
-    expect(result.summary).toMatch(
-      /This review is incomplete\. The review stopped early because the tool call limit was reached/,
-    )
-    expect(result.diagnostics?.stops).toEqual([{ stage: 'investigation', code: 'tools' }])
+    expect(result.summary).toMatch(/This review is incomplete/)
+    expect(result.diagnostics?.stops).toContainEqual({ stage: 'investigation', code: 'tools' })
   })
+
+  it.each([
+    'subset',
+    'past-end',
+    'empty-search',
+    'empty-glob',
+    'same-diff',
+    'same-search',
+    'same-list',
+    'revisions',
+    'expanding',
+  ] as const)('counts new evidence rather than new arguments: %s', async (kind) => {
+    const turns = Array.from({ length: 8 }, (_, i) => {
+      switch (kind) {
+        case 'empty-search':
+          return [{ name: 'searchCode', arguments: { literal: `no_such_value_${i}` } }]
+        case 'empty-glob':
+          return [{ name: 'findFiles', arguments: { glob: `no_such_path_${i}` } }]
+        case 'same-list':
+          return [{ name: 'findFiles', arguments: { glob: `${'*'.repeat(i + 1)}.ts` } }]
+        case 'same-search':
+          return [{ name: 'searchCode', arguments: { literal: 'abcdefghij'.slice(0, i + 2) } }]
+        case 'same-diff':
+          return [{ name: 'getDiff', arguments: { path: 'file.ts', fromRow: 1 + i } }]
+        default:
+          return [
+            {
+              name: 'readFile',
+              arguments: {
+                path: 'file.ts',
+                startLine: kind === 'past-end' ? 100 + i : 1 + i,
+                endLine: kind === 'expanding' ? 10 + i : 30,
+                revision: kind === 'revisions' && i % 2 ? 'base' : 'head',
+              },
+            },
+          ]
+      }
+    })
+    const src = 'const value = "abcdefghij"\n'.repeat(40)
+    const { provider, input } = await setup(planned({ turns }), {
+      base: { 'file.ts': src },
+      changes: [{ 'file.ts': src.replaceAll('value', 'updated') }],
+    })
+    const result = await runEffect(reviewWith(input))
+    const expected =
+      kind === 'expanding'
+        ? 8
+        : kind === 'revisions'
+          ? 4
+          : kind === 'past-end' || kind.startsWith('empty-')
+            ? 2
+            : 3
+    expect(result.usage.toolCalls).toBe(expected)
+    expect(reporting(provider.requests.at(-1)!)).toBe(true)
+    expect(result.complete).toBe(true)
+  })
+
+  it.each(['independent', 'linked', 'small', 'tight'] as const)(
+    'separates only substantial independent supporting files: %s',
+    async (kind) => {
+      const source = Array.from(
+        { length: 100 },
+        (_, i) => `export const n${i}=compute(${i})\n`,
+      ).join('')
+      const test =
+        (kind === 'linked' ? "import {n0} from '../src/data'\n" : '') +
+        'expect(check()).toBe(true)\n'.repeat(kind === 'small' ? 5 : 560)
+      const { input, provider } = await setup(planned({}), {
+        base: { 'README.md': 'sample\n' },
+        changes: [{ 'src/data.ts': source, 'tests/behavior.ts': test }],
+      })
+      const result = await runEffect(
+        reviewWith(
+          { ...input, model: { ...input.model, contextWindowTokens: 200_000 } },
+          kind === 'tight' ? { budget: { maxRequests: 1 } } : {},
+        ),
+      )
+      expect(result.coverage?.groupsPlanned).toBe(kind === 'independent' ? 2 : 1)
+      expect(result.complete).toBe(true)
+      expect(result.coverage?.reviewedLines).toBe(result.coverage?.changedLines)
+      if (kind === 'independent') {
+        const first = String(provider.requests[0].messages[1].content)
+        expect(first).toContain('expect(check())')
+        expect(first).not.toContain('compute(0)')
+        expect(
+          provider.requests.some((r) => String(r.messages[1].content).includes('compute(0)')),
+        ).toBe(true)
+      }
+    },
+  )
 
   it('answers a repeated identical tool call from the conversation instead of charging it', async () => {
     const loop = { name: 'findFiles', arguments: { glob: '**/*.ts' } }
@@ -305,15 +400,20 @@ describe('review', () => {
 
   it('returns an incomplete result, not a failure, when requests run out during investigation', async () => {
     const turns = Array.from({ length: 50 }, (_, i) => [
-      { name: 'findFiles', arguments: { glob: `src/**/*${i}.ts` } },
+      { name: 'readFile', arguments: { path: 'src/users.ts', startLine: i + 1, endLine: i + 1 } },
     ])
-    const { provider, input } = await setup(planned({ turns }))
+    const { provider, input } = await setup(
+      planned({
+        turns,
+        final: { summary: 'Not finished', walkthrough: [], files: [{ id: 1, status: 'open' }] },
+      }),
+    )
     const result = await runEffect(reviewWith(input, { budget: { maxRequests: 4 } }))
     expect(result.complete).toBe(false)
-    expect(result.summary).toMatch(/stopped early because the request budget ran out/)
+    expect(result.diagnostics?.stops).toContainEqual({ stage: 'investigation', code: 'requests' })
     expect(provider.requests.length).toBeLessThanOrEqual(4)
     // The final answer was still requested, after one tool round.
-    expect(provider.requests.filter((r) => r.response_format)).toHaveLength(1)
+    expect(provider.requests.filter(reporting)).toHaveLength(1)
   })
 
   it('reports unverified candidates as incomplete when verification is capped', async () => {
@@ -507,9 +607,11 @@ describe('high-level summary', () => {
         '  * Node base image is now pulled from the public ECR mirror.',
       ].join('\n'),
     )
-    const formats = provider.requests.flatMap((r) => (r.response_format ? [r.response_format] : []))
-    expect(JSON.stringify(formats)).toContain('"notes"')
-    expect(String(provider.requests[0].messages[0].content)).toContain('"notes": [{"kind"')
+    const tools = provider.requests[0].tools
+    expect(JSON.stringify(tools?.find((t) => t.function.name === 'finishReview'))).toContain(
+      '"notes"',
+    )
+    expect(String(provider.requests[0].messages[0].content)).toContain('release notes')
   })
 
   it('keeps the prose summary for a model that sends no notes', async () => {

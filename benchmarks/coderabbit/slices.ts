@@ -838,11 +838,12 @@ async function investigate(flags: RunFlags) {
     ? await readJson(rawFile, isRaw, 'The raw results file')
     : emptyRaw(allowance, flags.descriptions !== undefined)
   if (
+    ('variant' in raw && raw.variant !== 'control') ||
     !sameAllowance(raw.allowance, allowance) ||
     raw.descriptions !== (flags.descriptions !== undefined)
   ) {
     throw new Error(
-      'The raw results file was made with other limits or without the same descriptions',
+      'Use a fresh raw file for different limits, descriptions or retired experiments.',
     )
   }
   const ledger = await makeLedger(flags.ledgerFile, basename(rawFile))
@@ -1041,6 +1042,10 @@ const USAGE =
 
 async function main() {
   const [command, ...args] = process.argv.slice(2)
+  // Old experiment commands must not accidentally spend quota on a control run.
+  if (args.some((arg) => arg === '--experiment' || arg.startsWith('--experiment='))) {
+    throw new Error('The language and research experiments have been retired.')
+  }
   if (command === 'build') {
     return build(flag(args, '--out') ?? SET_FILE)
   }

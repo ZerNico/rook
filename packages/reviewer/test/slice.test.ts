@@ -1,10 +1,11 @@
+import { reporting } from '../../../evals/scripted-provider'
 // Offline regressions for the slice entry point of the manual slice benchmark: what one slice
 // shows the investigator, that the review's safeguards hold, and that its answer handling is used.
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatRequest, Script } from '../../../evals/scripted-provider'
 import { investigateSlice, runEffect, SLICE_ALLOWANCE } from '../src/index'
 import { renderFile, toFileDiff } from '../src/diff'
-import { CANDIDATES_PER_ANSWER, INVESTIGATOR_SYSTEM, MORE_CANDIDATES } from '../src/prompts'
+import { INVESTIGATOR_SYSTEM, ASSESSMENT_RULE } from '../src/prompts'
 import { sliceFile } from '../src/slice'
 import { candidate, makeRepo, planned, startScriptedProvider, textOf } from './helpers'
 
@@ -53,12 +54,8 @@ const issue = (line: number, over: Record<string, string> = {}) =>
     evidence: [`src/values.ts:${line} calls the helper`],
     ...over,
   })
-const answer = (candidates: ReadonlyArray<unknown>) =>
-  JSON.stringify({ summary: 'Values.', notes: [], walkthrough: [], candidates })
 const firstUser = (req: ChatRequest | undefined) =>
   textOf(req?.messages.find((m) => m.role === 'user') ?? { role: 'user' })
-const lastUser = (req: ChatRequest) =>
-  textOf(req.messages.findLast((m) => m.role === 'user') ?? { role: 'user' })
 
 describe('a slice of a changed file', () => {
   const file = toFileDiff(
@@ -137,7 +134,9 @@ describe('slice investigation', () => {
     expect(result.reads.join('\n')).toContain('src/helper.ts')
     // The review's own investigator prompt, the slice as the only part, and no verification.
     const [first] = provider.requests
-    expect(textOf(first?.messages[0] ?? { role: 'system' })).toBe(INVESTIGATOR_SYSTEM)
+    expect(textOf(first?.messages[0] ?? { role: 'system' })).toBe(
+      `${INVESTIGATOR_SYSTEM}\n${ASSESSMENT_RULE}`,
+    )
     const prompt = firstUser(first)
     expect(prompt).toContain('part 1 of 1')
     expect(prompt).toContain('"Use helpers"')
@@ -192,8 +191,15 @@ describe('slice investigation', () => {
   it('stops a conversation that keeps calling tools at its limits', async () => {
     let n = 0
     const { provider, input } = await setup((req) =>
-      req.response_format
-        ? { content: answer([issue(42)]) }
+      reporting(req)
+        ? {
+            review: {
+              summary: 'Values',
+              walkthrough: [],
+              candidates: [issue(42)],
+              files: [{ id: 1, status: 'open' }],
+            },
+          }
         : {
             toolCalls: [
               {
@@ -217,37 +223,47 @@ describe('slice investigation', () => {
     expect(result.candidates.map((c) => c.line)).toEqual([42])
 
     // A token allowance below one round: the model answers from the slice alone.
-    const tight = await setup(planned({ final: JSON.parse(answer([issue(43)])) }))
-    const small = await runEffect(
+    const tight = await setup(
+      planned({ final: { summary: 'Values', walkthrough: [], candidates: [issue(43)] } }),
+    )
+    const blocked = await runEffect(
       investigateSlice(tight.input, late, { ...allowance, maxTokens: 2000 }),
     )
-    expect(small).toMatchObject({ requests: 1, toolCalls: 0, stopped: 'tokens' })
+    expect(blocked).toMatchObject({ requests: 0, toolCalls: 0, stopped: 'tokens', candidates: [] })
+    expect(tight.provider.requests).toHaveLength(0)
+    const small = await runEffect(
+      investigateSlice(tight.input, late, { ...allowance, maxTokens: 5000 }),
+    )
+    expect(small).toMatchObject({ requests: 1, toolCalls: 0 })
+    expect(small.stopped).toBeUndefined()
     expect(small.candidates.map((c) => c.line)).toEqual([43])
   })
 
-  it('keeps the candidates of an answer it could not use', async () => {
-    const full = answer([issue(41), issue(42)])
-    const cut = full.slice(0, full.indexOf('"line":42') + 20)
-    const { input } = await setup(planned({ rawFinals: [cut, 'not json at all'] }))
-    const result = await runEffect(investigateSlice(input, late, allowance))
-    expect(result.candidates.map((c) => c.line)).toEqual([41])
-    expect(result.stopped).toBe('invalid-output')
-    expect(result.error).toBeUndefined()
-  })
-
-  it('asks once more when the first answer is full', async () => {
-    const first = Array.from({ length: CANDIDATES_PER_ANSWER }, (_, i) => issue(40 + i))
-    const extra = issue(44, { title: 'Second problem on the same line with other words entirely' })
-    const { provider, input } = await setup((req) =>
-      lastUser(req).includes('yours is full')
-        ? { content: JSON.stringify({ candidates: [extra, issue(40)] }) }
-        : req.response_format
-          ? { content: answer(first) }
-          : { content: 'done' },
+  it('retains a completed report when the next call is truncated', async () => {
+    const { input } = await setup((_req, i) =>
+      i === 0
+        ? { toolCalls: [{ name: 'reportFinding', arguments: issue(41) }] }
+        : { content: '', cut: true },
     )
     const result = await runEffect(investigateSlice(input, late, allowance))
-    expect(provider.requests.map(lastUser).filter((t) => t === MORE_CANDIDATES)).toHaveLength(1)
-    expect(result.candidates).toHaveLength(CANDIDATES_PER_ANSWER + 1)
+    expect(result.candidates.map((c) => c.line)).toEqual([41])
+    expect(result.stopped).toBeDefined()
+  })
+
+  it('accepts multiple reports and a finish without another request', async () => {
+    const { input, provider } = await setup(() => ({
+      review: {
+        summary: 'Values',
+        walkthrough: [],
+        candidates: [
+          ...Array.from({ length: 6 }, (_, i) => issue(40 + i)),
+          issue(44, { title: 'Second independent defect' }),
+        ],
+      },
+    }))
+    const result = await runEffect(investigateSlice(input, late, allowance))
+    expect(provider.requests).toHaveLength(1)
+    expect(result.candidates).toHaveLength(7)
   })
 
   it('reports a provider failure with what the conversation used', async () => {

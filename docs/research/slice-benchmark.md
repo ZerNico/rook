@@ -28,6 +28,8 @@ pnpm exec vpx ./benchmarks/coderabbit/slices.ts run --config <file> --raw /tmp/s
 
 This investigates every slice, eight at a time, judges the candidates and prints a table against the stored baseline `benchmarks/coderabbit/slices-baseline.json`. It writes the scored report next to the raw file as `<name>.report.json`. The report holds ids, counts and token totals and no code.
 
+The language and delegation variants were retired after [two development comparisons](reviewbench.md#retired-development-experiments). The runner rejects the old experiment flag rather than silently running a paid control.
+
 Useful flags:
 
 - `--only <ids>` takes slice ids, case ids or answer item ids, separated by commas. `--limit <n>` takes the first slices one case at a time.

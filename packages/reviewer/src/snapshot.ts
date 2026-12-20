@@ -19,7 +19,7 @@ import {
 import type { Change, TreeEntry } from './git'
 import { readPatchPage } from './patch-page'
 import { recordBinary, startPass } from './checkpoint'
-import type { Pass, ReviewCheckpoint } from './checkpoint'
+import type { Pass, PendingClaim, ReviewCheckpoint } from './checkpoint'
 import {
   MAX_REVIEW_LEARNINGS,
   MAX_REVIEW_LEARNING_CHARS,
@@ -96,7 +96,7 @@ const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max)}${CLIPPED}` : text
 
 /** Model-supplied paths are looked up in the tree as-is after trimming ./ and leading slashes. */
-const normalize = (raw: string) => raw.trim().replace(/^\.\//, '').replace(/^\/+/, '')
+export const normalize = (raw: string) => raw.trim().replace(/^\.\//, '').replace(/^\/+/, '')
 
 const isRegular = (mode: string) => mode === '100644' || mode === '100755'
 
@@ -368,6 +368,36 @@ export const prepare = (input: PrepareInput) =>
     } satisfies Snapshot
   })
 
+/** Restore only the pending claim's original page, never the rest of the PR.
+ * The manifest was rebuilt after checking both rename paths and the policy fingerprint.
+ * This page is verifier context only, not a second credit for the changed lines. */
+export const claimSnapshot = (snap: Snapshot, { candidate, offset }: PendingClaim) =>
+  Effect.gen(function* () {
+    const change = snap.pass?.manifest.find((f) => f.path === candidate.path)
+    if (!change) {
+      return yield* Effect.fail(new Error('Invalid review checkpoint.'))
+    }
+    const names = change.oldPath ? [change.oldPath, change.path] : [change.path]
+    const { maxFileDiffBytes, maxDiffBytes } = snap.policy.budget
+    const page = yield* readPatchPage(
+      snap.cwd,
+      snap.mergeBase,
+      snap.head,
+      names,
+      offset,
+      Math.min(maxFileDiffBytes, maxDiffBytes),
+    )
+    const file = toFileDiff(change, page.patch)
+    if (page.blocked || 'binary' in file || !file.added.has(candidate.line)) {
+      return yield* Effect.fail(
+        new Error(
+          'Cannot restore the review checkpoint within the current diff limits. Start a new review instead.',
+        ),
+      )
+    }
+    return { ...snap, files: [file, ...snap.files.filter((f) => f.path !== file.path)] }
+  })
+
 /** Rows from `from` (an index) while they fit `maxBytes`; always at least one row. */
 const take = (rows: ReturnType<typeof renderRows>, from: number, maxBytes: number) => {
   const out: Array<string> = []
@@ -383,6 +413,13 @@ const take = (rows: ReturnType<typeof renderRows>, from: number, maxBytes: numbe
     next++
   }
   return { out, next }
+}
+
+// Report only visible rows, after access checks and truncation. No parsing of
+// model arguments or repository text is needed to measure progress.
+export interface ReadObserver {
+  rows: (path: string, from: number, to: number) => void
+  incomplete: () => void
 }
 
 /** Read-only operations exposed to the model. Failures are returned as text for the model, never thrown. */
@@ -440,7 +477,13 @@ export const makeReader = (snap: Snapshot) => {
       return result
     })
 
-  const readFile = (rev: Revision, path: string, start?: number, end?: number) =>
+  const readFile = (
+    rev: Revision,
+    path: string,
+    start?: number,
+    end?: number,
+    observe?: ReadObserver,
+  ) =>
     Effect.gen(function* () {
       const content = yield* lines(rev, path)
       if (typeof content === 'string') {
@@ -450,6 +493,7 @@ export const makeReader = (snap: Snapshot) => {
       const from = Math.max(1, Math.floor(start ?? 1))
       const to = Math.min(total, Math.floor(end ?? from + 199), from + MAX_READ_LINES - 1)
       if (from > total) {
+        observe?.incomplete()
         return `${normalize(path)} has ${total} lines; requested range starts after the end.`
       }
       if (to < from) {
@@ -467,12 +511,24 @@ export const makeReader = (snap: Snapshot) => {
         size += line.length + 1
         shownTo = n
       }
+      observe?.rows(normalize(path), from, shownTo)
+      if (
+        shownTo < Math.min(total, end ?? total) ||
+        body.some((_, i) => content[from + i - 1].length > MAX_TOOL_LINE)
+      ) {
+        observe?.incomplete()
+      }
       // Say where the view ends so the model reads on instead of assuming the rest is absent.
       const rest = shownTo < total ? `; lines ${shownTo + 1}-${total} not shown` : ''
       return `${normalize(path)} @ ${rev}, lines ${from}-${shownTo} of ${total}${rest}\n${body.join('\n')}`
     })
 
-  const search = (literal: string, glob: string | undefined, rev: Revision) =>
+  const search = (
+    literal: string,
+    glob: string | undefined,
+    rev: Revision,
+    observe?: ReadObserver,
+  ) =>
     Effect.gen(function* () {
       if (literal.length < 2 || literal.length > 200 || literal.includes('\n')) {
         return 'Invalid search: provide a single-line literal of 2-200 characters.'
@@ -493,16 +549,27 @@ export const makeReader = (snap: Snapshot) => {
           (glob === undefined || glob === '' || matches(h.path, glob))
         )
       })
-      if (allowed.length === 0) {
+      if (allowed.length === 0 && !truncated) {
         return `No matches for ${JSON.stringify(literal)} at ${rev}.`
       }
       const shown = allowed.slice(0, MAX_SEARCH_HITS)
+      for (const hit of shown) {
+        observe?.rows(hit.path, hit.line, hit.line)
+      }
       const out = shown.map((h) => `${h.path}:${h.line}: ${clip(h.text.trim(), MAX_SEARCH_LINE)}`)
       const perFile = new Map<string, number>()
       for (const h of allowed) {
         perFile.set(h.path, (perFile.get(h.path) ?? 0) + 1)
       }
       const capped = [...perFile].flatMap(([p, n]) => (n >= GREP_MAX_PER_FILE ? [p] : []))
+      if (
+        truncated ||
+        allowed.length > shown.length ||
+        capped.length ||
+        shown.some((h) => h.text.trim().length > MAX_SEARCH_LINE)
+      ) {
+        observe?.incomplete()
+      }
       if (allowed.length > shown.length || truncated) {
         out.push(
           '... incomplete: more matches exist than are listed; narrow the search with a glob or a longer literal',
@@ -516,7 +583,7 @@ export const makeReader = (snap: Snapshot) => {
       return out.join('\n')
     })
 
-  const findFiles = (glob: string, rev: Revision) =>
+  const findFiles = (glob: string, rev: Revision, observe?: ReadObserver) =>
     Effect.gen(function* () {
       if (!glob.trim()) {
         return 'Invalid glob.'
@@ -532,8 +599,15 @@ export const makeReader = (snap: Snapshot) => {
       if (found.length === 0) {
         return `No files match ${glob} at ${rev}.`
       }
+      const shown = found.slice(0, 200)
+      for (const path of shown) {
+        observe?.rows(path, 0, 0)
+      }
+      if (found.length > shown.length) {
+        observe?.incomplete()
+      }
       return [
-        ...found.slice(0, 200),
+        ...shown,
         ...(found.length > 200
           ? [`... incomplete: ${found.length - 200} more files; narrow the glob`]
           : []),
@@ -546,10 +620,11 @@ export const makeReader = (snap: Snapshot) => {
    * The numbered diff of one changed file, paged so a single call stays bounded. `fromRow`
    * (1-based) continues from a row named in the previous page's continuation note.
    */
-  const getDiff = (rawPath: string, fromRow?: number) => {
+  const getDiff = (rawPath: string, fromRow?: number, observe?: ReadObserver) => {
     const path = normalize(rawPath)
     const file = fileFor(path)
     if (!file) {
+      observe?.incomplete()
       const skip = snap.skipped.find((s) => s.path === path)
       if (skip) {
         return `Not available: ${path} was not included (${skip.reason}).`
@@ -559,9 +634,14 @@ export const makeReader = (snap: Snapshot) => {
     const rows = renderRows(file)
     const from = Math.max(0, Math.floor(fromRow ?? 1) - 1)
     if (from >= rows.length) {
+      observe?.incomplete()
       return `${path}: the diff has ${rows.length} rows; fromRow ${from + 1} is past the end.`
     }
     const { out, next } = take(rows, from, MAX_DIFF_OUTPUT)
+    observe?.rows(file.path, from + 1, next)
+    if (next < rows.length) {
+      observe?.incomplete()
+    }
     if (from > 0) {
       out.unshift(rows[0]?.text ?? path, `(continued from row ${from + 1} of ${rows.length})`)
     }

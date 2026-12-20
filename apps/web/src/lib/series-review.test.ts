@@ -62,6 +62,16 @@ const fail = async () => {
 }
 
 describe('completed review series', () => {
+  it('keeps distinct failures at the same anchor from a verification-only continuation', async () => {
+    const another = { ...finding, failureScenario: 'An expired cache entry.' }
+    const view = await assembleSeries(
+      { ...last, diff: '', result: { ...result, findings: [another] } },
+      () => first,
+      fail,
+    )
+    expect(view.findings).toHaveLength(2)
+  })
+
   it('uses the earliest complete capture once and brings forward verified findings', async () => {
     const load = vi.fn(async () => first)
     const view = await assembleSeries(last, () => ({ ...first, diff: undefined }), load)

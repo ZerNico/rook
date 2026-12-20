@@ -49,6 +49,7 @@ const settings: ReviewSettings = {
   maxFindings: { value: 10, source: 'default' },
   maxFiles: { value: 200, source: 'default' },
   maxTokens: { value: 400_000, source: 'default' },
+  investigators: { value: 1, source: 'default' },
 }
 
 const ResolveBody = Schema.Struct({ resolveAddressed: Schema.Boolean })

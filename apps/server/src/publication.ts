@@ -103,6 +103,7 @@ export function seriesPublication(
   const ids = new Set<string>()
   let previous: string | null = null
   let completePatch = false
+  let pending = 0
   for (const [index, row] of [...rows].reverse().entries()) {
     const s = row.series
     const r = row.result
@@ -110,7 +111,15 @@ export function seriesPublication(
       !s ||
       !r ||
       !r.coverage ||
-      !row.diff ||
+      // A verification-only continuation uses the earlier pass's patch for anchors.
+      (!row.diff &&
+        !(
+          index > 0 &&
+          row.diff === '' &&
+          r.coverage.filesPlanned === 0 &&
+          r.coverage.changedLines === 0 &&
+          pending > 0
+        )) ||
       row.parentId !== previous ||
       s.pass !== index + 1 ||
       ids.has(row.id) ||
@@ -144,6 +153,7 @@ export function seriesPublication(
     }
     ids.add(row.id)
     previous = row.id
+    pending = r.coverage.unverified ?? 0
     files = s.completedFiles
     lines = s.reviewedLines
     findingsCount += r.findings.length
@@ -154,15 +164,15 @@ export function seriesPublication(
     // Grouped notes merge across passes. Otherwise keep the first line of the prose summary,
     // without the reviewer's mechanical partial-coverage suffix.
     const grouped = parseNotes(r.summary)
-    const summary = grouped
-      ? undefined
-      : r.summary.split('\n\nIncomplete review:')[0]?.trim().split('\n')[0]?.trim()
+    const summary = grouped ? undefined : r.summary.trim().split('\n')[0]?.trim()
+    const warning =
+      !r.complete && /^(?:This review is incomplete\.|Incomplete review:)/.test(summary ?? '')
     if (grouped) {
       notes.push(grouped.notes)
-    } else if (summary && !summaries.includes(summary)) {
+    } else if (summary && !warning && !summaries.includes(summary)) {
       summaries.push(summary)
     }
-    if (!completePatch) {
+    if (!completePatch && row.diff) {
       patches.push(row.diff)
     }
     if (

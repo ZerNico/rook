@@ -282,7 +282,8 @@ describe('review memory', () => {
     // The verifier saw the whole earlier finding and this file's changes since that review.
     const first = rechecks[0] ?? ''
     expect(first).toContain('No name returned')
-    expect(first).toContain('Caller dereferences the result.')
+    expect(first).toContain('scripted confirmed')
+    expect(first).not.toContain('Caller dereferences the result.')
     expect(first).toContain('src/store.ts:1 returns null')
     expect(first).toContain(`+${fixed}`)
     // It read the current file through the read-only tool before answering.
@@ -330,6 +331,29 @@ describe('review memory', () => {
     // A correct quote it never read is still addressed in the workspace, but proves nothing.
     expect(await proofsOf(false)).toEqual([])
   })
+  it('rechecks the actual failure for each issue sharing a title and anchor', async () => {
+    const { run, baseline, rechecks } = await pair(push, { issue: true })
+    const issue = baseline.issues![0]
+    const expired = { ...issue, failureScenario: 'Expired cache returns no name.' }
+    const { value } = await run({ baseline: { ...baseline, issues: [issue, expired] } })
+    expect(value.followUp?.findings).toHaveLength(2)
+    expect(rechecks[0]).toContain('Unknown id.')
+    expect(rechecks[1]).toContain(expired.failureScenario)
+    expect(rechecks[1]).not.toContain('Unknown id.')
+  })
+
+  it('matches a repeated failure to its own earlier record before rechecking a sibling', async () => {
+    const { run, baseline, rechecks } = await pair(push, { issue: true, repeat: true })
+    const issue = baseline.issues![0]
+    const expired = { ...issue, failureScenario: 'Expired cache returns no name.' }
+    const { value } = await run({ baseline: { ...baseline, issues: [expired, issue] } })
+    expect(value.followUp?.findings).toMatchObject([
+      { status: 'still-present' },
+      { status: 'unconfirmed', failureScenario: expired.failureScenario },
+    ])
+    expect(rechecks[0]).toContain(expired.failureScenario)
+  })
+
   it('reports a finding the recheck shows is still there', async () => {
     const broken = 'export const getName = () => null // renamed nothing'
     const { run } = await pair(

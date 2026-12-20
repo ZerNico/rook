@@ -327,6 +327,8 @@ pnpm exec vpx ./benchmarks/coderabbit/oracle.ts --config <file> --out <oracle.js
 
 `descriptions` reads each pull request description through the GitHub CLI, as it read when CodeRabbit reviewed. The oracle sends only development answer-key items and decoys to the verifier and never reads held-out cases. Keep the machine awake for the whole run. A review that sleeps through part of it stops on its time limit.
 
-A rerun of `review` skips cases already in the raw file. The offline tests use synthetic repositories, a scripted provider and stub judges.
+A rerun of `review` skips completed and incomplete cases already in the raw file. Failed cases can be retried. The runner reserves a share of the remaining budget for each concurrent review before starting it, then charges the reported usage plus the reviewer’s estimates for missing usage. Replacing a failed result keeps its earlier charge. Reported and estimated totals stay separate. The spending stop includes earlier attempts, even if the latest result succeeded. Old raw files cannot recover costs that were never saved. The stop controls new work, not the provider’s final bill.
+
+The offline tests use synthetic repositories, a scripted provider and stub judges.
 
 The [slice benchmark](slice-benchmark.md) checks only what the investigator proposes for each development item and takes a few minutes.

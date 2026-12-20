@@ -77,7 +77,7 @@ export function recoveryBatches<P extends ReviewGroup>(
       bytes = 0
     let batch: RetryBatch<P> | undefined
     for (const [index, file] of target.part.files.entries()) {
-      if (target.checked.has(index + 1)) {
+      if (target.checked.has(index + 1) || target.result?.blocked?.has(index + 1)) {
         continue
       }
       const cost = Buffer.byteLength(renderFile(file, 1)) + 2
@@ -95,6 +95,23 @@ export function recoveryBatches<P extends ReviewGroup>(
   }
   return waves.flat()
 }
+
+/** Extended assessments share a report accumulator. Recovery uses a new one. */
+export const mergeInvestigation = (
+  prior: Investigation | undefined,
+  next: Investigation,
+): Investigation =>
+  prior
+    ? {
+        summary: [...new Set([prior.summary, next.summary].filter(Boolean))].join('\n'),
+        notes: [...(prior.notes ?? []), ...(next.notes ?? [])],
+        walkthrough: [...prior.walkthrough, ...next.walkthrough],
+        candidates:
+          prior.candidates === next.candidates
+            ? next.candidates
+            : [...prior.candidates, ...next.candidates],
+      }
+    : next
 
 /** Merge new evidence without dropping earlier candidates or repeating already
  * credited work. Preserve gaps, including when a later hunk succeeded first. */
@@ -124,14 +141,7 @@ export function mergeRecovery<P extends ReviewGroup>(
     }
   }
   const complete = target.checked.size === target.part.files.length
-  const final = old
-    ? {
-        summary: [old.final.summary, answer.final.summary].filter(Boolean).join('\n'),
-        notes: [...(old.final.notes ?? []), ...(answer.final.notes ?? [])],
-        walkthrough: [...old.final.walkthrough, ...answer.final.walkthrough],
-        candidates: [...old.final.candidates, ...answer.final.candidates],
-      }
-    : answer.final
+  const final = mergeInvestigation(old?.final, answer.final)
   if (!old && !recovered && !final.candidates.length) {
     return 0
   }

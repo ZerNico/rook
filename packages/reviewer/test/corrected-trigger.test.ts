@@ -130,7 +130,7 @@ describe('a verdict without a usable corrected trigger', () => {
     const result = await review(verdict)
     expect(result.findings).toHaveLength(1)
     expect(result.findings[0]?.failureScenario).toBe('An empty id is passed. The server stops.')
-    expect(result.findings[0]?.explanation).toBe('The claim explains the stated trigger.')
+    expect(result.findings[0]?.explanation).toBe('scripted confirmed')
     expect(result.findings[0]?.suggestion).toBe('Reject empty ids before the lookup.')
     expect(result.findings[0]).not.toHaveProperty('triggerCorrected')
     expect(result.complete).toBe(true)

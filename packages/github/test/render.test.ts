@@ -81,6 +81,17 @@ describe('publication preview', () => {
     expect(pub.body).toContain('3 findings not posted inline')
   })
 
+  it('keeps distinct failures with one title and anchor without creating a duplicate thread', () => {
+    const other = finding({
+      failureScenario: 'An expired cache entry.',
+      explanation: 'Returns stale data.',
+    })
+    const pub = publication(review({ result: result({ findings: [finding(), other] }) }))
+    expect(pub.comments).toHaveLength(1)
+    expect(pub.body).toContain('Returns stale data.')
+    expect(pub.body).toContain('2 major findings')
+  })
+
   it('collapses duplicates', () => {
     const pub = publication(
       review({
@@ -228,10 +239,27 @@ describe('publication preview', () => {
 })
 
 describe('an unfinished automatic review posted with a gap', () => {
+  it('leads with findings and distinguishes unfinished checks from unread changes', () => {
+    const r = gapResult({
+      skipped: [],
+      coverage: {
+        ...gapResult().coverage!,
+        filesCompleted: 3,
+        groupsCompleted: 3,
+        reviewedLines: 10,
+      },
+    })
+    const { body } = publication(review({ result: r }))
+    expect(body).toContain('**1 major finding**\n\n**Verification pending.**')
+    expect(body).not.toContain('Not reviewed')
+    expect(body).not.toContain('No issues found')
+    expect(body).toContain('1 possible issue could not be verified')
+  })
+
   it('names every file and line count it did not cover, in plain words', () => {
     const { body, comments } = publication(review({ result: gapResult() }))
     expect(body).toContain(
-      '> **Partial review.** Rook reviewed 7 of 10 changed lines. It did not finish, so this is **not** a clean result.',
+      '**1 major finding**\n\n**Partial review.** Rook reviewed 7 of 10 changed lines.',
     )
     expect(body).toContain('**1 major finding**')
     expect(body).toContain(

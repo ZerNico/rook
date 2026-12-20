@@ -26,7 +26,7 @@ import { makeJudge } from './judge'
 import type { CaseRun, Excerpt } from './score'
 import { excerptKey, scoreCase, summarize } from './score'
 
-/** Whole-run hard stop on reported tokens, reviews and judge together. */
+/** Stop starting work at this charge, including estimates for missing review usage. */
 export const TOKEN_STOP = 40_000_000
 /** History fetched below each pinned commit. Every case's head is far fewer commits ahead. */
 const FETCH_DEPTH = 64
@@ -232,13 +232,27 @@ export async function reviewCase(
             }
           },
         },
-        { budget, adaptive: adaptiveKeys },
+        {
+          budget,
+          adaptive: adaptiveKeys,
+          onUsage: (usage, charged, requests) => {
+            base.requests = requests
+            base.toolCalls = usage.toolCalls
+            base.inputTokens = usage.inputTokens ?? usage.reported?.inputTokens ?? null
+            base.outputTokens = usage.outputTokens ?? usage.reported?.outputTokens ?? null
+            if (usage.inputTokens === null || usage.outputTokens === null) {
+              base.missingRequests = usage.reported?.missingRequests ?? requests
+              base.estimatedTokens = Math.max(
+                0,
+                charged - (base.inputTokens ?? 0) - (base.outputTokens ?? 0),
+              )
+            }
+          },
+        },
       ),
       options.signal,
     )
     const ms = Date.now() - started
-    const stages = result.diagnostics ? Object.values(result.diagnostics.stages) : []
-    const reported = result.usage.reported
     const findings = result.findings.map(
       ({ path, line, title, severity, explanation, failureScenario, triggerCorrected }) => ({
         path,
@@ -253,11 +267,10 @@ export async function reviewCase(
     return {
       ...base,
       state: result.complete ? 'complete' : 'incomplete',
+      // A filtered or empty diff may finish before the inference observer starts.
+      inputTokens: result.usage.inputTokens ?? base.inputTokens,
+      outputTokens: result.usage.outputTokens ?? base.outputTokens,
       ms,
-      requests: stages.reduce((n, s) => n + s.requests, 0),
-      toolCalls: result.usage.toolCalls,
-      inputTokens: result.usage.inputTokens ?? reported?.inputTokens ?? null,
-      outputTokens: result.usage.outputTokens ?? reported?.outputTokens ?? null,
       ...(result.coverage
         ? {
             coverage: {
@@ -300,10 +313,26 @@ export async function reviewCase(
 export interface RawResults {
   version: 1
   runs: Array<CaseRun>
+  /** Earlier failed attempts replaced by reruns, not part of the accuracy sample. */
+  priorAttemptTokens?: number
+}
+
+// Refuse corrupted resume counters rather than treating them as extra quota.
+const amount = (tokens: number | null | undefined) => {
+  const n = tokens ?? 0
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new Error('Invalid benchmark token accounting')
+  }
+  return n
 }
 
 export const reportedTokens = (runs: ReadonlyArray<CaseRun>) =>
-  runs.reduce((n, r) => n + (r.inputTokens ?? 0) + (r.outputTokens ?? 0), 0)
+  runs.reduce((n, r) => n + amount(r.inputTokens) + amount(r.outputTokens), 0)
+
+export const reviewCharge = (raw: RawResults) =>
+  amount(raw.priorAttemptTokens) +
+  reportedTokens(raw.runs) +
+  raw.runs.reduce((n, r) => n + amount(r.estimatedTokens), 0)
 
 /** Token ceiling for the next case, or undefined when the run must stop. */
 export const nextCeiling = (used: number, stop = TOKEN_STOP) => {
@@ -317,7 +346,11 @@ const isRawResults = (value: unknown): value is RawResults =>
   'version' in value &&
   value.version === 1 &&
   'runs' in value &&
-  Array.isArray(value.runs)
+  Array.isArray(value.runs) &&
+  (!('priorAttemptTokens' in value) ||
+    (typeof value.priorAttemptTokens === 'number' &&
+      Number.isSafeInteger(value.priorAttemptTokens) &&
+      value.priorAttemptTokens >= 0))
 
 const readRaw = async (file: string): Promise<RawResults> => {
   if (!existsSync(file)) {
@@ -484,24 +517,16 @@ async function review(
   const detected = await discoverModelLimits(globalThis.fetch, model)
   const configured: ModelConfig = detected ? { ...model, detectedLimits: detected } : model
   const raw = await readRaw(rawFile)
-  const queue = [...cases]
-  const worker = async () => {
-    for (let c = queue.shift(); c; c = queue.shift()) {
-      await reviewOne(c)
-    }
+  const remaining = await runQueue(cases, raw, parallel, reviewOne, async () =>
+    writeFile(rawFile, redact(JSON.stringify(raw, null, 1), model)),
+  )
+  if (remaining.length) {
+    log(
+      `Token stop: ${reviewCharge(raw)} tokens including estimates. Not run: ${remaining.join(', ')}`,
+    )
   }
-  await Promise.all(Array.from({ length: Math.max(1, parallel) }, worker))
 
-  async function reviewOne(c: BenchmarkCase) {
-    if (raw.runs.some((r) => r.id === c.id && r.state !== 'failed')) {
-      log(`${c.id}: already reviewed, skipped`)
-      return
-    }
-    const maxTokens = nextCeiling(reportedTokens(raw.runs))
-    if (maxTokens === undefined) {
-      log(`Hard stop: ${reportedTokens(raw.runs)} reported tokens. ${c.id} not run.`)
-      return
-    }
+  async function reviewOne(c: BenchmarkCase, maxTokens: number) {
     const description = texts[c.id]
     const fetchStarted = Date.now()
     let run: CaseRun
@@ -527,13 +552,55 @@ async function review(
       process.exitCode = 1
       return
     }
-    raw.runs = [...raw.runs.filter((r) => r.id !== c.id), run]
-    await writeFile(rawFile, redact(JSON.stringify(raw, null, 1), model))
-    const tokens = (run.inputTokens ?? 0) + (run.outputTokens ?? 0)
     log(
-      `${c.id}: ${run.state}${run.error ? ` (${run.error})` : ''}, ${run.findings.length} findings, ${tokens} tokens, ${Math.round(run.ms / 1000)} s, total ${reportedTokens(raw.runs)}`,
+      `${c.id}: ${run.state}${run.error ? ` (${run.error})` : ''}, ${run.findings.length} findings, ${reportedTokens([run])} reported + ${run.estimatedTokens ?? 0} estimated tokens, ${Math.round(run.ms / 1000)} s`,
     )
+    return run
   }
+}
+
+/** Reserve before dispatch, then charge actual usage. A worker that cannot
+ * reserve retires. The last active worker takes any work that still fits. */
+export async function runQueue(
+  cases: ReadonlyArray<BenchmarkCase>,
+  raw: RawResults,
+  parallel: number,
+  run: (c: BenchmarkCase, maxTokens: number) => Promise<CaseRun | undefined>,
+  save: () => Promise<void>,
+  stop = TOKEN_STOP,
+) {
+  const queue = cases.filter((c) => !raw.runs.some((r) => r.id === c.id && r.state !== 'failed'))
+  let reserved = 0
+  let writing = Promise.resolve()
+  const worker = async () => {
+    for (;;) {
+      const cap = nextCeiling(reviewCharge(raw) + reserved, stop)
+      if (cap === undefined) {
+        return
+      }
+      const c = queue.shift()
+      if (!c) {
+        return
+      }
+      reserved += cap
+      const result = await run(c, cap)
+      reserved -= cap
+      if (!result) {
+        continue
+      }
+      const old = raw.runs.find((r) => r.id === c.id)
+      if (old) {
+        raw.priorAttemptTokens =
+          (raw.priorAttemptTokens ?? 0) + reportedTokens([old]) + (old.estimatedTokens ?? 0)
+      }
+      raw.runs = [...raw.runs.filter((r) => r.id !== c.id), result]
+      // Concurrent filesystem writes can leave a stale or truncated resume file.
+      writing = writing.then(save)
+      await writing
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, parallel) }, worker))
+  return queue.map((c) => c.id)
 }
 
 async function score(
@@ -547,7 +614,7 @@ async function score(
     throw new Error('The report file exists. Pass --force to replace it.')
   }
   const raw = await readRaw(rawFile)
-  const reviewTokens = reportedTokens(raw.runs)
+  const reviewTokens = reviewCharge(raw)
   if (reviewTokens >= TOKEN_STOP) {
     throw new Error('The run already reached its token stop')
   }
@@ -586,6 +653,7 @@ async function score(
     },
     limits: serverBudget(),
     tokenStop: TOKEN_STOP,
+    reviewTokensIncludingEstimatesAndRetries: reviewTokens,
     judge: usage,
     summary: summarize(cases),
     cases,

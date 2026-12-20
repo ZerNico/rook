@@ -1,6 +1,7 @@
+import { reporting } from '../evals/scripted-provider'
 // Offline context-window probe. Count the entire serialized request (including
 // tool/response schemas) plus its requested output. Not a real model tokenizer.
-import { isAssessment, statuses } from '../evals/assessment'
+import { statuses } from '../evals/assessment'
 import { makeRepo } from '../evals/repo'
 import { startScriptedProvider, textOf } from '../evals/scripted-provider'
 import { reviewWith, runEffect } from '../packages/reviewer/src/index'
@@ -49,7 +50,7 @@ async function run(window: number, actual = window, maxInputTokens?: number) {
       .map(textOf)
       .join('\n')
     const entries = [...prompt.matchAll(/^### File (\d+): (\S+) /gm)]
-    if (!req.response_format && !req.messages.some((m) => m.role === 'tool') && entries.length) {
+    if (!reporting(req) && !req.messages.some((m) => m.role === 'tool') && entries.length) {
       for (const match of prompt.matchAll(/unique_\d+_\d+/g)) {
         delivered.add(match[0])
       }
@@ -60,10 +61,10 @@ async function run(window: number, actual = window, maxInputTokens?: number) {
         ],
       }
     }
-    const checking = isAssessment(req.response_format)
+    const checking = reporting(req)
     return {
       usage,
-      content: JSON.stringify({
+      review: {
         summary: 'Checked',
         walkthrough: [],
         candidates: [],
@@ -73,7 +74,7 @@ async function run(window: number, actual = window, maxInputTokens?: number) {
               entries.map((x) => Number(x[1])),
             )
           : null),
-      }),
+      },
     }
   })
   try {

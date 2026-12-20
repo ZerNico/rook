@@ -373,7 +373,10 @@ export function FindingPager({
       setSelected(focusKey)
     }
   }
-  const found = findings.findIndex((f) => findingKey(f) === selected)
+  // Older links identify the location and title only.
+  const found = findings.findIndex(
+    (f) => findingKey(f) === selected || `${f.path}:${f.line}:${f.title}` === selected,
+  )
   const index = found >= 0 ? found : 0
   const finding = findings[index]
   const total = findings.length

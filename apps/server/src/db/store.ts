@@ -420,6 +420,7 @@ export const makeStore = Effect.gen(function* () {
           row.continuation === null &&
           row.result?.coverage?.reviewedLines === 0 &&
           row.result.coverage.groupsCompleted === 0 &&
+          !row.result.coverage.unverified &&
           row.result.diagnostics?.stops.some(
             (s) =>
               s.stage === 'investigation' &&
@@ -1758,7 +1759,10 @@ export const makeStore = Effect.gen(function* () {
                       f.status === 'unconfirmed' ||
                       (f.status === 'still-present' &&
                         !old.result?.findings.some(
-                          (n) => n.path === f.path && n.title === f.title,
+                          (n) =>
+                            n.path === f.path &&
+                            n.title === f.title &&
+                            (!f.failureScenario || n.failureScenario === f.failureScenario),
                         )),
                   ) ?? []),
                 ]

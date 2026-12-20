@@ -19,8 +19,10 @@ export const defaultMaxOutputTokens = 4096
 export const outputReserveFor = (window: number) =>
   Math.min(defaultMaxOutputTokens, Math.floor(window / 8))
 
-/** The most one reply may use, however much the provider allows. */
-export const maxReplyTokens = 16_384
+// Do not shrink every input to make room for a worst-case reasoning turn.
+// A single request can borrow free space beyond the planning reserve.
+const maxReserveTokens = 16_384
+export const maxReplyTokens = 65_536
 
 /**
  * How far a reply limit may go past the reserve. An operator's value is exact. Without one, the
@@ -38,10 +40,17 @@ export function replyCeilingFor(
   if (limits.maxOutputTokens !== undefined) {
     return { reserve: output, request: output, probe: false } as const
   }
-  const most = Math.min(detected.maxOutputTokens ?? Infinity, maxReplyTokens)
+  const most = Math.min(
+    detected.maxOutputTokens ?? Infinity,
+    maxReplyTokens,
+    Math.floor(resolved.contextWindowTokens / 2),
+  )
   return {
-    reserve: Math.max(output, Math.min(most, Math.floor(resolved.contextWindowTokens / 4))),
-    request: Math.max(output, Math.min(most, resolved.contextWindowTokens - 4096)),
+    reserve: Math.max(
+      output,
+      Math.min(most, maxReserveTokens, Math.floor(resolved.contextWindowTokens / 4)),
+    ),
+    request: Math.max(output, most),
     probe: detected.maxOutputTokens === undefined,
   } as const
 }
@@ -76,7 +85,7 @@ export function resolveModelLimits(limits: ModelLimits, detected: ModelLimits = 
       ? outputReserveFor(contextWindowTokens)
       : Math.max(
           outputReserveFor(contextWindowTokens),
-          Math.min(maxReplyTokens, Math.floor(contextWindowTokens / 8)),
+          Math.min(maxReserveTokens, Math.floor(contextWindowTokens / 8)),
         )
   const maxOutputTokens = Math.min(
     limits.maxOutputTokens ?? reserve,
@@ -110,6 +119,7 @@ export function hasCompleteCoverage(result: { complete: boolean; coverage?: Revi
     [c.groupsPlanned, c.filesPlanned, c.changedLines].every(
       (n) => Number.isSafeInteger(n) && n >= 0,
     ) &&
+    (c.unverified ?? 0) === 0 &&
     c.groupsCompleted === c.groupsPlanned &&
     c.filesCompleted === c.filesPlanned &&
     c.reviewedLines === c.changedLines &&

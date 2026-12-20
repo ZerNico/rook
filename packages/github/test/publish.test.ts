@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { HttpError } from '../src/errors'
-import { publication } from '../src/render'
+import { fingerprint, publication } from '../src/render'
 import {
   BOT,
   CONFIG,
@@ -156,6 +156,43 @@ describe('publish: idempotence and reconciliation', () => {
     )
     expect(fake.reviews).toHaveLength(1)
     expect(fake.reviewComments).toHaveLength(1)
+  })
+
+  it('reuses an identical pre-upgrade thread and its original receipt, not a different scenario', async () => {
+    const { api, fake } = setup(world())
+    const legacy = fingerprint('src/a.ts', finding().title, '  return table.get(k) ?? null')
+    const body = publication(withFinding()).comments[0].body.replace(/fp=[a-f0-9]+/, `fp=${legacy}`)
+    fake.reviewComments = [{ id: 4, user: user(BOT, 'Bot'), body }]
+    const receipt = await api.publish(CONFIG, REPO, withFinding())
+    expect(receipt!.inline[0].fingerprint).toBe(legacy)
+    expect(fake.reviewComments).toHaveLength(1)
+    await api.publish(
+      CONFIG,
+      REPO,
+      review({
+        id: 'run_2',
+        result: result({ findings: [finding({ failureScenario: 'Expired user' })] }),
+      }),
+    )
+    expect(fake.reviewComments).toHaveLength(2)
+  })
+
+  it('posts the surviving sibling on a later push instead of mistaking it for the old owner', async () => {
+    const { api, fake } = setup(world())
+    const sibling = finding({
+      failureScenario: 'An expired cache entry.',
+      explanation: 'Returns stale data.',
+    })
+    await api.publish(CONFIG, REPO, review({ result: result({ findings: [finding(), sibling] }) }))
+    expect(fake.reviewComments).toHaveLength(1)
+    expect(fake.issueComments[0].body).toContain(sibling.explanation)
+    const next = review({ id: 'run_2', result: result({ findings: [sibling] }) })
+    const receipt = await api.publish(CONFIG, REPO, next)
+    expect(fake.reviewComments).toHaveLength(2)
+    expect(fake.reviewComments[1].body).toContain(sibling.explanation)
+    expect(fake.reviewComments[1].body).toContain(receipt!.inline[0].fingerprint)
+    await api.publish(CONFIG, REPO, review({ ...next, id: 'run_3' }))
+    expect(fake.reviewComments).toHaveLength(2)
   })
 
   it('posts only the new findings from a later run', async () => {
@@ -487,6 +524,25 @@ describe('publish: an unfinished review with a gap', () => {
       code: 'ineligible',
     })
     expect(fake.writes()).toHaveLength(0)
+  })
+
+  it('keeps a more severe sibling visible when a continuation reuses an existing thread', async () => {
+    const { api, fake } = setup(world())
+    await api.publish(CONFIG, REPO, review({ result: gapResult() }))
+    const critical = finding({
+      severity: 'critical',
+      failureScenario: 'With an expired cache entry.',
+      explanation: 'Deletes the cached account.',
+    })
+    const finished = review({ id: 'run_2', result: result({ findings: [finding(), critical] }) })
+    await api.publish(CONFIG, REPO, finished)
+    expect(fake.reviewComments).toHaveLength(1)
+    expect(fake.issueComments[0].body).toContain(critical.explanation)
+    expect(fake.issueComments[0].body).toContain(critical.failureScenario)
+    expect(fake.issueComments[0].body).toBe(api.publication(finished).body.trimEnd())
+    const writes = fake.writes().length
+    await api.publish(CONFIG, REPO, finished)
+    expect(fake.writes()).toHaveLength(writes)
   })
 
   it('replaces a partial post with the finished review, never a second summary', async () => {

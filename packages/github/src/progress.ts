@@ -124,6 +124,9 @@ function counts(progress: HostProgress): Array<string> {
 function checkOutput(progress: HostProgress): { title: string; summary: string } {
   const outcome = isTerminal(progress) ? outcomeOf(progress) : undefined
   let title = outcome ? OUTCOME_TEXT[outcome] : PHASE_LABEL[progress.phase]
+  if (outcome === 'incomplete' && progress.verificationPending) {
+    title = 'Verification pending'
+  }
   if (outcome === 'findings' && progress.findings !== undefined && progress.findings > 0) {
     title = plural(progress.findings, 'finding')
   }
@@ -142,7 +145,10 @@ function checkOutput(progress: HostProgress): { title: string; summary: string }
   ) {
     title = `Verifying possible issues · ${progress.verifications.completed} of ${progress.verifications.total} done`
   }
-  const lines = [`Phase: ${PHASE_LABEL[progress.phase]}`, ...counts(progress)]
+  const lines = [
+    `Phase: ${outcome === 'incomplete' && progress.verificationPending ? title : PHASE_LABEL[progress.phase]}`,
+    ...counts(progress),
+  ]
   lines.push(`Commit: \`${progress.pr.headSha.slice(0, 7)}\``)
   return { title, summary: lines.join('\n\n') }
 }

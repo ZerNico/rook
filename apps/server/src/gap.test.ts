@@ -1,3 +1,4 @@
+import { reporting } from '../../../evals/scripted-provider'
 /* eslint-disable typescript/no-unsafe-call, typescript/no-unsafe-type-assertion -- assertions over parsed JSON responses and SQLite rows */
 // Automatic reviews posted with a gap. A synthetic Git repository, a scripted model and the real
 // reviewer; the code host is the stub from testing.ts. No network, inference or GitHub writes.
@@ -117,7 +118,7 @@ const rounds = (req: ChatRequest) =>
 const stubborn = (req: ChatRequest): ScriptReply => {
   const entries = entriesOf(req)
   const stuck = entries.find(([, path]) => path === STUCK)
-  if (!req.response_format) {
+  if (!reporting(req)) {
     const n = rounds(req)
     if (stuck) {
       return {
@@ -131,16 +132,16 @@ const stubborn = (req: ChatRequest): ScriptReply => {
       : { content: 'done' }
   }
   return {
-    content: JSON.stringify({
+    review: {
       summary: 'Checked.',
       walkthrough: [],
       candidates: [],
       files: entries.map(([id]) =>
         id === stuck?.[0]
           ? { id, status: 'open', need: { kind: 'question', target: 'What calls it?' } }
-          : { id, status: 'checked' },
+          : { id, status: 'checked', need: null },
       ),
-    }),
+    },
   }
 }
 

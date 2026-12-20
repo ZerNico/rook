@@ -116,6 +116,7 @@ export const SettingsPatch = S.Struct({
   maxFindings: setting,
   maxFiles: setting,
   maxTokens: setting,
+  investigators: setting,
 })
 export type SettingsPatch = typeof SettingsPatch.Type
 

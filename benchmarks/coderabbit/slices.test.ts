@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { makeRepo } from '../../evals/repo'
-import { startScriptedProvider } from '../../evals/scripted-provider'
+import { reporting, startScriptedProvider } from '../../evals/scripted-provider'
 import { runEffect, SLICE_ALLOWANCE } from '../../packages/reviewer/src/index'
 import { prepare } from '../../packages/reviewer/src/snapshot'
 import type { AnswerItem, BenchmarkCase } from './dataset'
@@ -530,14 +530,14 @@ describe('running one slice', () => {
 
   it('records the candidates, the usage and what the judge needs, and no key', async () => {
     const provider = await startScriptedProvider((req) =>
-      req.response_format
+      reporting(req)
         ? {
-            content: JSON.stringify({
+            review: {
               summary: 'One value.',
               notes: [],
               walkthrough: [],
               candidates: [proposal(12, 'v12 reads v13 before it exists')],
-            }),
+            },
           }
         : { content: 'done' },
     )

@@ -1,3 +1,4 @@
+import { verificationPending } from '@rook/core'
 import type { ReviewCoverage, ReviewResult } from '@rook/core'
 import { formatCount } from './format'
 
@@ -77,8 +78,10 @@ export function coverageModel(
   return {
     rows,
     partial,
-    note: partial
-      ? 'Rook didn’t finish everything it planned. Anything not covered here wasn’t reviewed.'
-      : 'These counts show what Rook looked at. They don’t prove nothing was missed.',
+    note: verificationPending(result)
+      ? 'All changed lines were reviewed. Some possible issues still need verification.'
+      : partial
+        ? 'Rook didn’t finish everything it planned. Anything not covered here wasn’t reviewed.'
+        : 'These counts show what Rook looked at. They don’t prove nothing was missed.',
   }
 }

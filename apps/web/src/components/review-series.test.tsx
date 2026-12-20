@@ -58,6 +58,31 @@ afterEach(() => {
 })
 
 describe('review series', () => {
+  it('distinguishes unfinished verification from unread files', () => {
+    const r = seeded('seed-incomplete', { series: series({ completedFiles: 174 }) })
+    const result = r.result!
+    const c = result.coverage!
+    mount({
+      ...r,
+      result: {
+        ...result,
+        diagnostics: undefined,
+        skipped: [],
+        coverage: {
+          ...c,
+          filesCompleted: c.filesPlanned,
+          groupsCompleted: c.groupsPlanned,
+          reviewedLines: c.changedLines,
+          unverified: 2,
+        },
+      },
+    })
+    const panel = screen.getByRole('region', { name: 'Review series' })
+    expect(within(panel).getByText('Verification pending')).toBeTruthy()
+    expect(panel.textContent).toContain('2 possible issues')
+    expect(panel.textContent).not.toContain('files remaining')
+  })
+
   it('shows whole-series totals apart from this pass’s results', () => {
     mount(seeded('seed-incomplete', { series: series() }))
     const panel = screen.getByRole('region', { name: 'Review series' })

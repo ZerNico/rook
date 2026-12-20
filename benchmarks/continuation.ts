@@ -1,3 +1,4 @@
+import { reporting } from '../evals/scripted-provider'
 // Offline: exercise the same durable cursor that the server stores, with a new
 // synthetic Git repository, no credentials and an in-process scripted provider.
 import { statuses } from '../evals/assessment'
@@ -34,7 +35,7 @@ async function replay(name: string, count: number, lines: number) {
       completion_tokens: 400,
     }
     maxInput = Math.max(maxInput, usage.prompt_tokens)
-    if (!request.response_format) {
+    if (!reporting(request)) {
       if (entries.length && !request.messages.some((m) => m.role === 'tool')) {
         for (const m of prompt.matchAll(/'line_(\d+_\d+)'/g)) {
           seen.add(m[1])
@@ -50,7 +51,7 @@ async function replay(name: string, count: number, lines: number) {
       return { content: 'done', usage }
     }
     return {
-      content: JSON.stringify({
+      review: {
         summary: 'Synthetic assessment',
         walkthrough: [],
         candidates: [],
@@ -58,7 +59,7 @@ async function replay(name: string, count: number, lines: number) {
           entries.length,
           entries.map(([, id]) => Number(id)),
         ),
-      }),
+      },
       usage,
     }
   })

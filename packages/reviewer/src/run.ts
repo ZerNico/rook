@@ -16,6 +16,8 @@ export class BudgetExceeded extends Error {
 
 export interface RunState {
   budget: Budget
+  /** Size estimate for this change, before any opted-in independent read. */
+  target: Budget
   stage: ReviewStage
   diagnostics: ReviewDiagnostics
   accounted: { requests: number; toolCalls: number }
@@ -33,8 +35,13 @@ const emptyUsage = (): StageUsage => ({
   outputTokens: 0,
 })
 
-export const makeRun = (budget: Budget, onProgress?: (p: Progress) => void): RunState => ({
+export const makeRun = (
+  budget: Budget,
+  onProgress?: (p: Progress) => void,
+  target = budget,
+): RunState => ({
   budget,
+  target,
   stage: 'investigation',
   diagnostics: {
     stages: { investigation: emptyUsage(), synthesis: emptyUsage(), verification: emptyUsage() },
@@ -84,7 +91,12 @@ export function diagnosticsOf(run: RunState): ReviewDiagnostics {
 export const canRequest = (run: RunState) =>
   run.requests < run.budget.maxRequests && run.tokensSeen < run.budget.maxTokens
 
-export const recordUsage = (run: RunState, usage: Response.Usage | undefined) => {
+export const recordUsage = (
+  run: RunState,
+  usage: Response.Usage | undefined,
+  estimatedInput = 0,
+  outputLimit = 0,
+) => {
   run.requests++
   const input = usage?.inputTokens.total
   const output = usage?.outputTokens.total
@@ -103,7 +115,18 @@ export const recordUsage = (run: RunState, usage: Response.Usage | undefined) =>
     input === undefined || stage.inputTokens === null ? null : stage.inputTokens + input
   stage.outputTokens =
     output === undefined || stage.outputTokens === null ? null : stage.outputTokens + output
-  run.tokensSeen += (input ?? 0) + (output ?? 0)
+  const before = run.tokensSeen
+  run.tokensSeen += (input ?? estimatedInput) + (output ?? outputLimit)
+  if (
+    before < run.target.maxTokens &&
+    run.tokensSeen >= run.target.maxTokens &&
+    run.target.maxTokens < run.budget.maxTokens
+  ) {
+    run.progress({
+      phase: run.stage === 'verification' ? 'verifying' : 'investigating',
+      message: `This review reached its estimate and is still finding code to check. The limit is ${run.budget.maxTokens.toLocaleString('en-US')} tokens`,
+    })
+  }
 }
 
 // Keep every reported token even across a failed request, but never report a

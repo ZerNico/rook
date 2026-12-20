@@ -18,6 +18,8 @@ export interface HostProgress {
   files?: { completed: number; total: number }
   verifications?: { completed: number; total: number }
   findings?: number
+  /** All changed lines reviewed, but some possible issues still await verification. */
+  verificationPending?: boolean
   outcome?:
     | 'success'
     | 'findings'

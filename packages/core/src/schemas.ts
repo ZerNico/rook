@@ -377,4 +377,5 @@ export const ReviewSettings = S.Struct({
   maxFindings: setting,
   maxFiles: setting,
   maxTokens: setting,
+  investigators: setting,
 })

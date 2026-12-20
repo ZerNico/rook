@@ -1,8 +1,8 @@
 import type { ChatRequest, Json, Script, ScriptReply } from '../../../evals/scripted-provider'
-import { textOf } from '../../../evals/scripted-provider'
-import { isAssessment, statuses } from '../../../evals/assessment'
+import { textOf, reporting } from '../../../evals/scripted-provider'
 
-export { isAssessment, statuses } from '../../../evals/assessment'
+import { statuses } from '../../../evals/assessment'
+export { statuses, reporting }
 
 export { makeRepo, bareClone, git } from '../../../evals/repo'
 export { startScriptedProvider, textOf } from '../../../evals/scripted-provider'
@@ -12,7 +12,7 @@ type Call = { name: string; arguments: Record<string, Json> }
 export interface Plan {
   /** Tool calls per investigation turn. */
   turns?: Array<Array<Call>>
-  final?: Json
+  final?: Record<string, Json>
   /** Raw content returned for each final investigation attempt (overrides `final`). */
   rawFinals?: Array<string>
   verdict?: 'confirmed' | 'rejected' | ((req: ChatRequest) => 'confirmed' | 'rejected')
@@ -56,7 +56,7 @@ export const planned = (plan: Plan): Script => {
         ...usage,
       }
     }
-    if (!req.response_format) {
+    if (!reporting(req)) {
       const calls = plan.turns?.[assistantTurns(req)]
       return calls ? { toolCalls: calls, ...usage } : { content: 'done', ...usage }
     }
@@ -69,20 +69,7 @@ export const planned = (plan: Plan): Script => {
       walkthrough: [],
       candidates: [],
     }
-    if (
-      isAssessment(req.response_format) &&
-      typeof final === 'object' &&
-      final &&
-      !Array.isArray(final)
-    ) {
-      const prompt = req.messages
-        .filter((m) => m.role === 'user')
-        .map(textOf)
-        .join('\n')
-      const ids = [...prompt.matchAll(/^### File (\d+): /gm)].map(([, id]) => Number(id))
-      return { content: JSON.stringify({ ...statuses(ids.length, ids), ...final }), ...usage }
-    }
-    return { content: JSON.stringify(final), ...usage }
+    return { review: final, ...usage }
   }
 }
 
@@ -99,8 +86,8 @@ export const candidate = (over: Record<string, Json> = {}) => ({
   ...over,
 })
 
-/** Whether a structured request asks for a per-entry assessment of numbered files. */
-export const wantsAssessment = (req: ChatRequest) => isAssessment(req.response_format)
+/** Whether only reporting tools remain. */
+export const wantsAssessment = reporting
 
 /** Numbered file entries in a conversation's first user message, as [id, path]. */
 export const entriesOf = (req: ChatRequest): Array<[number, string]> => {
@@ -114,7 +101,11 @@ export const entriesOf = (req: ChatRequest): Array<[number, string]> => {
 
 /** Tool rounds the model has run so far in this conversation. */
 export const toolRounds = (req: ChatRequest) =>
-  req.messages.filter((m) => m.role === 'assistant' && m.tool_calls?.length).length
+  req.messages.filter(
+    (m) =>
+      m.role === 'assistant' &&
+      m.tool_calls?.some((c) => !['reportFinding', 'finishReview'].includes(c.function.name)),
+  ).length
 
 /** Assessment fields for entries 1..total: `checked` entries are done, the rest still open. */
 export const assessment = (total: number, checked: ReadonlyArray<number>) =>

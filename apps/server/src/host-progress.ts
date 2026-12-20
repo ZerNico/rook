@@ -1,5 +1,5 @@
 import { Effect, Semaphore } from 'effect'
-import { hasCompleteCoverage } from '@rook/core'
+import { hasCompleteCoverage, verificationPending } from '@rook/core'
 import type { HostProgress, ProgressChannel, Repository, ProgressReceipt } from '@rook/core'
 import { connectionKey, ownsRepository } from './hosts'
 import type { HostConfig, HostDriver } from './hosts'
@@ -82,6 +82,9 @@ function project(row: Row): HostProgress {
     ...(files && files.total > 0 && files.completed <= files.total ? { files } : null),
     ...(verifications ? { verifications } : null),
     ...(status ? { outcome: status } : null),
+    ...(status === 'incomplete' && verificationPending(row.result ?? undefined)
+      ? { verificationPending: true }
+      : null),
     ...(status === 'findings' || status === 'success'
       ? { findings: row.result?.findings.length }
       : null),

@@ -25,6 +25,7 @@ const base = (): ReviewSettings => ({
   maxFindings: { value: 10, source: 'default' },
   maxFiles: { value: 200, source: 'default' },
   maxTokens: { value: 400_000, source: 'default' },
+  investigators: { value: 1, source: 'default' },
 })
 
 /** What each limit returns to when it goes back to its built-in value. */

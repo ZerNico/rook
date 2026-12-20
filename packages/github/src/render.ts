@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto'
-import { checkReplacement, groupWalkthrough, hasCompleteCoverage, publishableGap } from '@rook/core'
+import {
+  checkReplacement,
+  groupWalkthrough,
+  hasCompleteCoverage,
+  publishableGap,
+  verificationPending,
+} from '@rook/core'
 import type { CoverageGap, Finding, Publication, Replacement, Review } from '@rook/core'
 import { parseUnifiedDiff } from './diff'
 import type { DiffIndex } from './diff'
@@ -28,6 +34,8 @@ export interface InlineComment {
   startLine?: number
   body: string
   fingerprint: string
+  /** Older threads used the site alone. Reuse those only for the same scenario. */
+  legacyFingerprint: string
   /** The finding's title, so a later push can find this thread again. */
   title: string
 }
@@ -172,6 +180,9 @@ function gapNote(gap: CoverageGap): string {
       `- ${gap.unverified} possible issue${gap.unverified === 1 ? '' : 's'} could not be verified, so ${gap.unverified === 1 ? 'it is' : 'they are'} not posted.`,
     )
   }
+  if (!gap.files.length) {
+    return rows.join('\n')
+  }
   return `**Not reviewed**\n\n${rows.join('\n')}\n\nThe next push reviews these again.`
 }
 
@@ -182,7 +193,8 @@ function listedFinding(finding: Finding): string {
       : finding.path
   const head = `- **${label(finding)}** · ${codeSpan(where, 200)} — ${inlineText(finding.title, 120, false)}`
   const why = inlineText(finding.explanation, 400, false)
-  return why === '' ? head : `${head}\n  ${why}`
+  const scenario = inlineText(finding.failureScenario ?? '', 300, false)
+  return [head, why, scenario !== why ? scenario : ''].filter(Boolean).join('\n  ')
 }
 
 // In GFM even a pipe inside an inline code span separates table cells unless escaped.
@@ -318,7 +330,12 @@ export function render(
         a.title.localeCompare(b.title),
     )
     .filter((finding) => {
-      const key = `${finding.path}\0${finding.line}\0${normalize(finding.title)}`
+      const key = JSON.stringify([
+        finding.path,
+        finding.line,
+        normalize(finding.title),
+        finding.failureScenario,
+      ])
       if (seen.has(key)) {
         return false
       }
@@ -328,7 +345,21 @@ export function render(
 
   const comments: Array<InlineComment> = []
   const extra: Array<Finding> = []
-  const fingerprints = new Set<string>()
+  // Series results arrive in pass order. The first owner of a GitHub thread
+  // must not change when a higher severity sibling arrives in a later pass.
+  // The publisher skips previously posted fingerprints after rendering.
+  const owners = new Map<string, Finding>()
+  if (anchored) {
+    for (const finding of result.findings) {
+      const line = anchor(finding.path, finding.line)
+      if (line !== undefined) {
+        const key = fingerprint(finding.path, finding.title, line)
+        if (!owners.has(key)) {
+          owners.set(key, finding)
+        }
+      }
+    }
+  }
   const inlineFindings: Array<Finding> = []
   const edited: Array<{ path: string; start: number; end: number }> = []
   // A committable suggestion only for a complete review, and only when GitHub's own patch has
@@ -355,11 +386,18 @@ export function render(
       extra.push(finding)
       continue
     }
-    const fp = fingerprint(finding.path, finding.title, lineText)
-    if (fingerprints.has(fp)) {
+    const legacyFingerprint = fingerprint(finding.path, finding.title, lineText)
+    const owner = owners.get(legacyFingerprint)
+    if (owner?.line !== finding.line || owner.failureScenario !== finding.failureScenario) {
+      extra.push(finding)
       continue
     }
-    fingerprints.add(fp)
+    // A surviving sibling can own the site on a later push. It must not
+    // inherit a different failure's published or resolved thread.
+    const fp = createHash('sha256')
+      .update(`${legacyFingerprint}\0${finding.failureScenario.trim()}`)
+      .digest('hex')
+      .slice(0, 24)
     inlineFindings.push(finding)
     const edit = nativeEdit(finding)
     const start = edit ? finding.line - edit.before.length + 1 : finding.line
@@ -369,6 +407,7 @@ export function render(
       ...(start < finding.line ? { startLine: start } : null),
       body: commentBody(finding, fp, edit),
       fingerprint: fp,
+      legacyFingerprint,
       title: finding.title,
     })
   }
@@ -387,7 +426,10 @@ export function render(
       : `**${total} findings** · ${breakdown.join(' · ')}${inline}`
   let status: string
   if (gap) {
-    status = `> **Partial review.** Rook reviewed ${count(gap.reviewedLines)} of ${lines(gap.changedLines)}. It did not finish, so this is **not** a clean result.${total ? `\n\n${tally}` : ''}`
+    const note = verificationPending(result)
+      ? '**Verification pending.** Rook reviewed all changed lines.'
+      : `**Partial review.** Rook reviewed ${count(gap.reviewedLines)} of ${lines(gap.changedLines)}.`
+    status = total ? `${tally}\n\n${note}` : note
   } else if (!complete) {
     status =
       '> **Incomplete review.** Rook did not finish, so this is **not** a clean result and no inline comments were posted.'

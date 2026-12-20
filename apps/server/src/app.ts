@@ -6,6 +6,7 @@ import {
   modelLimitsError,
   normalizeLearningText,
   publishableGap,
+  verificationPending,
   webhookReachable,
 } from '@rook/core'
 import type {
@@ -1699,7 +1700,9 @@ export const makeRook = (deps: RookDeps) => {
           id,
           { publication: 'published', ...(receipt ? { inline: receipt.inline } : null) },
           gap
-            ? 'Published with a note on what Rook did not review. The next push reviews it again.'
+            ? verificationPending(result.success)
+              ? 'Published confirmed findings. Some checks are still pending.'
+              : 'Published with a note on what Rook did not review. The next push reviews it again.'
             : 'Published',
           outcome,
           // Closing verified threads is a separate, durable step that exists only once this

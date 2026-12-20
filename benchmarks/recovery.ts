@@ -1,3 +1,4 @@
+import { reporting } from '../evals/scripted-provider'
 // Offline regression for a large pass with two unusable responses and many
 // incomplete assessments. The stub charges serialized input on every turn.
 import { statuses } from '../evals/assessment'
@@ -39,17 +40,17 @@ const provider = await startScriptedProvider((req) => {
   const entries = [...text.matchAll(/^### File (\d+): (\S+) /gm)]
   const reply = (ids: Array<number>) => ({
     usage,
-    content: JSON.stringify({
+    review: {
       summary: 'Checked',
       candidates: [],
       walkthrough: [],
       ...statuses(entries.length, ids),
-    }),
+    },
   })
   if (!entries.length) {
     return reply([])
   }
-  const first = !req.response_format && !req.messages.some((m) => m.role === 'tool')
+  const first = !reporting(req) && !req.messages.some((m) => m.role === 'tool')
   if (first) {
     if (!recovery) {
       calls++
@@ -79,7 +80,7 @@ const provider = await startScriptedProvider((req) => {
     }
   }
   if (!recovery && calls === 14) {
-    if (req.response_format) {
+    if (reporting(req)) {
       emptyReplies++
     }
     return { usage, content: '' }
@@ -118,7 +119,8 @@ try {
   assert.equal(result.coverage.filesCompleted, 319)
   assert.ok(provider.requests.length <= 100 && tokens <= 2_000_000)
   assert.equal(result.usage.inputTokens, null)
-  assert.equal(result.usage.reported?.missingRequests, 3)
+  // Empty text instead of a required tool call still has known usage.
+  assert.equal(result.usage.reported?.missingRequests, 1)
 } finally {
   await provider.close()
   repo.cleanup()

@@ -1,3 +1,4 @@
+import { reporting } from '../scripted-provider'
 // The deterministic offline stand-in model. It answers Rook's real model requests (investigation
 // turns, structured results, verifier turns) the way a very narrow reviewer would: it reads the
 // numbered diff, looks for known bug shapes, and then must call Rook's tools to look at callers and
@@ -47,7 +48,7 @@ const investigator =
     const files = parseInventory(inventory)
     const probe = new Probe(exchanges(req.messages))
     const judged = allRules.flatMap((r) => r.judge(files, probe))
-    if (mode === 'tools' && !req.response_format) {
+    if (mode === 'tools' && !reporting(req)) {
       return toolTurn(probe.pending)
     }
     const candidates = judged.flatMap((j) => {
@@ -55,11 +56,11 @@ const investigator =
         mode === 'diff-only' ? j.naive : typeof j.outcome === 'object' ? j.outcome : undefined
       return claim ? [asCandidate(j, claim)] : []
     })
-    if (!req.response_format) {
+    if (!reporting(req)) {
       return { content: 'Investigation complete.' }
     }
     return {
-      content: JSON.stringify({
+      review: {
         summary:
           candidates.length > 0
             ? 'The change alters behavior that unchanged code elsewhere depends on.'
@@ -75,7 +76,7 @@ const investigator =
             : [],
         walkthrough: files.map((f) => ({ path: f.path, description: 'Modified in this change.' })),
         candidates,
-      }),
+      },
     }
   }
 

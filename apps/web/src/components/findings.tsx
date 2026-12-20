@@ -1,3 +1,4 @@
+import { verificationPending } from '@rook/core'
 import { useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
@@ -366,6 +367,14 @@ function IncompleteNotice({
   series?: Review['series']
   totalLines?: number
 }) {
+  if (verificationPending(result)) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        All changed lines were reviewed. Verification is pending for{' '}
+        {plural(result.coverage?.unverified ?? 0, 'possible issue')}.
+      </p>
+    )
+  }
   const stops = result.diagnostics?.stops ?? []
   const shortOnTokens = stops.some((s) => s.stage === 'investigation' && s.code === 'tokens')
   const c = result.coverage
@@ -549,7 +558,7 @@ function ReviewDetails({
           <ChangeMapSection result={result} />
           <DiagnosticsSection result={result} />
           {result.rejected.length > 0 && (
-            <DetailSection title="Rejected candidates" count={result.rejected.length}>
+            <DetailSection title="Set aside" count={result.rejected.length}>
               <ul className="m-0 list-none space-y-2 p-0">
                 {result.rejected.map((r) => (
                   <li key={r.title} className="text-[0.88rem] leading-snug">

@@ -1,3 +1,4 @@
+import { verificationPending } from '@rook/core'
 import type { Activity, Phase, Review, Severity } from '@rook/core'
 
 export const ACTIVE_PHASES: ReadonlyArray<Phase> = [
@@ -32,6 +33,9 @@ export function statusLabel(
       return 'Check publication'
     }
     return review.preview ? 'Review complete' : 'Published'
+  }
+  if (review.phase === 'incomplete' && verificationPending(review.result)) {
+    return 'Verification pending'
   }
   return PHASE_LABEL[review.phase]
 }
@@ -241,8 +245,13 @@ export const NOTICE_LABEL: Record<Notice, string> = {
   'waiting-provider': 'Waiting for provider',
 }
 
-export function findingKey(f: { path: string; line: number; title: string }) {
-  return `${f.path}:${f.line}:${f.title}`
+export function findingKey(f: {
+  path: string
+  line: number
+  title: string
+  failureScenario?: string
+}) {
+  return JSON.stringify([f.path, f.line, f.title, f.failureScenario])
 }
 
 export function prLabel(review: Pick<Review, 'repo' | 'pr'>) {

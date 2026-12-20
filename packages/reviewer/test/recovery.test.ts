@@ -1,3 +1,4 @@
+import { reporting } from '../../../evals/scripted-provider'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hasCompleteCoverage } from '@rook/core'
 import type { Progress } from '@rook/core'
@@ -15,7 +16,7 @@ afterEach(async () => {
 
 /** Checked entries as given, even repeated, and every other entry up to `total` still open. */
 const assessed = (checked: Array<number>, total = checked.length) => ({
-  content: JSON.stringify({
+  review: {
     summary: 'Reviewed',
     candidates: [],
     walkthrough: [],
@@ -25,7 +26,7 @@ const assessed = (checked: Array<number>, total = checked.length) => ({
         .filter((id) => !checked.includes(id))
         .map((id) => ({ id, status: 'open', need: { kind: 'question', target: 'more' } })),
     ],
-  }),
+  },
 })
 const badTool = {
   toolCalls: [{ name: 'searchCode', arguments: '{"literal":"BROKEN_SECRET" no closing brace' }],
@@ -81,7 +82,7 @@ describe('focused recovery within a pass', () => {
         if (kind === 'tool') {
           return badTool
         }
-        return { content: req.response_format ? (kind === 'empty' ? '' : 'not json') : 'done' }
+        return { content: reporting(req) ? (kind === 'empty' ? '' : 'not json') : 'done' }
       })
       const result = await run()
       expect(batches).toEqual([2, 2])
@@ -101,9 +102,13 @@ describe('focused recovery within a pass', () => {
       expect(result.skipped).toEqual([])
       expect(events.filter((p) => p.message.startsWith('Taking a second look '))).toHaveLength(2)
       expect(JSON.stringify(events)).not.toContain('BROKEN_SECRET')
-      expect(result.usage.inputTokens).toBeNull()
-      expect(result.usage.reported?.inputTokens).toBeGreaterThan(0)
-      expect(result.usage.reported?.missingRequests).toBe(kind === 'tool' ? 1 : 2)
+      if (kind === 'tool') {
+        expect(result.usage.inputTokens).toBeNull()
+        expect(result.usage.reported?.missingRequests).toBe(1)
+      } else {
+        // Plain text instead of a finish is invalid, but its usage is known.
+        expect(result.usage.inputTokens).toBe(provider.requests.length * 100)
+      }
       expect(provider.requests.length).toBeLessThanOrEqual(5)
     },
   )
@@ -122,12 +127,12 @@ describe('focused recovery within a pass', () => {
       }
       followUps.push(p)
       return {
-        content: JSON.stringify({
+        review: {
           summary: 'Second look',
           walkthrough: [],
           ...statuses(ids(p).length, [1]),
           candidates: [candidate({ path: 'c.ts', line: 1, evidence: ['c.ts:1 new value'] })],
-        }),
+        },
       }
     })
     await run({ budget: { maxFiles: 1 } })

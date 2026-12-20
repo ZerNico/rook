@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { toCodecOpenAI } from 'effect/ai/OpenAiStructuredOutput'
 import { describe, expect, it } from 'vitest'
-import { Investigation, PartAssessment, PlainVerdict, Verdict } from '../src/prompts'
+import { Candidate, FinishReview, PlainVerdict, Verdict } from '../src/prompts'
 import { WireInt } from '../src/wire'
 
 it('keeps strict local integer validation without sending unsupported bounds', () => {
@@ -73,32 +73,27 @@ describe('verdict wire schema', () => {
   })
 })
 
-describe('final answer wire schema', () => {
-  for (const [name, schema] of [
-    ['Investigation', Investigation],
-    ['PartAssessment', PartAssessment],
-  ] as const) {
-    it(`${name} passes the strict structured output rules and sends notes`, () => {
-      const { jsonSchema } = toCodecOpenAI(schema)
-      expect(strictProblems(jsonSchema)).toEqual([])
-      const text = JSON.stringify(jsonSchema)
-      expect(text).toContain('"notes"')
-      for (const kind of ['feature', 'fix', 'refactor', 'docs', 'tests', 'chore']) {
-        expect(text).toContain(`"${kind}"`)
-      }
-      expect(text).not.toContain('improvement')
-    })
-  }
+describe('reporting tool schemas', () => {
+  it('keeps the finding separate from the completion metadata', () => {
+    expect(strictProblems(toCodecOpenAI(Candidate).jsonSchema)).toEqual([])
+    const { jsonSchema } = toCodecOpenAI(FinishReview)
+    expect(strictProblems(jsonSchema)).toEqual([])
+    const text = JSON.stringify(jsonSchema)
+    expect(text).not.toContain('"candidates"')
+    for (const kind of ['feature', 'fix', 'refactor', 'docs', 'tests', 'chore']) {
+      expect(text).toContain(`"${kind}"`)
+    }
+  })
 
   it('decodes answers with notes, with null notes and without notes', () => {
-    const { codec } = toCodecOpenAI(Investigation)
+    const { codec } = toCodecOpenAI(FinishReview)
     const decode = Schema.decodeUnknownSync(codec)
-    const base = { summary: 'S', walkthrough: [], candidates: [] }
+    const base = { summary: 'S', walkthrough: [], files: [] }
     expect(decode({ ...base, notes: [{ kind: 'fix', text: 'Fixed.' }] }).notes).toEqual([
       { kind: 'fix', text: 'Fixed.' },
     ])
     expect(decode({ ...base, notes: null }).notes).toBeUndefined()
-    expect(Schema.decodeUnknownSync(Investigation)(base).notes).toBeUndefined()
+    expect(Schema.decodeUnknownSync(FinishReview)(base).notes).toBeUndefined()
     expect(() => decode({ ...base, notes: [{ kind: 'improvement', text: 'x' }] })).toThrow()
   })
 })

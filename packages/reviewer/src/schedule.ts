@@ -1,6 +1,5 @@
-// Deterministic budget policy: how much of each hard limit investigation may spend, how much is
-// kept back so candidates can be finalized and independently verified, and whether one more tool
-// round still leaves room for the answer that must follow it. Plain arithmetic, no I/O.
+// Plan once from the change. Dispatch serially against actual spend. A job never
+// renegotiates its limits, even when a provider rejects a request or cuts a reply.
 import type { ReviewStopCode } from '@rook/core'
 import type { Budget } from './policy'
 
@@ -32,11 +31,11 @@ export function sizePass(
   // Each group is its own conversation, and every tool round re-sends the
   // history so far. Cost follows groups x rounds x request size, which a small
   // window multiplies even for a small change. Observed runs use 4 to 5 rounds
-  // per group, so plan for 6, inside investigation's initial share.
+  // per group. Allow six and include the historical 35% overhead for checks and retries.
   const groupTokens = Math.min(24_576, maxInputTokens * 0.55)
   const groups = Math.max(1, Math.ceil(inventoryTokens / groupTokens))
   const perRequest = Math.min(maxInputTokens, groupTokens + 12_000)
-  const conversations = (groups * ROUNDS_PER_GROUP * perRequest) / INVESTIGATION_SHARE
+  const conversations = (groups * ROUNDS_PER_GROUP * perRequest) / 0.65
   const demand = Math.max(
     standardPass.maxTokens,
     Math.ceil(Math.max(inventoryTokens * 4.5, files * 4000, conversations) / 100_000) * 100_000,
@@ -49,55 +48,8 @@ export function sizePass(
   return budget
 }
 
-/** Each growth of an incomplete review raises its adaptive limits by this factor. */
-export const GROWTH_FACTOR = 1.5
-
-const STOP_KEY: Partial<Record<ReviewStopCode, AdaptiveKey>> = {
-  tokens: 'maxTokens',
-  requests: 'maxRequests',
-  tools: 'maxToolCalls',
-  time: 'wallSeconds',
-}
-
-/**
- * The next size of a pass that is still finding code to review: every adaptive limit raised by
- * GROWTH_FACTOR, never past `ceiling` (the operator, chain and repository limits sizing started
- * from). Undefined when the limit that stopped work, or every adaptive limit, is already there.
- */
-export const growBudget = (
-  budget: Budget,
-  ceiling: Budget,
-  keys: ReadonlyArray<AdaptiveKey>,
-  stop?: ReviewStopCode,
-): Budget | undefined => {
-  const limiting = stop === undefined ? undefined : STOP_KEY[stop]
-  if (stop !== undefined && (limiting === undefined || !keys.includes(limiting))) {
-    return undefined
-  }
-  const next = { ...budget }
-  for (const key of keys) {
-    next[key] = Math.min(
-      ceiling[key],
-      Math.max(budget[key], Math.ceil(budget[key] * GROWTH_FACTOR)),
-    )
-  }
-  const grew = limiting ? next[limiting] > budget[limiting] : keys.some((k) => next[k] > budget[k])
-  return grew ? next : undefined
-}
-
-/** Tool rounds a group is planned to need when sizing the default budget. */
-export const ROUNDS_PER_GROUP = 6
-
-/** Initial share; adaptivePool can release unused verification headroom. */
-export const INVESTIGATION_SHARE = 0.65
-/** Upper bound on what is held back for verification, as a share of each hard limit. */
-export const VERIFICATION_SHARE = 0.35
-/** Candidates verification is planned for before any are known. */
-export const EXPECTED_CANDIDATES = 5
-/** One bounded tool round plus a verdict. */
-export const VERIFY_REQUESTS = 2
-export const VERIFY_TOOL_CALLS = 3
-/** Expected output of a tool round and of a final structured answer, capped by the model limit. */
+const ROUNDS_PER_GROUP = 6
+/** Expected output of a tool round and of a final answer, capped by the model limit. */
 export const ROUND_OUTPUT = 512
 export const FINAL_OUTPUT = 2048
 /** Expected history growth per tool round before any round was observed. */
@@ -125,91 +77,24 @@ export const hardCeiling = (budget: Budget, startedAt: number): Ceiling => ({
   deadline: startedAt + budget.wallSeconds * 1000,
 })
 
-/** What verifying `slots` candidates is expected to need, capped by the verification share. */
-export const verificationReserve = (
-  budget: Budget,
-  slots: number,
-  perCandidateTokens: number,
-): Omit<Ceiling, 'deadline'> & { ms: number } => {
-  const n = Math.max(0, Math.min(slots, budget.maxVerifications))
-  if (n === 0) {
-    return { requests: 0, toolCalls: 0, tokens: 0, ms: 0 }
-  }
-  return {
-    // At least one request, so even a tiny budget can ask for an excerpt-only verdict.
-    requests: Math.min(
-      Math.max(1, Math.floor(budget.maxRequests * VERIFICATION_SHARE)),
-      n * VERIFY_REQUESTS,
-    ),
-    toolCalls: Math.min(
-      Math.floor(budget.maxToolCalls * VERIFICATION_SHARE),
-      n * VERIFY_TOOL_CALLS,
-    ),
-    tokens: Math.min(Math.floor(budget.maxTokens * VERIFICATION_SHARE), n * perCandidateTokens),
-    ms: budget.wallSeconds * 1000 * Math.min(VERIFICATION_SHARE, 0.1 * n),
-  }
-}
-
-/** Ceiling for all investigation parts together: the explicit share, never the reserve. */
-export const investigationCeiling = (
-  budget: Budget,
-  startedAt: number,
-  perCandidateTokens: number,
-): Ceiling => {
-  const reserve = verificationReserve(budget, EXPECTED_CANDIDATES, perCandidateTokens)
-  const share = (n: number) => Math.floor(n * INVESTIGATION_SHARE)
-  return {
-    // Two requests (one tool round and the answer) when the budget has them at all.
-    requests: Math.max(
-      Math.min(2, budget.maxRequests),
-      Math.min(share(budget.maxRequests), budget.maxRequests - reserve.requests),
-    ),
-    toolCalls: Math.min(share(budget.maxToolCalls), budget.maxToolCalls - reserve.toolCalls),
-    tokens: Math.min(share(budget.maxTokens), budget.maxTokens - reserve.tokens),
-    deadline:
-      startedAt +
-      Math.min(
-        budget.wallSeconds * 1000 * INVESTIGATION_SHARE,
-        budget.wallSeconds * 1000 - reserve.ms,
-      ),
-  }
-}
-
-/** Share of each hard limit investigation may reach once groups have returned. */
-export const ADAPTIVE_SHARE = 0.85
-
-/** Candidates still expected from groups not yet checked, from the rate measured so far.
- * Never below EXPECTED_CANDIDATES, so a quiet start cannot release the whole reserve. */
-export const lateCandidates = (found: number, checked: number, remaining: number) =>
-  Math.max(EXPECTED_CANDIDATES, Math.ceil((found * Math.max(0, remaining)) / Math.max(1, checked)))
-
-/** Raise `current` toward ADAPTIVE_SHARE of `limit`, keeping `held` free. */
-const release = (current: number, limit: number, held: number) =>
-  Math.max(current, Math.min(Math.floor(limit * ADAPTIVE_SHARE), limit - held))
-
-/** Once the first groups return, release unused verification headroom for more
- * investigation. Requests and tool calls are released like tokens and time: only
- * down to what verifying the known and the measured late candidates needs, and
- * never past ADAPTIVE_SHARE of a hard limit. No new spend is authorized here. */
-export const adaptivePool = (
-  pool: Ceiling,
-  hard: Ceiling,
-  budget: Budget,
-  found: number,
-  perCandidate: number,
-  late: number = EXPECTED_CANDIDATES,
-): Ceiling => {
-  const reserve = verificationReserve(budget, found + late, perCandidate)
-  return {
-    requests: release(pool.requests, hard.requests, reserve.requests),
-    toolCalls: release(pool.toolCalls, hard.toolCalls, reserve.toolCalls),
-    tokens: release(pool.tokens, hard.tokens, reserve.tokens),
-    deadline: Math.max(
-      pool.deadline,
-      hard.deadline - Math.max(reserve.ms, budget.wallSeconds * 1000 * 0.2),
-    ),
-  }
-}
+/** An operator who enabled a second read gets up to half a standard pass
+ * of headroom after the required work. Freeze this once for all independent
+ * groups and their checks. Never add to a larger remaining estimate or cap. */
+export const independentCeiling = (target: Ceiling, hard: Ceiling, used: Usage): Ceiling => ({
+  requests: Math.min(
+    hard.requests,
+    Math.max(target.requests, used.requests + standardPass.maxRequests / 2),
+  ),
+  toolCalls: Math.min(
+    hard.toolCalls,
+    Math.max(target.toolCalls, used.toolCalls + standardPass.maxToolCalls / 2),
+  ),
+  tokens: Math.min(hard.tokens, Math.max(target.tokens, used.tokens + standardPass.maxTokens / 2)),
+  deadline: Math.min(
+    hard.deadline,
+    Math.max(target.deadline, used.now + (standardPass.wallSeconds * 1000) / 2),
+  ),
+})
 
 /** Remaining room under a ceiling. */
 export const leftUnder = (c: Ceiling, u: Usage) => ({
@@ -219,32 +104,83 @@ export const leftUnder = (c: Ceiling, u: Usage) => ({
   ms: c.deadline - u.now,
 })
 
-/** Lower of two ceilings, field by field. */
-export const lower = (a: Ceiling, b: Ceiling): Ceiling => ({
-  requests: Math.min(a.requests, b.requests),
-  toolCalls: Math.min(a.toolCalls, b.toolCalls),
-  tokens: Math.min(a.tokens, b.tokens),
-  deadline: Math.min(a.deadline, b.deadline),
-})
+// A read includes the answer and any format or provider retries. Checks get
+// smaller prompts and fewer turns. All numbers are limits, not allocations.
+export const READ = {
+  minimumRequests: 2,
+  minimumTools: 2,
+  requests: 20,
+  toolCalls: 40,
+  tokens: 1_000_000,
+  ms: 600_000,
+}
+export const CHECK = {
+  minimumRequests: 1,
+  minimumTools: 0,
+  requests: 10,
+  toolCalls: 16,
+  tokens: 256_000,
+  ms: 300_000,
+}
 
-/**
- * A fair share of what is left under `pool` for one of `remaining` items, so early items cannot
- * starve later ones. Requests get at least `minRequests` when the pool still has them.
- */
-export const fairShare = (
-  pool: Ceiling,
-  u: Usage,
-  remaining: number,
-  minRequests: number,
+/** Leave room for a read and verdict per claim. For primary work, protect a
+ * small fixed number of checks even before we know what the reads will find.
+ * Optional work must leave the entire estimate, or not run at all. */
+export const beforeChecks = (
+  hard: Ceiling,
+  start: number,
+  checks: number,
+  tokens: number,
+  optional = false,
 ): Ceiling => {
-  const left = leftUnder(pool, u)
-  const n = Math.max(1, remaining)
+  const keep = (amount: number, available: number, divisor = 3) =>
+    optional ? amount : Math.min(amount, Math.floor(available / divisor))
   return {
-    requests:
-      u.requests + Math.min(left.requests, Math.max(minRequests, Math.floor(left.requests / n))),
-    toolCalls: u.toolCalls + Math.max(0, Math.floor(left.toolCalls / n)),
-    tokens: u.tokens + Math.max(0, Math.floor(left.tokens / n)),
-    deadline: u.now + Math.max(0, Math.floor(left.ms / n)),
+    requests: hard.requests - keep(2 * checks, hard.requests),
+    toolCalls: hard.toolCalls - keep(3 * checks, hard.toolCalls),
+    // A check resends a short excerpt, not the whole grouped patch.
+    tokens: hard.tokens - keep(checks * tokens, hard.tokens, 8),
+    deadline: hard.deadline - keep(checks * 60_000, hard.deadline - start),
+  }
+}
+
+/** Freeze one job's absolute limits. Split what remains among the jobs that
+ * can still start. The next job can use whatever this one didn't spend. A
+ * read needs two requests, a verdict can use one if all evidence is present. */
+export function jobCeiling(
+  limit: Ceiling,
+  u: Usage,
+  cap: typeof READ,
+  jobs: number,
+  minimumTokens: number,
+  requestMs: number,
+): Ceiling {
+  const left = leftUnder(limit, u)
+  const requests = cap.minimumRequests
+  const ms = Math.ceil(requestMs * requests)
+  const count = Math.max(
+    1,
+    Math.min(
+      jobs,
+      Math.floor(left.requests / requests),
+      Math.floor(left.tokens / Math.max(1, minimumTokens)),
+      Math.floor(left.ms / Math.max(1, ms)),
+    ),
+  )
+  // Give indivisible spare requests to the front of the severity queue.
+  const share = (remaining: number, max: number, min: number) =>
+    Math.min(remaining, max, Math.max(min, Math.ceil(remaining / count)))
+  // If one call per remaining group still fits, protect it. A direct
+  // assessment needs no tool round, even when token estimates are high.
+  const requestCap =
+    cap === READ && jobs <= left.requests
+      ? Math.min(cap.requests, left.requests - jobs + 1)
+      : cap.requests
+  return {
+    requests: u.requests + share(left.requests, requestCap, requests),
+    toolCalls: u.toolCalls + share(left.toolCalls, cap.toolCalls, cap.minimumTools),
+    tokens: u.tokens + share(left.tokens, cap.tokens, minimumTokens),
+    deadline: u.now + share(left.ms, cap.ms, ms),
   }
 }
 
@@ -302,41 +238,6 @@ export const roundsLeft = (
     costs.requestMs > 0 ? Math.floor(left.ms / costs.requestMs) - 1 : Number.POSITIVE_INFINITY
   return Math.max(0, Math.min(turnsLeft, left.requests - 1, left.toolCalls, byTokens + 1, byTime))
 }
-
-/**
- * A planned part's smallest useful run (one tool round and its answer) may cost at most this share
- * of the investigation tokens, so one part cannot exhaust the pool and later parts still start.
- */
-export const PART_SHARES = 3
-/** The single-conversation fast path may use at most half of the investigation tokens up front. */
-export const WHOLE_SHARES = 2
-
-/**
- * Tokens a group with this initial prompt needs left before it may start: the inverse of
- * `affordablePrompt`, and never less than two requests over the prompt. Mirrors the admission
- * check exactly, so a reserve made with it always admits the group.
- */
-export const admissionTokens = (
-  prompt: number,
-  calibration: number,
-  extra: { toolTokens: number; finalTokens: number; maxOutputTokens: number },
-) => {
-  const output =
-    Math.min(extra.maxOutputTokens, ROUND_OUTPUT) + Math.min(extra.maxOutputTokens, FINAL_OUTPUT)
-  const fixed = extra.toolTokens + INITIAL_GROWTH + extra.finalTokens
-  return Math.max(
-    Math.ceil(2 * calibration * prompt),
-    Math.ceil(calibration * (2 * prompt + fixed)) + output + 128 + Math.ceil(2 * calibration),
-  )
-}
-
-/** Field by field, the higher of two ceilings. */
-export const higher = (a: Ceiling, b: Ceiling): Ceiling => ({
-  requests: Math.max(a.requests, b.requests),
-  toolCalls: Math.max(a.toolCalls, b.toolCalls),
-  tokens: Math.max(a.tokens, b.tokens),
-  deadline: Math.max(a.deadline, b.deadline),
-})
 
 /**
  * Largest estimated initial prompt (system, user content and tools) whose smallest useful run, one

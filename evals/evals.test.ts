@@ -426,6 +426,49 @@ describe('scripted pipeline scenarios (no quality information)', () => {
     60_000,
   )
 
+  it('distinguishes two failures in one hunk using only unchanged callers', async () => {
+    // Same diff four times. Each caller independently handles or exposes its failure.
+    const path = 'src/catalog.ts'
+    const before = `export function findItem(key: string) {
+  if (!key) return { name: 'guest' }
+  return { name: key }
+}
+export function currency(code: string) {
+  if (code) return code
+  return 'EUR'
+}
+`
+    const after = before
+      .replace("return { name: 'guest' }", 'return null')
+      .replace("return 'EUR'", "throw Error('currency')")
+    const list: Array<EvalCase> = [0, 1, 2, 3].map((mask) => ({
+      name: `callers-${mask}`,
+      pair: 'callers',
+      kind: mask ? 'regression' : 'clean',
+      bugClass: 'combined',
+      title: 'Update catalog lookups',
+      change: { [path]: after },
+      base: {
+        [path]: before,
+        'src/item.ts': `import { findItem } from './catalog'\nconst item=findItem('')\nexport const label = ${mask & 1 ? 'item.name' : "item?.name ?? 'guest'"}\n`,
+        'src/money.ts': `import { currency } from './catalog'\nexport function unit(){ ${mask & 2 ? "return currency('')" : "try { return currency('') } catch { return 'EUR' }"} }\n`,
+      },
+      expected: [
+        ...(mask & 1 ? [{ path, line: lineOf(after, 'return null') }] : []),
+        ...(mask & 2 ? [{ path, line: lineOf(after, 'throw Error') }] : []),
+      ],
+    }))
+    const { scores } = await runAll(heuristicModel, list)
+    expect(
+      scores.map((s) => s.found),
+      formatScores(scores),
+    ).toEqual([0, 1, 1, 2])
+    expect(
+      scores.every((s) => s.ok && s.duplicates === 0),
+      formatScores(scores),
+    ).toBe(true)
+  })
+
   it('only references cases that exist and never runs live', () => {
     for (const s of scenarios) {
       expect(cases.map((c) => c.name)).toContain(s.caseName)

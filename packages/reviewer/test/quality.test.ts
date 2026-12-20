@@ -3,6 +3,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatRequest, Json, Script } from '../../../evals/scripted-provider'
 import { reviewWith, runEffect } from '../src/index'
+import { citedLocation, excerptsFor } from '../src/excerpts'
+import { makeReader, prepare } from '../src/snapshot'
 import { candidate, makeRepo, planned, startScriptedProvider, textOf } from './helpers'
 import type { Plan } from './helpers'
 
@@ -148,7 +150,121 @@ const withVerdict = (plan: Plan, evidence: Array<string>): Script => {
       : inner(req, index)
 }
 
+const excerptFixture = async () => {
+  const lines = Array.from({ length: 18 }, (_, i) =>
+    i === 8 ? 'export const anchorLine = 1' : `// ${'界'.repeat(85)}`,
+  ).join('\n')
+  const fixture = makeRepo({
+    base: { 'caller.ts': 'const callSite = use()\n' },
+    changes: [{ 'subject.ts': lines + '\n' }],
+  })
+  cleanup.push(fixture.cleanup)
+  return { repo: await runEffect(prepare({ cwd: fixture.dir, base: 'main', head: 'feature' })) }
+}
+
 describe('evidence', () => {
+  it('accepts punctuation after locations without shortening ranges or invalid revisions', () => {
+    for (const suffix of [';', ']', '”', '"', ' — caller', '(caller)', '**']) {
+      expect(citedLocation(`a.ts:12${suffix}`)).toMatchObject({ start: 12, end: 12 })
+    }
+    expect(citedLocation('a.ts:12–14@base;')).toEqual({
+      path: 'a.ts',
+      start: 12,
+      end: 14,
+      rev: 'base',
+    })
+    expect(citedLocation('a.ts:12–14@other')).toBeUndefined()
+    expect(citedLocation('a.ts:12-foo')).toBeUndefined()
+  })
+
+  it('checks evidence from a quoted path with spaces and preserves base coordinates', async () => {
+    const path = 'src/old caller.ts'
+    const { input, provider } = await setup(
+      planned({
+        final: {
+          summary: 'Regression',
+          walkthrough: [],
+          candidates: [finding({ evidence: [`\`${path}:2@base\` uses the result`] })],
+        },
+      }),
+      { ...base, [path]: CALLER },
+    )
+    const result = await runEffect(reviewWith(input))
+    expect(result.findings).toHaveLength(1)
+    expect(
+      provider.requests
+        .filter(isVerifier)
+        .map((r) => r.messages.map(textOf).join('\n'))
+        .join('\n'),
+    ).toContain(`### ${path} @ base`)
+  })
+
+  it('drops clipped padding without marking a complete citation as missing', async () => {
+    const fixture = makeRepo({
+      base: { 'file.ts': 'old\n' },
+      changes: [{ 'file.ts': `new\n${'x'.repeat(500)}\n` }],
+    })
+    cleanup.push(fixture.cleanup)
+    const snap = await runEffect(prepare({ cwd: fixture.dir, base: 'main', head: 'feature' }))
+    const reader = makeReader(snap)
+    const anchor = { path: 'file.ts', line: 1 }
+    const exact = await runEffect(excerptsFor(snap, reader, anchor, ['file.ts:1'], 6000))
+    expect(exact.complete).toBe(true)
+    expect(exact.text).not.toContain('clipped')
+    expect((await runEffect(excerptsFor(snap, reader, anchor, ['file.ts:2'], 6000))).complete).toBe(
+      false,
+    )
+  })
+
+  it('keeps the anchor and a later short caller when a cited range cannot fit', async () => {
+    const { repo } = await excerptFixture()
+    const result = await runEffect(
+      excerptsFor(
+        repo,
+        makeReader(repo),
+        { path: 'subject.ts', line: 9 },
+        ['subject.ts:1-18', 'caller.ts:1'],
+        260,
+      ),
+    )
+    expect(result.text).toContain('anchorLine')
+    expect(result.text).toContain('callSite')
+    expect(result.text).toContain('not shown')
+    expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(260)
+    expect(result.complete).toBe(false)
+  })
+
+  it('keeps complete short citations before nearby padding and accounts for UTF-8 bytes', async () => {
+    const { repo } = await excerptFixture()
+    const reader = makeReader(repo)
+    const anchor = { path: 'subject.ts', line: 9 }
+    const exact = await runEffect(
+      excerptsFor(repo, reader, anchor, ['subject.ts:9', 'caller.ts:1'], 220),
+    )
+    expect(exact.text).toContain('anchorLine')
+    expect(exact.text).toContain('callSite')
+    expect(exact.complete).toBe(true)
+    const wide = await runEffect(excerptsFor(repo, reader, anchor, ['subject.ts:8-10'], 450))
+    expect(Buffer.byteLength(wide.text)).toBeLessThanOrEqual(450)
+    expect(wide.complete).toBe(false)
+    expect(wide.text).toContain('anchorLine')
+  })
+
+  it('merges ranges bridged by a later citation instead of repeating source lines', async () => {
+    const { repo } = await excerptFixture()
+    const r = await runEffect(
+      excerptsFor(
+        repo,
+        makeReader(repo),
+        { path: 'subject.ts', line: 1 },
+        ['subject.ts:13', 'subject.ts:8'],
+        8000,
+      ),
+    )
+    expect(r.text.match(/### subject.ts @ head/g)).toHaveLength(1)
+    expect(r.complete).toBe(true)
+  })
+
   it('rejects reversed and past-the-end ranges', async () => {
     const { input } = await setup(
       planned({
@@ -171,6 +287,27 @@ describe('evidence', () => {
     // store.ts has 4 lines at base and 6 at head: line 5 exists only at head.
     expect(reasons['Base range']).toMatch(/past the end/)
     expect(result.findings).toEqual([])
+  })
+
+  it('uses the verifier explanation without passing on invented PR attribution', async () => {
+    const unsupported = 'The PR description promises this is safe.'
+    const { provider, input } = await setup(
+      withVerdict(
+        {
+          final: {
+            summary: 'Storage',
+            walkthrough: [],
+            candidates: [finding({ explanation: unsupported })],
+          },
+        },
+        [],
+      ),
+    )
+    const result = await runEffect(reviewWith(input))
+    expect(result.findings[0].explanation).toBe('title() reaches the new throw.')
+    expect(JSON.stringify(result.findings)).not.toContain(unsupported)
+    expect(JSON.stringify(provider.requests.filter(isVerifier))).not.toContain(unsupported)
+    expect(result.findings[0].evidence.some((e) => e.startsWith('Verification:'))).toBe(false)
   })
 
   it('publishes only checkable locations from the candidate and the verifier', async () => {
@@ -200,7 +337,6 @@ describe('evidence', () => {
       'src/store.ts:4 throws when the key is missing',
       'src/caller.ts:2 calls load without a catch',
       'src/store.ts:3@base returned a fallback',
-      'Verification: title() reaches the new throw.',
     ])
     // The verifier sees what else changed and the proposed fix, not only the anchored file.
     const verifier = provider.requests.find(isVerifier)!

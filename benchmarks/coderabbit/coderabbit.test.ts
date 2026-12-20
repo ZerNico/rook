@@ -18,6 +18,8 @@ import {
   nearbyDiff,
   nextCeiling,
   reviewCase,
+  reviewCharge,
+  runQueue,
   TOKEN_STOP,
 } from './run'
 import type { CaseRun, Judge, RookFinding } from './score'
@@ -431,6 +433,91 @@ describe('diff helpers', () => {
   })
 })
 
+describe('benchmark spending stop', () => {
+  it('never dispatches work using an invalid saved charge', async () => {
+    const raw = { version: 1 as const, runs: [run({ estimatedTokens: -900_000 })] }
+    let called = false
+    await expect(
+      runQueue(
+        [bench({ id: 'other' })],
+        raw,
+        1,
+        async () => {
+          called = true
+          return run()
+        },
+        async () => {},
+      ),
+    ).rejects.toThrow('Invalid benchmark token accounting')
+    expect(called).toBe(false)
+  })
+
+  it('reserves parallel work and never refunds a failed case when retrying it', async () => {
+    const previous = run({
+      state: 'failed',
+      id: 'a',
+      inputTokens: 100_000,
+      outputTokens: 0,
+      estimatedTokens: 200_000,
+      missingRequests: 1,
+    })
+    const raw = { version: 1 as const, runs: [previous] }
+    const caps: Array<number> = []
+    let writes = 0
+    const left = await runQueue(
+      ['a', 'b', 'c'].map((id) => bench({ id })),
+      raw,
+      3,
+      async (c, cap) => {
+        caps.push(cap)
+        return run({
+          id: c.id,
+          inputTokens: cap - 100_000,
+          outputTokens: 0,
+          estimatedTokens: 100_000,
+          missingRequests: 1,
+        })
+      },
+      async () => {
+        writes++
+      },
+      5_000_000,
+    )
+    expect(caps).toEqual([4_000_000, 700_000])
+    expect(left).toEqual(['c'])
+    expect(writes).toBe(2)
+    expect(reviewCharge(raw)).toBe(5_000_000)
+    expect(raw.runs.map((r) => r.id)).toEqual(['a', 'b'])
+    const resumed = structuredClone(raw)
+    expect(reviewCharge(resumed)).toBe(5_000_000)
+  })
+
+  it('returns unused capacity to the remaining workers and serializes saves', async () => {
+    const raw = { version: 1 as const, runs: [] as Array<CaseRun> }
+    let busy = false
+    const caps: Array<number> = []
+    const left = await runQueue(
+      ['a', 'b', 'c'].map((id) => bench({ id })),
+      raw,
+      3,
+      async (c, cap) => {
+        caps.push(cap)
+        return run({ id: c.id, inputTokens: 500_000, outputTokens: 0 })
+      },
+      async () => {
+        expect(busy).toBe(false)
+        busy = true
+        await Promise.resolve()
+        busy = false
+      },
+      5_000_000,
+    )
+    expect(left).toEqual([])
+    expect(caps).toEqual([4_000_000, 1_000_000, 4_000_000])
+    expect(reviewCharge(raw)).toBe(1_500_000)
+  })
+})
+
 describe('config', () => {
   it('reads a private profile and never echoes its values', () => {
     const ok = parseConfigFile(
@@ -460,6 +547,62 @@ describe('end to end on a synthetic repository', () => {
   afterEach(async () => {
     await provider?.close()
     await judgeProvider?.close()
+  })
+
+  it.each(['failed', 'complete'] as const)(
+    'records charged estimates separately on a %s review with missing usage',
+    async (state) => {
+      const repo = makeRepo({
+        base: { 'README.md': 'start\n' },
+        changes: [{ 'src/a.ts': 'const a = 1\n' }],
+      })
+      try {
+        provider = await startScriptedProvider((_, i) => {
+          if (i === 0) {
+            return { content: 'done', usage: { prompt_tokens: 120, completion_tokens: 15 } }
+          }
+          return state === 'complete'
+            ? { review: { summary: 'Checked', candidates: [], walkthrough: [] }, usage: null }
+            : { content: 'invalid', usage: null }
+        })
+        const result = await reviewCase(
+          repo.dir,
+          bench({ base: repo.commits.base, head: repo.commits.head }),
+          { model: { model: 'stub', baseUrl: provider.baseUrl } },
+        )
+        expect(result.state).toBe(state)
+        expect(result.requests).toBe(provider.requests.length)
+        expect(result.inputTokens).toBe(120)
+        expect(result.outputTokens).toBe(15)
+        expect(result.missingRequests).toBe(result.requests - 1)
+        expect(result.estimatedTokens).toBeGreaterThan(4096)
+        const score = await scoreCase(bench(), result, stubJudge({ same: false }).judge, 1)
+        const summary = summarize([score])
+        expect(summary.totals.casesWithoutUsage).toBe(1)
+        expect(summary.totals.estimatedTokens).toBe(result.estimatedTokens)
+      } finally {
+        repo.cleanup()
+      }
+    },
+  )
+
+  it('records an empty review as zero spend, not missing usage', async () => {
+    const repo = makeRepo({
+      base: { 'README.md': 'start\n' },
+      changes: [{ '.env': 'EXCLUDED=fixture\n' }],
+    })
+    try {
+      provider = await startScriptedProvider(() => ({ content: 'unexpected' }))
+      const result = await reviewCase(
+        repo.dir,
+        bench({ base: repo.commits.base, head: repo.commits.head, answers: [] }),
+        { model: { model: 'stub', baseUrl: provider.baseUrl } },
+      )
+      expect(result).toMatchObject({ requests: 0, inputTokens: 0, outputTokens: 0 })
+      expect(provider.requests).toHaveLength(0)
+    } finally {
+      repo.cleanup()
+    }
   })
 
   it('reviews like the server, records coverage and excerpts, and scores with a blind judge', async () => {

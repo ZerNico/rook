@@ -1,6 +1,4 @@
-// Rounds past a group's plan: a group may keep reading while its last round found new code and
-// the shared pool can pay for another round and the answer, after the minimum every later group
-// and verification still need. Synthetic repository and scripted provider only.
+import { reporting } from '../../../evals/scripted-provider'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hasCompleteCoverage } from '@rook/core'
 import type { Progress } from '@rook/core'
@@ -64,7 +62,7 @@ const sequential =
     const rounds = toolRounds(req)
     const slow = entries.filter(([, path]) => (needs[path] ?? 0) > 0)
     const owed = slow.filter(([, path]) => rounds < (needs[path] ?? 0))
-    if (!req.response_format) {
+    if (!reporting(req)) {
       if (owed.length > 0) {
         return {
           toolCalls: owed.map(([, path]) => ({
@@ -81,7 +79,7 @@ const sequential =
     const marker = /^\s*(\d+) \+ .*BUG_MARKER/m.exec(text)
     const markerPath = entries.find(([, path]) => text.includes(path) && path.endsWith('003.ts'))
     return {
-      content: JSON.stringify({
+      review: {
         summary: 'Checked.',
         walkthrough: [],
         ...(wantsAssessment(req)
@@ -106,7 +104,7 @@ const sequential =
                 },
               ]
             : [],
-      }),
+      },
     }
   }
 
@@ -133,10 +131,10 @@ const setup = async (
 const lazy = (req: ChatRequest): ScriptReply =>
   isVerifier(req)
     ? { content: JSON.stringify({ verdict: 'rejected', reason: 'no', evidence: [] }) }
-    : !req.response_format
+    : !reporting(req)
       ? { content: 'done' }
       : {
-          content: JSON.stringify({
+          review: {
             summary: 'All fine.',
             walkthrough: [],
             candidates: [],
@@ -146,7 +144,7 @@ const lazy = (req: ChatRequest): ScriptReply =>
                   entriesOf(req).map(([id]) => id),
                 )
               : null),
-          }),
+          },
         }
 
 describe('rounds past the plan', () => {
@@ -165,7 +163,7 @@ describe('rounds past the plan', () => {
         .filter((c) => c.function.arguments.includes(slow))
       expect(new Set(slowReads.map((c) => c.function.arguments)).size).toBe(reads)
       // Its group has a lot of new logic, so it was planned with three read rounds and an
-      // explicit assessment. Reads past those three come from rounds granted past the plan.
+      // explicit assessment. Later reads use the same fixed job ceiling.
       const assessments = provider.requests.filter(
         (r) => wantsAssessment(r) && entriesOf(r).some(([, path]) => path === slow),
       )
@@ -205,7 +203,7 @@ describe('rounds past the plan', () => {
     const coverage = result.coverage!
     expect(coverage.filesCompleted).toBe(coverage.filesPlanned - 2)
     expect(result.skipped.map((s) => s.path).sort()).toEqual([first, last])
-    // Both were granted rounds past their plan before the shared pool said no.
+    // Both had room for additional reads inside their ceilings.
     for (const path of [first, last]) {
       const reads = provider.requests
         .flatMap((r) => r.messages)
@@ -228,14 +226,14 @@ describe('rounds past the plan', () => {
       if (isVerifier(req) || !mine) {
         return checker(req)
       }
-      if (!req.response_format) {
+      if (!reporting(req)) {
         // Always the same read, so only the first one is new.
         return toolRounds(req) < 3
           ? { toolCalls: [{ name: 'readFile', arguments: { path: stuck, endLine: 5 } }] }
           : { content: 'done' }
       }
       return {
-        content: JSON.stringify({
+        review: {
           summary: 'Checked.',
           walkthrough: [],
           candidates: [],
@@ -243,7 +241,7 @@ describe('rounds past the plan', () => {
             entries.length,
             entries.flatMap(([id]) => (id === mine[0] ? [] : [id])),
           ),
-        }),
+        },
       }
     }
     const { input } = await setup(script, [stuck])
@@ -291,11 +289,11 @@ describe('rounds past the plan', () => {
     const script = (req: ChatRequest): ScriptReply => {
       const entries = entriesOf(req)
       const mine = entries.find(([, path]) => path === walled)
-      if (isVerifier(req) || !mine || !req.response_format) {
+      if (isVerifier(req) || !mine || !reporting(req)) {
         return checker(req)
       }
       return {
-        content: JSON.stringify({
+        review: {
           summary: 'Checked.',
           walkthrough: [],
           candidates: [],
@@ -304,7 +302,7 @@ describe('rounds past the plan', () => {
               ? { id, status: 'blocked', need: null, reason: 'It depends on a generated file.' }
               : { id, status: 'checked', need: null, reason: null },
           ),
-        }),
+        },
       }
     }
     const { provider, input } = await setup(script, [walled])
@@ -319,6 +317,7 @@ describe('rounds past the plan', () => {
     // Model-written reasons never reach the result.
     expect(JSON.stringify(result)).not.toContain('generated file')
     const mine = provider.requests.filter((r) => entriesOf(r).some(([, p]) => p === walled))
+    expect(mine.some((r) => firstUser(r).includes('## Focused follow-up'))).toBe(false)
     expect(mine.every((r) => !r.messages.some((m) => textOf(m).includes('more tool round')))).toBe(
       true,
     )
@@ -337,12 +336,12 @@ const needy =
   (req: ChatRequest): ScriptReply => {
     const entries = entriesOf(req)
     const mine = entries.find(([, p]) => p === path)
-    if (isVerifier(req) || !mine || !req.response_format) {
+    if (isVerifier(req) || !mine || !reporting(req)) {
       return sequential({})(req)
     }
     const satisfied = firstUser(req).includes(until)
     return {
-      content: JSON.stringify({
+      review: {
         summary: 'Checked.',
         walkthrough: [],
         candidates: [],
@@ -351,7 +350,7 @@ const needy =
             ? { id, status: 'open', need, reason: null }
             : { id, status: 'checked', need: null, reason: null },
         ),
-      }),
+      },
     }
   }
 
@@ -460,21 +459,25 @@ describe('second looks seeded with what the first look needed', () => {
   it('counts a candidate restated in every answer of one conversation once', async () => {
     const slow = 'src/slow/deep.ts'
     const base = sequential({ [slow]: 5 })
+    let first = true
     const restated = (req: ChatRequest): ScriptReply => {
       const reply = base(req)
       if (
-        !req.response_format ||
+        !reporting(req) ||
         isVerifier(req) ||
         !entriesOf(req).some(([, p]) => p === slow) ||
         typeof reply !== 'object' ||
-        !('content' in reply)
+        !('review' in reply)
       ) {
         return reply
       }
+      const walkthrough = first ? [{ path: slow, description: 'Introduces the slow value.' }] : []
+      first = false
       return {
-        content: reply.content.replace(
-          /"candidates":\[[^\]]*\]/,
-          `"candidates":${JSON.stringify([
+        review: {
+          ...reply.review,
+          walkthrough,
+          candidates: [
             {
               path: slow,
               line: 1,
@@ -486,8 +489,8 @@ describe('second looks seeded with what the first look needed', () => {
               evidence: [`${slow}:1 sets the value`],
               suggestion: null,
             },
-          ])}`,
-        ),
+          ],
+        },
       }
     }
     const { provider, input } = await setup(restated, [slow])
@@ -497,6 +500,10 @@ describe('second looks seeded with what the first look needed', () => {
     )
     expect(answers.length).toBeGreaterThan(1)
     expect(result.findings.filter((f) => f.path === slow)).toHaveLength(1)
+    expect(result.walkthrough).toContainEqual({
+      path: slow,
+      description: 'Introduces the slow value.',
+    })
     expect(result.rejected.filter((r) => r.reason.startsWith('Duplicate'))).toEqual([])
   }, 60_000)
 })

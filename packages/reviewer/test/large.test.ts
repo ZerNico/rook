@@ -1,3 +1,4 @@
+import { reporting } from '../../../evals/scripted-provider'
 // End-to-end large-review behavior against a local scripted provider: planned parts in fresh
 // conversations, per-request fit and output caps, overflow recovery, partial coverage and budgets.
 import { afterEach, describe, expect, it } from 'vitest'
@@ -6,7 +7,7 @@ import type { Progress } from '@rook/core'
 import { makeContextBudget, tokensToBytes } from '../src/context'
 import { reviewWith, runEffect } from '../src/index'
 import type { ChatRequest, ScriptReply } from '../../../evals/scripted-provider'
-import { isAssessment, makeRepo, startScriptedProvider, statuses, textOf } from './helpers'
+import { makeRepo, startScriptedProvider, statuses, textOf } from './helpers'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -64,7 +65,7 @@ const OVERFLOW = {
 } as const
 
 /**
- * Investigators answer without tools and report the marker line if their part shows it; the
+ * Investigators skip repository reads and report the marker line if their part shows it; the
  * verifier confirms. `override` can replace any reply.
  */
 const script =
@@ -75,7 +76,7 @@ const script =
     if (custom) {
       return custom
     }
-    if (!req.response_format) {
+    if (!req.response_format && !reporting(req)) {
       return { content: 'done' }
     }
     if (kind === 'verify') {
@@ -83,11 +84,11 @@ const script =
     }
     const { paths, marker } = inventoryOf(userText(req))
     return {
-      content: JSON.stringify({
+      review: {
         summary:
           kind === 'synthesis' ? 'Whole change summary.' : `Part with ${paths.length} files.`,
         walkthrough: paths.map((path) => ({ path, description: 'changed' })),
-        ...(isAssessment(req.response_format)
+        ...(reporting(req)
           ? statuses(
               paths.length,
               paths.map((_, i) => i + 1),
@@ -108,7 +109,7 @@ const script =
               },
             ]
           : [],
-      }),
+      },
     }
   }
 
@@ -158,10 +159,10 @@ const withNotes =
       return { status: 422, body: { error: { message: 'unprocessable' } } }
     }
     const reply = script()(req)
-    if (kind === 'verify' || !req.response_format || typeof reply !== 'object') {
+    if (kind === 'verify' || !reporting(req) || typeof reply !== 'object') {
       return reply
     }
-    if (!('content' in reply)) {
+    if (!('review' in reply)) {
       return reply
     }
     const notes =
@@ -171,7 +172,7 @@ const withNotes =
             { kind: 'chore', text: 'Module values are regenerated.' },
             { kind: 'tests', text: `Covers ${paths[0] ?? 'nothing'}.` },
           ]
-    return { content: JSON.stringify({ ...JSON.parse(reply.content), notes }) }
+    return { review: { ...reply.review, notes } }
   }
 
 describe('large reviews', () => {
@@ -218,7 +219,7 @@ describe('large reviews', () => {
     // The regression at the end of one huge hunk is anchored at its original line.
     expect(result.findings.map((f) => [f.path, f.line])).toEqual([['src/huge.ts', 2990]])
     // Each part is a fresh conversation; every changed file appears in exactly one part.
-    const parts = provider.requests.filter((r) => kindOf(r) === 'part' && !r.response_format)
+    const parts = provider.requests.filter((r) => kindOf(r) === 'part' && !reporting(r))
     expect(parts.length).toBe(coverage.groupsPlanned)
     const seen = parts.flatMap((r) => inventoryOf(userText(r)).paths)
     expect(seen.filter((p) => p.startsWith('src/m/')).sort()).toEqual(
@@ -275,7 +276,7 @@ describe('large reviews', () => {
     let rejected = 0
     const { provider, input } = await setup(
       script((req, kind) => {
-        if (kind !== 'part' || req.response_format) {
+        if (kind !== 'part' || reporting(req)) {
           return undefined
         }
         const tools = req.messages.filter((m) => m.role === 'tool')
@@ -338,7 +339,7 @@ describe('large reviews', () => {
     expect(coverage.reviewedLines).toBe(coverage.changedLines)
     expect(result.findings.map((f) => [f.path, f.line])).toEqual([['src/mod7.ts', 21]])
     // No replay: each completed part asked for exactly one result.
-    const finals = provider.requests.filter((r) => kindOf(r) === 'part' && r.response_format)
+    const finals = provider.requests.filter((r) => kindOf(r) === 'part' && reporting(r))
     expect(finals).toHaveLength(coverage.groupsCompleted)
   })
 
@@ -418,21 +419,27 @@ describe('large reviews', () => {
     })
   })
 
-  it('stops planning parts at the request budget and keeps room for verification', async () => {
-    const { provider, input } = await setup(script(), twelve(0), SMALL)
-    const result = await runEffect(reviewWith(input, { budget: { maxRequests: 6 } }))
-    const coverage = result.coverage!
-    expect(coverage.groupsCompleted).toBeGreaterThan(0)
-    expect(coverage.groupsCompleted).toBeLessThan(coverage.groupsPlanned)
-    expect(result.complete).toBe(false)
-    expect(result.summary).toMatch(/Request or token budget exhausted before review started/)
-    expect(result.findings.map((f) => f.path)).toEqual(['src/mod0.ts'])
-    expect(provider.requests.length).toBeLessThanOrEqual(6)
-  })
+  it.each([3, 6])(
+    'protects verification and covers as many groups as fit in %i requests',
+    async (maxRequests) => {
+      const { provider, input } = await setup(script(), twelve(0), SMALL)
+      const result = await runEffect(reviewWith(input, { budget: { maxRequests } }))
+      const coverage = result.coverage!
+      expect(coverage.groupsCompleted).toBeGreaterThan(0)
+      if (maxRequests === 3) {
+        expect(coverage.groupsCompleted).toBeLessThan(coverage.groupsPlanned)
+        expect(result.complete).toBe(false)
+        expect(result.summary).toMatch(/Request or token budget exhausted before review started/)
+      } else {
+        expect(coverage.groupsCompleted).toBe(coverage.groupsPlanned)
+        expect(result.complete).toBe(true)
+      }
+      expect(result.findings.map((f) => f.path)).toEqual(['src/mod0.ts'])
+      expect(provider.requests.length).toBeLessThanOrEqual(maxRequests)
+    },
+  )
 
-  it('reclaims unused verification headroom for parts that need more context, within the hard limits', async () => {
-    // A small model keeps asking for context, so no part finishes cleanly and
-    // the clean-group reclaim never applies. Only measured reclaim helps.
+  it('keeps later groups and verification funded even when no group finishes cleanly', async () => {
     const budget = { maxRequests: 24, maxToolCalls: 48, maxVerifications: 2 }
     let reads = 0
     const { provider, input } = await setup(
@@ -440,7 +447,7 @@ describe('large reviews', () => {
         if (kind !== 'part') {
           return undefined
         }
-        if (!req.response_format) {
+        if (!reporting(req)) {
           const startLine = 1 + (reads++ % 20)
           return {
             toolCalls: [{ name: 'readFile', arguments: { path: 'src/mod0.ts', startLine } }],
@@ -448,13 +455,12 @@ describe('large reviews', () => {
         }
         // Assess only the entry with the marker; the rest need more context.
         const reply = script()(req)
-        if (typeof reply !== 'object' || !('content' in reply)) {
+        if (typeof reply !== 'object' || !('review' in reply)) {
           return reply
         }
         const { paths, marker } = inventoryOf(userText(req))
         const { files } = statuses(paths.length, marker ? [1] : [])
-        // A repeated key wins in JSON.parse, overriding the default full assessment.
-        return { content: reply.content.replace(/\}$/, `,"files":${JSON.stringify(files)}}`) }
+        return { review: { ...reply.review, files } }
       }),
       {
         base: { 'README.md': 'x\n' },
@@ -475,10 +481,10 @@ describe('large reviews', () => {
     const d = result.diagnostics!
     expect(provider.requests.length).toBeLessThanOrEqual(budget.maxRequests)
     expect(result.usage.toolCalls).toBeLessThanOrEqual(budget.maxToolCalls)
-    // More than the initial 65% investigation share, but the candidate is still verified.
-    expect(d.stages.investigation.requests).toBeGreaterThan(Math.floor(0.65 * budget.maxRequests))
+    // The reads can use more than 15 requests, leaving two per allowed check.
+    expect(d.stages.investigation.requests).toBeGreaterThan(15)
     expect(d.stages.investigation.requests).toBeLessThanOrEqual(
-      Math.floor(0.85 * budget.maxRequests),
+      budget.maxRequests - 2 * budget.maxVerifications,
     )
     expect(d.stops.filter((s) => s.stage === 'verification')).toEqual([])
     expect(result.findings.map((f) => f.path)).toEqual(['src/mod2.ts'])
@@ -486,7 +492,7 @@ describe('large reviews', () => {
     const coverage = result.coverage!
     // A part may answer again after rounds past its plan, so count conversations, not answers.
     const answered = new Set(
-      provider.requests.filter((r) => kindOf(r) === 'part' && r.response_format).map(userText),
+      provider.requests.filter((r) => kindOf(r) === 'part' && reporting(r)).map(userText),
     )
     expect(answered.size).toBe(coverage.groupsPlanned)
     expect(coverage.groupsCompleted).toBeLessThan(coverage.groupsPlanned)
@@ -503,7 +509,7 @@ describe('large reviews', () => {
         if (kind !== 'part' || !greedy(req)) {
           return undefined
         }
-        if (!req.response_format) {
+        if (!reporting(req)) {
           return {
             toolCalls: [
               {
@@ -514,7 +520,7 @@ describe('large reviews', () => {
           }
         }
         const reply = script()(req)
-        if (typeof reply !== 'object' || !('content' in reply)) {
+        if (typeof reply !== 'object' || !('review' in reply)) {
           return reply
         }
         const candidates = Array.from({ length: 6 }, (_, i) => ({
@@ -528,12 +534,7 @@ describe('large reviews', () => {
           evidence: [`src/mod0.ts:${i + 2} changes the value`],
           suggestion: null,
         }))
-        return {
-          content: reply.content.replace(
-            /"candidates":\[[^\]]*\]/,
-            `"candidates":${JSON.stringify(candidates)}`,
-          ),
-        }
+        return { review: { ...reply.review, candidates } }
       }),
       twelve(),
       SMALL,
@@ -551,7 +552,7 @@ describe('large reviews', () => {
     let parts = 0
     const { provider, input } = await setup(
       script((req, kind) => {
-        if (kind === 'part' && !req.response_format && ++parts === 2) {
+        if (kind === 'part' && !reporting(req) && ++parts === 2) {
           return 'hang'
         }
         return undefined
@@ -593,7 +594,7 @@ const MILLION = { contextWindowTokens: 1_000_000 }
 /** Report `bytesPerToken` input tokens for each serialized request byte; collect lines sent. */
 const usageScript = (bytesPerToken: number | undefined, seen: Set<string>) =>
   script((req, kind) => {
-    if (kind === 'part' && !req.response_format) {
+    if (kind === 'part' && !reporting(req)) {
       for (const match of userText(req).matchAll(/key: '(id_\d+_\d+)'/g)) {
         seen.add(match[1])
       }
@@ -635,7 +636,7 @@ describe('large windows under a fixed 600k token budget', () => {
             prompt_tokens: Math.ceil(Buffer.byteLength(JSON.stringify(req.messages)) / 3),
             completion_tokens: 1500,
           }
-          if (!req.response_format) {
+          if (!reporting(req)) {
             return {
               toolCalls: [
                 { name: 'readFile', arguments: { path: paths[0], startLine: 1, endLine: 3 } },
@@ -652,7 +653,7 @@ describe('large windows under a fixed 600k token budget', () => {
                 : mode === 'none'
                   ? []
                   : [1, 1, paths.length + 1]
-          if (isAssessment(req.response_format)) {
+          if (reporting(req)) {
             expect(req.messages.some((m) => m.role === 'tool')).toBe(true)
             assessments++
             if (mode === 'all' || mode === 'some') {
@@ -662,7 +663,7 @@ describe('large windows under a fixed 600k token budget', () => {
             }
           }
           return {
-            content: JSON.stringify({
+            review: {
               summary: 'A summary is not coverage.',
               walkthrough: [],
               candidates: [],
@@ -670,7 +671,7 @@ describe('large windows under a fixed 600k token budget', () => {
                 mode === 'invalid'
                   ? reviewedFiles.map((id) => ({ id, status: 'checked' }))
                   : statuses(paths.length, reviewedFiles).files,
-            }),
+            },
             usage,
           }
         }),
@@ -747,7 +748,7 @@ describe('large windows under a fixed 600k token budget', () => {
     expect(provider.requests.length).toBeLessThanOrEqual(60)
   }, 60_000)
 
-  it('re-splits a part that calibrated usage made unaffordable, within bounds', async () => {
+  it('keeps the original plan when reported usage makes later groups unaffordable', async () => {
     const seen = new Set<string>()
     const progress: Array<Progress> = []
     const { provider, input } = await setup(usageScript(1.5, seen), wide(), MILLION)
@@ -756,14 +757,16 @@ describe('large windows under a fixed 600k token budget', () => {
     )
     const coverage = result.coverage!
     const initial = progress.find((p) => p.phase === 'investigating' && p.total !== undefined)
-    expect(coverage.groupsPlanned).toBeGreaterThan(initial!.total!)
-    expect(progress.some((p) => p.message.includes('remaining token budget'))).toBe(true)
+    expect(coverage.groupsPlanned).toBe(initial!.total!)
+    expect(result.diagnostics?.stops).toContainEqual({ stage: 'investigation', code: 'tokens' })
+    expect(result.usage.inputTokens! + result.usage.outputTokens!).toBeLessThanOrEqual(600_000)
     expect(result.complete).toBe(false)
     expect(hasCompleteCoverage(result)).toBe(false)
     expect(coverage.reviewedLines).toBeGreaterThan(0)
     expect(seen.size).toBeGreaterThanOrEqual(coverage.reviewedLines)
-    // The plan grew by the bounded re-split; nothing was replayed.
-    const finals = provider.requests.filter((r) => kindOf(r) === 'part' && r.response_format)
+    // No replanning or replay of expensive groups.
+    const finals = provider.requests.filter((r) => kindOf(r) === 'part' && reporting(r))
+    expect(new Set(finals.map(userText)).size).toBe(finals.length)
     expect(finals.length).toBeLessThanOrEqual(coverage.groupsPlanned)
     expect(provider.requests.length).toBeLessThanOrEqual(60)
   }, 60_000)
@@ -783,7 +786,7 @@ describe('large windows under a fixed 600k token budget', () => {
     const result = await runEffect(reviewWith(input))
     expect(result.complete).toBe(true)
     const parts = provider.requests
-      .filter((r) => kindOf(r) === 'part' && !r.response_format)
+      .filter((r) => kindOf(r) === 'part' && !reporting(r))
       .map(userText)
     expect(parts.some((t) => t.includes('A_SCOPE') && !t.includes('B_SCOPE'))).toBe(true)
     expect(parts.some((t) => t.includes('B_SCOPE') && !t.includes('A_SCOPE'))).toBe(true)
