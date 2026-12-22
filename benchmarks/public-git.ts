@@ -1,7 +1,9 @@
 // Manual benchmarks only. Fetch pinned public commits into an isolated bare repository;
 // never check out, import or execute the fetched code.
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -17,7 +19,11 @@ export interface PublicFetch {
   depth: number
 }
 
-/** Run `fn` in a temporary bare repository holding the pinned public commits, then remove it. */
+/**
+ * Run `fn` in a bare repository holding only the pinned public commits. It is temporary unless
+ * ROOK_BENCHMARK_CACHE names a private directory. Then a finished fetch is kept there and reused,
+ * so repeated runs skip the network. The commits are pinned, so a kept copy cannot go stale.
+ */
 export async function withPublicCommits<A>(
   spec: PublicFetch,
   fn: (cwd: string) => Promise<A>,
@@ -25,7 +31,17 @@ export async function withPublicCommits<A>(
   if (!slug.test(spec.repo) || !spec.commits.length || !spec.commits.every((c) => hex.test(c))) {
     throw new Error('Invalid public fetch')
   }
-  const cwd = await mkdtemp(join(tmpdir(), 'public-commit-'))
+  const cache = process.env.ROOK_BENCHMARK_CACHE
+  const kept = cache
+    ? join(cache, createHash('sha256').update(JSON.stringify(spec)).digest('hex').slice(0, 24))
+    : undefined
+  if (kept && existsSync(kept)) {
+    return fn(kept)
+  }
+  if (cache) {
+    await mkdir(cache, { recursive: true, mode: 0o700 })
+  }
+  const cwd = await mkdtemp(join(cache ?? tmpdir(), 'public-commit-'))
   // Fetch is deliberately unauthenticated. No shared objects, config, credential helpers or hooks.
   const git = (...args: Array<string>) =>
     execFileSync(
@@ -63,6 +79,15 @@ export async function withPublicCommits<A>(
       `https://github.com/${spec.repo}.git`,
       ...spec.commits,
     )
+    if (kept) {
+      // Another process may have finished the same fetch first. Either copy is complete.
+      await rename(cwd, kept).catch((error: unknown) => {
+        if (!existsSync(kept)) {
+          throw error
+        }
+      })
+      return await fn(kept)
+    }
     return await fn(cwd)
   } finally {
     await rm(cwd, { recursive: true, force: true })
