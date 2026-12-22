@@ -160,6 +160,9 @@ const normalized = (text: string) =>
     .replaceAll(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
 
+/** One finding across pushes: its file and title, whatever line it moved to. */
+export const titleKey = (f: { path: string; title: string }) => `${f.path}\0${normalized(f.title)}`
+
 /** The same finding title, as GitHub's fingerprint compares it. */
 export const sameTitle = (a: string, b: string) => normalized(a) === normalized(b)
 

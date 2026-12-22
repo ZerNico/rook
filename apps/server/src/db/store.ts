@@ -24,6 +24,7 @@ import {
   eq,
   getColumns,
   gt,
+  gte,
   lt,
   or,
   inArray,
@@ -52,6 +53,7 @@ import {
   threadReplies as threadRepliesTable,
 } from './schema'
 import type { CommandOutcome, Continuation, EventKind, SeriesProgress } from './schema'
+import { FIX_DAYS, fixCounts, readFollowUp } from '../fixes'
 import { makeReplyStore } from './replies'
 
 export const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url))
@@ -1677,7 +1679,30 @@ export const makeStore = Effect.gen(function* () {
           )
           .orderBy(desc(t.createdAt), desc(t.id))
           .limit(41)
+        const fixes =
+          after || term
+            ? undefined
+            : fixCounts(
+                yield* db
+                  .select({
+                    number: t.number,
+                    inline: t.inline,
+                    followUp: sql<unknown>`json_extract(${t.result},'$.followUp.findings')`.mapWith(
+                      readFollowUp,
+                    ),
+                  })
+                  .from(t)
+                  .where(
+                    and(
+                      eq(t.repositoryId, repositoryId),
+                      eq(t.publication, 'published'),
+                      gte(t.createdAt, new Date(Date.now() - FIX_DAYS * 86_400_000).toISOString()),
+                    ),
+                  )
+                  .orderBy(asc(t.createdAt), asc(t.id)),
+              )
         return {
+          ...(fixes?.posted ? { fixes: { days: FIX_DAYS, ...fixes } } : null),
           items: rows.slice(0, 40).map(({ publication, preview, pass, findings, ...row }) => ({
             ...row,
             preview: publication === 'none' && (preview || row.phase === 'completed'),

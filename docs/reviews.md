@@ -42,4 +42,4 @@ Rook distinguishes **new** and **still-present** findings from **addressed**, **
 
 Open **Review history** in the review header to inspect an earlier push, retry or pass without starting new work. The picker draws from the latest 200 runs across the instance. Older direct links still work.
 
-For the full archive, choose **Repositories → View reviews** or select the repository name in a review header. Search by `#number`, title, branch, author, commit SHA or model. Retrying a review starts a private run pinned to the saved revision. To review a newer commit yourself, choose **New review**.
+For the full archive, choose **Repositories → View reviews** or select the repository name in a review header. Search by `#number`, title, branch, author, commit SHA or model. On a publishing repository, the page also shows how many of the comments Rook posted in the last 90 days were confirmed fixed. Only fixes Rook checked in a later review count, so the real share can be higher. Retrying a review starts a private run pinned to the saved revision. To review a newer commit yourself, choose **New review**.
