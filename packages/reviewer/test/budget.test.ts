@@ -663,6 +663,27 @@ describe('budget scheduling (scripted provider)', () => {
     expect(userText(starts[1])).not.toContain('Minor follow-up')
   })
 
+  it('does not check or post a confirmed issue again when the second look words it differently', async () => {
+    const [minor, major] = twoCandidates.candidates
+    const reworded = {
+      ...major,
+      title: 'Same failure in other words',
+      trigger: 'Another description of the trigger.',
+      consequence: 'Another description of the result.',
+    }
+    const first = planned({ final: { ...twoCandidates, candidates: [major] } })
+    const second = planned({
+      final: { ...twoCandidates, candidates: [reworded, minor] },
+    })
+    const { input, provider } = await setup((req, i) =>
+      (userText(req).includes('## Independent check') ? second : first)(req, i),
+    )
+    const result = await runEffect(reviewWith(input, { budget: { investigators: 2 } }))
+    expect(result.complete).toBe(true)
+    expect(result.findings.map((f) => f.title)).toEqual([major.title, minor.title])
+    expect(provider.requests.filter((r) => isVerifier(r) && r.response_format)).toHaveLength(2)
+  })
+
   it.each([false, true])(
     'only uses spare hard budget for one excerpt verdict per extra claim (fixed: %s)',
     async (fixed) => {

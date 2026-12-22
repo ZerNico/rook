@@ -202,6 +202,16 @@ export const verifyQueue = (
         if (!invalid && checked.some((prev) => sameCandidate(prev, candidate))) {
           continue
         }
+        // Only optional looks add claims after a confirmation. They word the same failure
+        // differently, so match the line and don't check or post it twice.
+        if (
+          !invalid &&
+          confirmed.some(
+            ({ finding }) => finding.path === candidate.path && finding.line === candidate.line,
+          )
+        ) {
+          continue
+        }
         // A cut parent and its successful child may return the same answer.
         if (
           work.orphans.includes(raw) &&
