@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { GitHubClient } from '../src/client'
-import { HttpError } from '../src/errors'
+import { HttpError, NotSentError } from '../src/errors'
 import { octokitTransport } from '../src/transport'
 import type { Transport } from '../src/transport'
 
@@ -102,6 +102,8 @@ function handle(req: IncomingMessage, res: ServerResponse, body: string) {
       token: writes ? RESOLVE_TOKEN : INSTALLATION_TOKEN,
       expires_at: '2999-01-01T00:00:00Z',
     })
+  } else if (/^\/app\/installations\/(422|502)\/access_tokens$/.test(url)) {
+    reply(res, url.includes('502') ? 502 : 422, { message: 'No token' })
   } else if (req.method === 'POST' && url === '/graphql') {
     reply(res, body.includes('broken') ? 502 : 200, { data: {} })
   } else if (req.method === 'GET' && url === '/repos/acme/widgets/pulls/5') {
@@ -150,6 +152,16 @@ const readWritable = () =>
     'GET /repos/{owner}/{repo}/pulls/{pull_number}',
     { owner: 'acme', repo: 'widgets', pull_number: 5 },
     {},
+  )
+
+const failedResolve = (installationId: number) =>
+  rejectionOf(
+    transport.request(
+      { kind: 'installation', installationId, resolveIn: 900 },
+      'POST /graphql',
+      { query: 'mutation' },
+      {},
+    ),
   )
 
 describe('octokit transport (loopback)', () => {
@@ -244,6 +256,18 @@ describe('octokit transport (loopback)', () => {
       repository_ids: [900],
       permissions: { contents: 'read' },
     })
+  })
+
+  it('says a resolve was never sent when its token request failed', async () => {
+    seen = []
+    const down = await failedResolve(502)
+    expect(down).toBeInstanceOf(NotSentError)
+    expect(down).toMatchObject({ status: 502, uncertain: false })
+    // A refusal is final, not worth another try.
+    const refused = await failedResolve(422)
+    expect(refused).not.toBeInstanceOf(NotSentError)
+    expect(refused).toMatchObject({ status: 422, uncertain: false })
+    expect(seen.map((s) => s.url)).not.toContain('/graphql')
   })
 
   it('revokes a token using that token', async () => {

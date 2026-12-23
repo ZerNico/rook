@@ -414,6 +414,26 @@ describe('the resolve command', () => {
     ])
   })
 
+  it('sends a resolve later when nothing went out the first time', async () => {
+    const { running, state } = await ready()
+    state.threads = [{ ...THREAD, id: 'A', rootId: '1', replies: [] }]
+    state.commands = [{ id: 'r', number: 5, createdAt: new Date().toISOString(), kind: 'resolve' }]
+    state.threadImpl = async (_kind, _guard, delivery) => {
+      await delivery.beforeWrite()
+      return { status: 'retry' }
+    }
+    await poll(running)
+    await flush(running)
+    await flush(running)
+    expect(state.threads[0].resolved).toBe(false)
+    state.threadImpl = undefined
+    for (let i = 1; i < 5; i++) {
+      await flush(running, Date.now() + i * 600_000)
+    }
+    expect(state.threadWrites).toEqual(['resolve:A'])
+    expect(state.comments.map((c) => c.body)).toEqual(['Rook resolved 1 thread.'])
+  })
+
   it('counts a resolve that may have gone out as unconfirmed after a restart', async () => {
     const { dir, running, state } = await ready()
     state.threads = [{ ...THREAD, id: 'A', rootId: '1', replies: [] }]

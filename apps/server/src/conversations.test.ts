@@ -126,7 +126,7 @@ const published = async (running: Running, state: FakeState) => {
 }
 
 /** Answer a reply on the fixing push, then let that push's review verify the fix too. */
-const answerThenVerify = async (fixed: boolean, denyResolve = false) => {
+const answerThenVerify = async (answers: Array<boolean>, denyResolve = false) => {
   const { running, client, state } = await ready()
   await published(running, state)
   state.threads[0].denyResolve = denyResolve
@@ -134,7 +134,7 @@ const answerThenVerify = async (fixed: boolean, denyResolve = false) => {
   state.answerImpl = async () => ({
     ok: true,
     reply: 'I read the current code.',
-    ...(fixed ? { fixed: true as const } : null),
+    ...(answers[state.answers.length - 1] ? { fixed: true as const } : null),
     usage: { requests: 2, toolCalls: 1, inputTokens: 800, outputTokens: 90 },
   })
   state.reviewImpl = async (input) => {
@@ -158,10 +158,13 @@ const answerThenVerify = async (fixed: boolean, denyResolve = false) => {
       },
     }
   }
-  state.replies = [reply()]
-  await poll(running)
-  await answerAll(running)
-  await flush(running)
+  for (let i = 0; i < answers.length; i++) {
+    state.replies = [reply()]
+    await poll(running)
+    await answerAll(running)
+    await flush(running)
+    await sleep(2)
+  }
   await drain(running)
   await flush(running)
   await flush(running)
@@ -244,20 +247,32 @@ describe('answers in review threads', () => {
   })
 
   it('resolves without a second reply when the answer already confirmed the fix', async () => {
-    expect(await answerThenVerify(true)).toEqual({
+    expect(await answerThenVerify([true])).toEqual({
       writes: ['reply:T_1', 'resolve:T_1'],
       threads: [{ index: 0, state: 'resolved' }],
     })
     // An answer that didn't confirm it leaves the review's own reply in place.
-    expect((await answerThenVerify(false)).writes).toEqual([
+    expect((await answerThenVerify([false])).writes).toEqual([
       'reply:T_1',
       'reply:T_1',
       'resolve:T_1',
     ])
-    expect(await answerThenVerify(true, true)).toEqual({
+    expect(await answerThenVerify([true], true)).toEqual({
       writes: ['reply:T_1', 'resolve:T_1'],
       threads: [{ index: 0, state: 'replied', reason: 'denied' }],
     })
+    // The latest answer counts, whichever way it went.
+    expect((await answerThenVerify([true, false])).writes).toEqual([
+      'reply:T_1',
+      'reply:T_1',
+      'reply:T_1',
+      'resolve:T_1',
+    ])
+    expect((await answerThenVerify([false, true])).writes).toEqual([
+      'reply:T_1',
+      'reply:T_1',
+      'resolve:T_1',
+    ])
   })
 
   it('rechecks the pull request right before answering', async () => {

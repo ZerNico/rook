@@ -510,7 +510,16 @@ export function actionPump<E>(
                 : 'unknown',
           )
         case 'retry':
-          return yield* store.advanceAction(row.id, fresh, later(fresh, time, receipt.retryAfterMs))
+          // Nothing went out, so this thread is due again, not only looked up.
+          return yield* store.advanceAction(row.id, fresh, {
+            ...later(fresh, time, receipt.retryAfterMs),
+            target: {
+              ...freshTarget,
+              threads: (freshTarget.threads ?? threads).map((t) =>
+                t.threadId === next.threadId ? { ...t, state: 'pending' as const } : t,
+              ),
+            },
+          })
         case 'missing': {
           // A resolve that may have gone out is only looked up again, then counted as
           // unconfirmed. It is never sent twice.

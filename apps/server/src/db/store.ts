@@ -2317,7 +2317,7 @@ export const makeStore = Effect.gen(function* () {
               ),
           ),
         ),
-    /** Rook's posted answer in this thread that already confirmed the fix at this commit. */
+    /** Rook's latest answer in this thread at this commit, if it is posted and confirmed the fix. */
     fixedAnswer: (at: {
       repositoryId: string
       number: number
@@ -2332,14 +2332,17 @@ export const makeStore = Effect.gen(function* () {
             eq(actionsTable.repositoryId, at.repositoryId),
             eq(actionsTable.number, at.number),
             eq(actionsTable.kind, 'answer'),
-            eq(actionsTable.state, 'done'),
             eq(actionsTable.headSha, at.headSha),
+            // An answer that may be out counts, so a newer one can take an older one back.
+            notInArray(actionsTable.state, ['skipped', 'failed']),
           ),
         )
+        .orderBy(desc(actionsTable.createdAt))
         .pipe(
-          Effect.map((rows) =>
-            rows.find((row) => row.target?.fixed && row.target.threadId === at.threadId),
-          ),
+          Effect.map((rows) => {
+            const latest = rows.find((row) => row.target?.threadId === at.threadId)
+            return latest?.state === 'done' && latest.target?.fixed ? latest : undefined
+          }),
         ),
     /** Actions due now: new work, and writes whose outcome still has to be looked up. */
     dueActions: (time: number) =>

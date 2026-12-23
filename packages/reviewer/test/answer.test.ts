@@ -82,6 +82,8 @@ const answering =
     return calls ? { toolCalls: calls } : { content: JSON.stringify({ fixed: false, ...answer }) }
   }
 
+const call = (name: string, args: Record<string, string>) => [[{ name, arguments: args }]]
+
 describe('answerFinding', () => {
   it('reads the current code with the review tools and keeps excluded files out', async () => {
     const { provider, input } = await setup(
@@ -160,7 +162,7 @@ describe('answerFinding', () => {
 
   it('confirms a fix only after it read code', async () => {
     const answer = { reply: 'Confirmed, this is fixed.', fixed: true, learning: null }
-    const read = [[{ name: 'readFile', arguments: { path: 'src/users.ts' } }]]
+    const read = call('readFile', { path: 'src/users.ts' })
     const fixedAfter = async (turns: typeof read, fixed: boolean) => {
       const { input } = await setup(answering(turns, { ...answer, fixed }))
       const result = await Effect.runPromise(answerFinding(input))
@@ -169,7 +171,15 @@ describe('answerFinding', () => {
     }
     expect(await fixedAfter(read, true)).toBe(true)
     expect(await fixedAfter(read, false)).toBeUndefined()
-    expect(await fixedAfter([], true)).toBeUndefined()
+    for (const turns of [
+      [],
+      call('readFile', { path: 'src/missing.ts' }),
+      call('readFile', { path: '.env' }),
+      call('readFile', { path: 'src/users.ts', revision: 'base' }),
+      call('searchCode', { literal: 'users.get' }),
+    ]) {
+      expect(await fixedAfter(turns, true), JSON.stringify(turns)).toBeUndefined()
+    }
   })
 
   it('stays within three requests and six tool calls', async () => {

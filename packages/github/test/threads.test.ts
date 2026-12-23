@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HttpError } from '../src/errors'
+import { HttpError, NotSentError } from '../src/errors'
 import { CONFIG, FakeGitHub, HEAD, REPO, SLUG, pullPayload, setup } from './fake'
 
 const KEY = 'd'.repeat(32)
@@ -199,6 +199,19 @@ describe('replyInThread() and resolveThread()', () => {
     const { api } = setup(fake)
     expect(await api.resolveThread(CONFIG, REPO, guard, delivery())).toEqual({ status: 'denied' })
     expect(fake.threads[0].isResolved).toBe(false)
+  })
+
+  it('tries again later when the resolve token couldn’t be requested', async () => {
+    const fake = world()
+    fake.fail(
+      (c) => c.scope.kind === 'installation' && c.scope.resolveIn !== undefined,
+      new NotSentError(new HttpError(502, 'Bad gateway')),
+    )
+    const { api } = setup(fake)
+    expect(await api.resolveThread(CONFIG, REPO, guard, delivery())).toEqual({ status: 'retry' })
+    expect(await api.resolveThread(CONFIG, REPO, guard, delivery())).toMatchObject({
+      status: 'sent',
+    })
   })
 
   it('checks a lost resolve instead of sending it again', async () => {

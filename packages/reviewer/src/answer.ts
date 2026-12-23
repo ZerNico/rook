@@ -264,6 +264,10 @@ export const answerFinding = (
           ceiling,
           (t) => chat.generateObject({ prompt: t, schema: Answer, objectName: 'answer' }),
         ))
+      // Only lines read from a file at head count, never a failed read, a search or the base.
+      const readHead = [...talk.scope.evidence].some(
+        ([key, lines]) => key.startsWith('readFile:head:') && lines.size > 0,
+      )
       const reply = answer.reply.replaceAll(/\s+\n/g, '\n').trim()
       if (!reply) {
         return yield* Effect.fail(new AnswerStop('invalid-output'))
@@ -273,7 +277,7 @@ export const answerFinding = (
         ok: true,
         reply: reply.length > MAX_REPLY_CHARS ? `${reply.slice(0, MAX_REPLY_CHARS)}…` : reply,
         // Never on the person's word alone.
-        ...(answer.fixed && run.toolCalls > 0 ? { fixed: true as const } : null),
+        ...(answer.fixed && readHead ? { fixed: true as const } : null),
         ...(learning ? { learning } : null),
         usage: usageNow(run),
       } satisfies AnswerResult

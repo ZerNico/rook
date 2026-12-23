@@ -1,7 +1,7 @@
 import { createAppAuth } from '@octokit/auth-app'
 import { Octokit } from '@octokit/core'
 import { RequestError } from '@octokit/request-error'
-import { HttpError, errorMessage } from './errors'
+import { HttpError, NotSentError, errorMessage } from './errors'
 import { isRec } from './validate'
 import type { AppConfig } from './validate'
 
@@ -215,6 +215,9 @@ export function octokitTransport(config: AppConfig, baseUrl?: string): Transport
       const token = await mint(installationId, resolveIn, {
         contents: 'write',
         pull_requests: 'write',
+      }).catch((error: unknown) => {
+        const http = toHttpError(error)
+        throw http.uncertain ? new NotSentError(http) : http
       })
       try {
         return await sendWith(token, Date.now(), route, params, headers, signal)
