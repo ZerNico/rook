@@ -40,6 +40,16 @@ export class HttpError extends GitHubError {
   }
 }
 
+/** A step before the request failed for now, such as getting its token. The request never went out. */
+export class NotSentError extends HttpError {
+  constructor(cause: HttpError) {
+    super(cause.status, cause.message, cause.headers, { cause })
+  }
+  override get uncertain(): boolean {
+    return false
+  }
+}
+
 export class RateLimitError extends GitHubError {
   readonly retryAfterMs: number
   constructor(retryAfterMs: number, message?: string) {

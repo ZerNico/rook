@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { GitHubClient } from '../src/client'
-import { HttpError } from '../src/errors'
+import { HttpError, NotSentError } from '../src/errors'
 import { octokitTransport } from '../src/transport'
 import type { Transport } from '../src/transport'
 
@@ -20,6 +20,7 @@ interface Seen {
 }
 
 const INSTALLATION_TOKEN = 'ghs_loopbackOnlyToken'
+const RESOLVE_TOKEN = 'ghs_loopbackResolveToken'
 async function listen(target: Server): Promise<number> {
   await new Promise<void>((resolve) => {
     target.listen(0, '127.0.0.1', resolve)
@@ -85,8 +86,26 @@ function handle(req: IncomingMessage, res: ServerResponse, body: string) {
         'x-ratelimit-reset': '1999999999',
       },
     )
-  } else if (req.method === 'POST' && url === '/app/installations/77/access_tokens') {
-    reply(res, 201, { token: INSTALLATION_TOKEN, expires_at: '2999-01-01T00:00:00Z' })
+  } else if (req.method === 'GET' && /^\/app\/installations\/7[78]$/.test(url)) {
+    reply(res, 200, {
+      id: Number(url.slice(-2)),
+      permissions: {
+        metadata: 'read',
+        contents: url.endsWith('78') ? 'write' : 'read',
+        pull_requests: 'write',
+        members: 'read',
+      },
+    })
+  } else if (req.method === 'POST' && /^\/app\/installations\/7[78]\/access_tokens$/.test(url)) {
+    const writes = body.includes('"contents":"write"')
+    reply(res, 201, {
+      token: writes ? RESOLVE_TOKEN : INSTALLATION_TOKEN,
+      expires_at: '2999-01-01T00:00:00Z',
+    })
+  } else if (/^\/app\/installations\/(422|502)\/access_tokens$/.test(url)) {
+    reply(res, url.includes('502') ? 502 : 422, { message: 'No token' })
+  } else if (req.method === 'POST' && url === '/graphql') {
+    reply(res, body.includes('broken') ? 502 : 200, { data: {} })
   } else if (req.method === 'GET' && url === '/repos/acme/widgets/pulls/5') {
     reply(res, 200, { number: 5 })
   } else if (req.method === 'GET' && url === '/repos/acme/widgets/pulls/403') {
@@ -127,6 +146,24 @@ afterAll(async () => {
   })
 })
 
+const readWritable = () =>
+  transport.request(
+    { kind: 'installation', installationId: 78 },
+    'GET /repos/{owner}/{repo}/pulls/{pull_number}',
+    { owner: 'acme', repo: 'widgets', pull_number: 5 },
+    {},
+  )
+
+const failedResolve = (installationId: number) =>
+  rejectionOf(
+    transport.request(
+      { kind: 'installation', installationId, resolveIn: 900 },
+      'POST /graphql',
+      { query: 'mutation' },
+      {},
+    ),
+  )
+
 describe('octokit transport (loopback)', () => {
   it('signs app requests with a JWT and normalizes headers', async () => {
     seen = []
@@ -158,11 +195,57 @@ describe('octokit transport (loopback)', () => {
     )
     expect(res.status).toBe(200)
     expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+      'GET /app/installations/77',
       'POST /app/installations/77/access_tokens',
       'GET /repos/acme/widgets/pulls/5',
     ])
-    expect(seen[0].authorization).toMatch(/^bearer /i) // minted with the app JWT
-    expect(seen[1].authorization).toBe(`token ${INSTALLATION_TOKEN}`)
+    expect(seen[1].authorization).toMatch(/^bearer /i) // minted with the app JWT
+    expect(JSON.parse(seen[1].body)).toEqual({
+      permissions: { metadata: 'read', contents: 'read', pull_requests: 'write' },
+    })
+    expect(seen[2].authorization).toBe(`token ${INSTALLATION_TOKEN}`)
+  })
+
+  it('keeps code read-only in normal tokens when the installation could write it', async () => {
+    seen = []
+    await readWritable()
+    await readWritable()
+    // The permissions and the token are both reused.
+    expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+      'GET /app/installations/78',
+      'POST /app/installations/78/access_tokens',
+      'GET /repos/acme/widgets/pulls/5',
+      'GET /repos/acme/widgets/pulls/5',
+    ])
+    expect(JSON.parse(seen[1].body).permissions).toEqual({
+      contents: 'read',
+      metadata: 'read',
+      pull_requests: 'write',
+    })
+  })
+
+  it('resolves with a separate token for one repository and always revokes it', async () => {
+    const scope = { kind: 'installation', installationId: 78, resolveIn: 900 } as const
+    for (const query of ['mutation', 'broken']) {
+      seen = []
+      const sent = transport.request(scope, 'POST /graphql', { query }, {})
+      if (query === 'broken') {
+        expect(await rejectionOf(sent)).toMatchObject({ status: 502 })
+      } else {
+        expect((await sent).status).toBe(200)
+      }
+      expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+        'POST /app/installations/78/access_tokens',
+        'POST /graphql',
+        'DELETE /installation/token',
+      ])
+      expect(JSON.parse(seen[0].body)).toEqual({
+        repository_ids: [900],
+        permissions: { contents: 'write', pull_requests: 'write' },
+      })
+      expect(seen[1].authorization).toBe(`token ${RESOLVE_TOKEN}`)
+      expect(seen[2].authorization).toMatch(new RegExp(`${RESOLVE_TOKEN}$`))
+    }
   })
 
   it('mints a token limited to one repository with contents:read only', async () => {
@@ -173,6 +256,18 @@ describe('octokit transport (loopback)', () => {
       repository_ids: [900],
       permissions: { contents: 'read' },
     })
+  })
+
+  it('says a resolve was never sent when its token request failed', async () => {
+    seen = []
+    const down = await failedResolve(502)
+    expect(down).toBeInstanceOf(NotSentError)
+    expect(down).toMatchObject({ status: 502, uncertain: false })
+    // A refusal is final, not worth another try.
+    const refused = await failedResolve(422)
+    expect(refused).not.toBeInstanceOf(NotSentError)
+    expect(refused).toMatchObject({ status: 422, uncertain: false })
+    expect(seen.map((s) => s.url)).not.toContain('/graphql')
   })
 
   it('revokes a token using that token', async () => {

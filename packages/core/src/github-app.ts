@@ -21,7 +21,8 @@ export function appPermissions({
 }: AppShape): Partial<Record<AppPermission, AppAccess>> {
   return {
     metadata: 'read',
-    contents: 'read',
+    // GitHub only lets an App resolve its review threads with write access to code.
+    contents: posting ? 'write' : 'read',
     pull_requests: posting ? 'write' : 'read',
     // Comment events need Issues: read. Rook never writes issues.
     ...(webhook ? { issues: 'read' } : null),

@@ -11,7 +11,7 @@ Select your personal account or an organization you own. Review the permissions,
 | Choice | Permissions requested |
 | --- | --- |
 | Read only | Read repository metadata, contents and pull requests |
-| Post reviews | Read metadata and contents, read and write pull requests and checks |
+| Post reviews | Read metadata, read and write contents, pull requests and checks. Contents needs write access only to [resolve threads](publishing.md#resolving-addressed-findings) |
 | Either choice at a public HTTPS address | Also read issues and subscribe to **Pull request**, **Issue comment** and **Pull request review comment** events for [instant updates](automation.md#instant-updates) |
 
 Already have an App? Choose **I already have an App** and enter its App ID and private key, not a personal access token. The connection options are also available under **Repositories**. GitHub may require approval on the installation after a permission change.

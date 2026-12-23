@@ -107,7 +107,6 @@ export class FakeGitHub implements Transport {
     id: string
     isResolved: boolean
     viewerCanReply?: boolean
-    viewerCanResolve?: boolean
     comments: Array<Record<string, unknown>>
   }> = []
   /** GraphQL answers this instead of resolving (an error list, like GitHub with HTTP 200). */
@@ -361,7 +360,6 @@ export class FakeGitHub implements Transport {
                     id: t.id,
                     isResolved: t.isResolved,
                     viewerCanReply: t.viewerCanReply ?? true,
-                    viewerCanResolve: t.viewerCanResolve ?? true,
                     root: { nodes: t.comments.slice(0, 1) },
                     recent: { nodes: t.comments.slice(-50) },
                   })),

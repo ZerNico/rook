@@ -271,6 +271,8 @@ export interface ActionTarget {
   line?: number
   threadId?: string
   rootId?: string
+  /** Answer: it told the person the finding is fixed at `headSha`. */
+  fixed?: boolean
 }
 
 /**

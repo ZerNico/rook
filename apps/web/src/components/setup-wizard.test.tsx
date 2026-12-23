@@ -207,7 +207,7 @@ describe('Setup wizard: connect GitHub', () => {
     expect(post.getAttribute('aria-checked')).toBe('true')
     expect(access()).toEqual([
       'Repository metadata: Read',
-      'Code: Read',
+      'Code: Read and write',
       'Pull requests: Read and write',
       'Checks: Read and write',
     ])

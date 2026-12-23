@@ -67,16 +67,22 @@ const setup = async (script: Parameters<typeof startScriptedProvider>[0]) => {
 const answering =
   (
     turns: Array<Array<{ name: string; arguments: Record<string, string> }>>,
-    answer: { reply: string; learning: { text: string; path: string | null } | null },
+    answer: {
+      reply: string
+      fixed?: boolean
+      learning: { text: string; path: string | null } | null
+    },
   ) =>
   (req: ChatRequest) => {
     if (req.response_format) {
-      return { content: JSON.stringify(answer) }
+      return { content: JSON.stringify({ fixed: false, ...answer }) }
     }
     const rounds = req.messages.filter((m) => m.role === 'assistant' && m.tool_calls).length
     const calls = turns[rounds]
-    return calls ? { toolCalls: calls } : { content: JSON.stringify(answer) }
+    return calls ? { toolCalls: calls } : { content: JSON.stringify({ fixed: false, ...answer }) }
   }
+
+const call = (name: string, args: Record<string, string>) => [[{ name, arguments: args }]]
 
 describe('answerFinding', () => {
   it('reads the current code with the review tools and keeps excluded files out', async () => {
@@ -151,6 +157,28 @@ describe('answerFinding', () => {
       const result = await Effect.runPromise(answerFinding(bad.input))
       expect(result.ok).toBe(true)
       expect(result.ok && result.learning).toBeUndefined()
+    }
+  })
+
+  it('confirms a fix only after it read code', async () => {
+    const answer = { reply: 'Confirmed, this is fixed.', fixed: true, learning: null }
+    const read = call('readFile', { path: 'src/users.ts' })
+    const fixedAfter = async (turns: typeof read, fixed: boolean) => {
+      const { input } = await setup(answering(turns, { ...answer, fixed }))
+      const result = await Effect.runPromise(answerFinding(input))
+      expect(result.ok).toBe(true)
+      return result.ok && result.fixed
+    }
+    expect(await fixedAfter(read, true)).toBe(true)
+    expect(await fixedAfter(read, false)).toBeUndefined()
+    for (const turns of [
+      [],
+      call('readFile', { path: 'src/missing.ts' }),
+      call('readFile', { path: '.env' }),
+      call('readFile', { path: 'src/users.ts', revision: 'base' }),
+      call('searchCode', { literal: 'users.get' }),
+    ]) {
+      expect(await fixedAfter(turns, true), JSON.stringify(turns)).toBeUndefined()
     }
   })
 

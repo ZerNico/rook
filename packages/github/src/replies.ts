@@ -1,6 +1,6 @@
 import type { HostWrite, Repository, WriteDelivery, WriteReceipt } from '@rook/core'
 import type { Context } from './context'
-import { GitHubError, HttpError, RateLimitError } from './errors'
+import { GitHubError, HttpError, NotSentError, RateLimitError } from './errors'
 import { publicationLock } from './publish'
 import { appInfo } from './repos'
 import { checkRepository, int, optRec, optStr, rec, recs } from './validate'
@@ -78,6 +78,9 @@ export async function openHere(
 export function refusal(error: unknown): WriteReceipt | undefined {
   if (error instanceof RateLimitError) {
     return { status: 'retry', retryAfterMs: error.retryAfterMs }
+  }
+  if (error instanceof NotSentError) {
+    return { status: 'retry' }
   }
   if (error instanceof HttpError && !error.uncertain) {
     return { status: 'denied' }
