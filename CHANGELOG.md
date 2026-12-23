@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0](https://github.com/ZerNico/rook/compare/v0.12.0...v0.13.0) (2026-12-23)
+
+
+### Features
+
+* show how many posted comments were confirmed fixed ([#18](https://github.com/ZerNico/rook/issues/18)) ([58d0a46](https://github.com/ZerNico/rook/commit/58d0a468613a5af9f8c341944707ef1cf19133d7))
+
+
+### Bug Fixes
+
+* resolve fixed threads and don't confirm the same fix twice ([#19](https://github.com/ZerNico/rook/issues/19)) ([78de730](https://github.com/ZerNico/rook/commit/78de730d553203a63474794f9111d2a6bdbb5c29))
+
 ## [0.12.0](https://github.com/ZerNico/rook/compare/v0.11.0...v0.12.0) (2026-12-20)
 
 
