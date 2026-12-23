@@ -1,4 +1,4 @@
-import { Review as ReviewSchema } from '@rook/core/schemas'
+import { ArchivePage, Review as ReviewSchema } from '@rook/core/schemas'
 import type { ReviewResult } from '@rook/core'
 import { Effect, Schema } from 'effect'
 import { readFileSync } from 'node:fs'
@@ -168,6 +168,24 @@ describe('resolving addressed findings', () => {
     const again = await launch(dir, state)
     await flush(again, Date.now() + 3_600_000)
     expect(state.threadWrites).toEqual(['reply:T_1', 'resolve:T_1'])
+  })
+
+  it('counts a posted comment as fixed only after a later review verified it', async () => {
+    const { running, client, state } = await ready()
+    const history = async (query = '') =>
+      Schema.decodeUnknownSync(ArchivePage)(
+        (await client.get(`/api/repositories/101/reviews${query}`)).json,
+      ).fixes
+    expect(await history()).toBeUndefined()
+    await poll(running)
+    await drain(running)
+    expect(await history()).toEqual({ days: 90, posted: 1, fixed: 0, open: 0 })
+    state.pulls = [pr(5, 3)]
+    verified(state)
+    await poll(running)
+    await drain(running)
+    expect(await history()).toEqual({ days: 90, posted: 1, fixed: 1, open: 0 })
+    expect(await history('?q=5')).toBeUndefined()
   })
 
   it('looks up a reply after a lost answer and a restart, then resolves without replying twice', async () => {

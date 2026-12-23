@@ -56,6 +56,7 @@ function RepositoryReviews() {
     refetchInterval: (query) => (query.state.data?.pages.length === 1 ? 30_000 : false),
   })
   const items = query.data?.pages.flatMap((page) => page.items) ?? []
+  const fixes = query.data?.pages[0]?.fixes
   return (
     <div className="h-full overflow-y-auto">
       <PageBody className="pt-5 sm:pt-9">
@@ -80,6 +81,19 @@ function RepositoryReviews() {
             </Button>
           )}
         </div>
+        {fixes && (
+          <div className="mb-5 text-sm">
+            <p className="font-medium">
+              {fixes.fixed} of {plural(fixes.posted, 'comment')} confirmed fixed (
+              {Math.round((fixes.fixed / fixes.posted) * 100)}%)
+            </p>
+            <p className="mt-0.5 text-muted-foreground">
+              Last {fixes.days} days. {fixes.open} still present,{' '}
+              {fixes.posted - fixes.fixed - fixes.open} not confirmed either way. Rook only counts
+              fixes it checked in a later review, so the real share can be higher.
+            </p>
+          </div>
+        )}
         <div className="relative mb-4">
           <SearchIcon
             aria-hidden

@@ -303,6 +303,11 @@ export const ArchivePage = S.Struct({
     }),
   ),
   next: optionalString,
+  /**
+   * What became of the comments Rook posted in the last `days`. Only on the first page without a
+   * search, and only once Rook posted something. `fixed` needs a verified fix, so it is a lower bound.
+   */
+  fixes: S.optionalKey(S.Struct({ days: count, posted: count, fixed: count, open: count })),
 })
 /**
  * Review guidance a maintainer taught Rook in a review thread. `pending` waits for approval in Rook

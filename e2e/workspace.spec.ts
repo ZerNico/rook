@@ -1133,7 +1133,11 @@ test('repository history searches older reviews and preserves the query on retur
       json:
         search.get('after') === latest.id || search.get('q') === `#${record.pr.number}`
           ? { items: [record] }
-          : { items: [latest], next: latest.id },
+          : {
+              items: [latest],
+              next: latest.id,
+              fixes: { days: 90, posted: 12, fixed: 7, open: 2 },
+            },
     })
   })
   await page.route('**/api/repository-defaults', (route) =>
@@ -1150,10 +1154,14 @@ test('repository history searches older reviews and preserves the query on retur
   await page.getByRole('link', { name: `View reviews for ${repo.fullName}` }).click()
   const list = page.getByRole('list', { name: 'Repository reviews' })
   await expect(list.getByRole('link')).toHaveCount(1)
+  await expect(page.getByText('7 of 12 comments confirmed fixed (58%)')).toBeVisible()
+  await expect(page.getByText('2 still present, 3 not confirmed either way.')).toBeVisible()
   await page.getByRole('button', { name: 'Load older reviews' }).click()
   await expect(list.getByRole('link')).toHaveCount(2)
+  await expect(page.getByText('confirmed fixed')).toBeVisible()
   await page.getByRole('searchbox').fill(`#${record.pr.number}`)
   await expect(list.getByRole('link')).toHaveCount(1)
+  await expect(page.getByText('confirmed fixed')).toHaveCount(0)
   await list.getByRole('link', { name: new RegExp(record.pr.title) }).click()
   await expect(page.getByRole('heading', { name: '1 finding' })).toBeVisible()
   await page.getByRole('link', { name: 'Back to repository reviews' }).click()
