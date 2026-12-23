@@ -67,15 +67,19 @@ const setup = async (script: Parameters<typeof startScriptedProvider>[0]) => {
 const answering =
   (
     turns: Array<Array<{ name: string; arguments: Record<string, string> }>>,
-    answer: { reply: string; learning: { text: string; path: string | null } | null },
+    answer: {
+      reply: string
+      fixed?: boolean
+      learning: { text: string; path: string | null } | null
+    },
   ) =>
   (req: ChatRequest) => {
     if (req.response_format) {
-      return { content: JSON.stringify(answer) }
+      return { content: JSON.stringify({ fixed: false, ...answer }) }
     }
     const rounds = req.messages.filter((m) => m.role === 'assistant' && m.tool_calls).length
     const calls = turns[rounds]
-    return calls ? { toolCalls: calls } : { content: JSON.stringify(answer) }
+    return calls ? { toolCalls: calls } : { content: JSON.stringify({ fixed: false, ...answer }) }
   }
 
 describe('answerFinding', () => {
@@ -152,6 +156,20 @@ describe('answerFinding', () => {
       expect(result.ok).toBe(true)
       expect(result.ok && result.learning).toBeUndefined()
     }
+  })
+
+  it('confirms a fix only after it read code', async () => {
+    const answer = { reply: 'Confirmed, this is fixed.', fixed: true, learning: null }
+    const read = [[{ name: 'readFile', arguments: { path: 'src/users.ts' } }]]
+    const fixedAfter = async (turns: typeof read, fixed: boolean) => {
+      const { input } = await setup(answering(turns, { ...answer, fixed }))
+      const result = await Effect.runPromise(answerFinding(input))
+      expect(result.ok).toBe(true)
+      return result.ok && result.fixed
+    }
+    expect(await fixedAfter(read, true)).toBe(true)
+    expect(await fixedAfter(read, false)).toBeUndefined()
+    expect(await fixedAfter([], true)).toBeUndefined()
   })
 
   it('stays within three requests and six tool calls', async () => {

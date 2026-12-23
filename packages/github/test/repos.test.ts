@@ -1,22 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { FakeGitHub, CONFIG, REPO, SLUG, pullPayload, setup, rejection } from './fake'
 
+const connectWith = (permissions: Record<string, string>) => {
+  const fake = new FakeGitHub()
+  fake.app = { id: 1, slug: SLUG, permissions }
+  return setup(fake).api.connect(CONFIG)
+}
+
 describe('connect', () => {
   it('returns the app slug', async () => {
     const { api } = setup()
     await expect(api.connect(CONFIG)).resolves.toMatchObject({ slug: SLUG })
   })
 
-  it('refuses an app with write access beyond pull requests', async () => {
-    const fake = new FakeGitHub()
-    fake.app = {
-      id: 1,
-      slug: SLUG,
-      permissions: { metadata: 'read', contents: 'write', checks: 'write', pull_requests: 'write' },
-    }
-    const { api } = setup(fake)
-    const error = await rejection(api.connect(CONFIG))
-    expect(error.message).toMatch(/write: contents\)/)
+  it('accepts code write only for an app that posts, and refuses other write access', async () => {
+    await expect(connectWith({ contents: 'write', pull_requests: 'write' })).resolves.toMatchObject(
+      {
+        slug: SLUG,
+      },
+    )
+    const reading = await rejection(connectWith({ contents: 'write', pull_requests: 'read' }))
+    expect(reading.message).toMatch(/write: contents\)/)
+    const workflows = await rejection(
+      connectWith({ contents: 'write', pull_requests: 'write', workflows: 'write' }),
+    )
+    expect(workflows.message).toMatch(/write: workflows\)/)
   })
 
   it('accepts checks write for live progress but never checks admin', async () => {

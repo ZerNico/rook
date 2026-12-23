@@ -18,6 +18,7 @@ import {
   newState,
   pr,
   removeDir,
+  result,
   sha,
   sleep,
   startTest,
@@ -124,6 +125,53 @@ const published = async (running: Running, state: FakeState) => {
   state.threads = [{ ...THREAD, replies: [] }]
 }
 
+/** Answer a reply on the fixing push, then let that push's review verify the fix too. */
+const answerThenVerify = async (fixed: boolean, denyResolve = false) => {
+  const { running, client, state } = await ready()
+  await published(running, state)
+  state.threads[0].denyResolve = denyResolve
+  state.pulls = [pr(5, 3)]
+  state.answerImpl = async () => ({
+    ok: true,
+    reply: 'I read the current code.',
+    ...(fixed ? { fixed: true as const } : null),
+    usage: { requests: 2, toolCalls: 1, inputTokens: 800, outputTokens: 90 },
+  })
+  state.reviewImpl = async (input) => {
+    const finding = { path: 'src/a.ts', line: 3, title: 'Null dereference' }
+    input.onProofs?.({
+      previousId: 'earlier',
+      previousHead: sha(2),
+      head: input.head,
+      findings: [{ index: 0, ...finding, verifiedPath: 'src/a.ts', verifiedLine: 4 }],
+    })
+    return {
+      ...result(true),
+      findings: [],
+      followUp: {
+        previousId: 'earlier',
+        head: sha(2),
+        changedFiles: 1,
+        impactedFiles: 1,
+        reusedFiles: 0,
+        findings: [{ ...finding, status: 'addressed' }],
+      },
+    }
+  }
+  state.replies = [reply()]
+  await poll(running)
+  await answerAll(running)
+  await flush(running)
+  await drain(running)
+  await flush(running)
+  await flush(running)
+  const [latest] = (await Effect.runPromise(running.store.snapshot(10))).reviews
+  const review = Schema.decodeUnknownSync(ReviewSchema)(
+    (await client.get(`/api/reviews/${latest.id}`)).json,
+  )
+  return { writes: state.threadWrites, threads: review.threads }
+}
+
 describe('answers in review threads', () => {
   it('answers a reply once, saves its learning and says so, across restarts', async () => {
     const { dir, running, client, state } = await ready()
@@ -192,6 +240,23 @@ describe('answers in review threads', () => {
       requests: 2,
       inputTokens: 800,
       outputTokens: 90,
+    })
+  })
+
+  it('resolves without a second reply when the answer already confirmed the fix', async () => {
+    expect(await answerThenVerify(true)).toEqual({
+      writes: ['reply:T_1', 'resolve:T_1'],
+      threads: [{ index: 0, state: 'resolved' }],
+    })
+    // An answer that didn't confirm it leaves the review's own reply in place.
+    expect((await answerThenVerify(false)).writes).toEqual([
+      'reply:T_1',
+      'reply:T_1',
+      'resolve:T_1',
+    ])
+    expect(await answerThenVerify(true, true)).toEqual({
+      writes: ['reply:T_1', 'resolve:T_1'],
+      threads: [{ index: 0, state: 'replied', reason: 'denied' }],
     })
   })
 

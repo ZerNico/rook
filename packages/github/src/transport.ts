@@ -17,7 +17,18 @@ export type ParamValue =
 /** Request parameters: only JSON-shaped values we build ourselves. */
 export type Params = Record<string, ParamValue>
 
-export type Scope = { kind: 'app' } | { kind: 'installation'; installationId: number }
+export type Scope =
+  | { kind: 'app' }
+  | {
+      kind: 'installation'
+      installationId: number
+      /**
+       * Resolve a review thread in this repository. GitHub only allows that with `contents: write`,
+       * so this one request gets its own token, limited to the repository and revoked afterwards.
+       * Every other request uses a token that can't write code.
+       */
+      resolveIn?: number
+    }
 
 export interface RawResponse {
   status: number
@@ -47,6 +58,13 @@ export type TransportFactory = (config: AppConfig) => Transport
 
 const USER_AGENT = 'rook-github'
 const REQUEST_TIMEOUT_MS = 30_000
+/** How long an installation's granted permissions are remembered. */
+const PERMISSIONS_MEMO_MS = 600_000
+/** A new token can be refused for a moment until GitHub knows it everywhere. */
+const FRESH_TOKEN_MS = 5000
+
+/** Everything Rook uses. Its normal tokens ask for nothing else. */
+const TOKEN_PERMISSIONS = ['metadata', 'contents', 'pull_requests', 'issues', 'checks']
 
 function timeoutSignal(signal?: AbortSignal): AbortSignal {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -98,33 +116,129 @@ export function octokitTransport(config: AppConfig, baseUrl?: string): Transport
     userAgent: USER_AGENT,
     baseUrl,
   })
-  const installations = new Map<number, Octokit>()
+  const plain = new Octokit({ userAgent: USER_AGENT, baseUrl })
+  const auth = createAppAuth({ ...base, request: plain.request })
+  const granted = new Map<number, { at: number; permissions: Record<string, string> }>()
 
-  function kitFor(scope: Scope): Octokit {
+  /** What a normal token asks for: what the installation grants, but code only to read. */
+  async function readingCode(installationId: number) {
+    const known = granted.get(installationId)
+    if (known && Date.now() - known.at < PERMISSIONS_MEMO_MS) {
+      return known.permissions
+    }
+    const res = await app.request('GET /app/installations/{installation_id}', {
+      installation_id: installationId,
+      request: { signal: timeoutSignal() },
+    })
+    const live: unknown = res.data.permissions
+    if (!isRec(live)) {
+      throw new HttpError(500, 'GitHub returned no installation permissions')
+    }
+    const permissions: Record<string, string> = {}
+    for (const name of TOKEN_PERMISSIONS) {
+      const level = live[name]
+      if (typeof level === 'string') {
+        permissions[name] = name === 'contents' ? 'read' : level
+      }
+    }
+    granted.set(installationId, { at: Date.now(), permissions })
+    return permissions
+  }
+
+  async function mint(
+    installationId: number,
+    repositoryId: number,
+    permissions: { contents: 'read' | 'write'; pull_requests?: 'write' },
+  ) {
+    const res = await app.request('POST /app/installations/{installation_id}/access_tokens', {
+      installation_id: installationId,
+      repository_ids: [repositoryId],
+      permissions,
+      request: { signal: timeoutSignal() },
+    })
+    const token: unknown = res.data.token
+    if (typeof token !== 'string' || token.length === 0) {
+      throw new HttpError(500, 'GitHub returned no installation token')
+    }
+    return token
+  }
+
+  async function revoke(token: string) {
+    const kit = new Octokit({ auth: token, userAgent: USER_AGENT, baseUrl })
+    await kit.request('DELETE /installation/token', { request: { signal: timeoutSignal() } })
+  }
+
+  /** Send with an installation token. A 401 did nothing, so a new token may try again. */
+  async function sendWith(
+    token: string,
+    createdAt: number,
+    route: string,
+    params: Params,
+    headers: Record<string, string>,
+    signal?: AbortSignal,
+  ) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await plain.request(route, {
+          ...params,
+          headers: { ...headers, authorization: `token ${token}` },
+          request: { signal: timeoutSignal(signal) },
+        })
+      } catch (error) {
+        const refused = error instanceof RequestError && error.status === 401
+        if (!refused || Date.now() - createdAt >= FRESH_TOKEN_MS) {
+          throw error
+        }
+        await new Promise((resolve) => {
+          setTimeout(resolve, attempt * 1000)
+        })
+      }
+    }
+  }
+
+  async function send(
+    scope: Scope,
+    route: string,
+    params: Params,
+    headers: Record<string, string>,
+    signal?: AbortSignal,
+  ) {
     if (scope.kind === 'app') {
-      return app
-    }
-    let kit = installations.get(scope.installationId)
-    if (!kit) {
-      kit = new Octokit({
-        authStrategy: createAppAuth,
-        auth: { ...base, installationId: scope.installationId },
-        userAgent: USER_AGENT,
-        baseUrl,
+      return app.request(route, {
+        ...params,
+        headers,
+        request: { signal: timeoutSignal(signal) },
       })
-      installations.set(scope.installationId, kit)
     }
-    return kit
+    const { installationId, resolveIn } = scope
+    if (resolveIn !== undefined) {
+      const token = await mint(installationId, resolveIn, {
+        contents: 'write',
+        pull_requests: 'write',
+      })
+      try {
+        return await sendWith(token, Date.now(), route, params, headers, signal)
+      } finally {
+        await revoke(token).catch(() => undefined)
+      }
+    }
+    const permissions = await readingCode(installationId)
+    const { token, createdAt } = await auth({
+      type: 'installation',
+      installationId,
+      permissions,
+    }).catch((error: unknown) => {
+      // A permission may have been removed since. Look again next time.
+      granted.delete(installationId)
+      throw error
+    })
+    return sendWith(token, Date.parse(createdAt), route, params, headers, signal)
   }
 
   return {
     async request(scope, route, params, headers, signal) {
       try {
-        const res = await kitFor(scope).request(route, {
-          ...params,
-          headers,
-          request: { signal: timeoutSignal(signal) },
-        })
+        const res = await send(scope, route, params, headers, signal)
         return { status: res.status, headers: normalizeHeaders(res.headers), data: res.data }
       } catch (error) {
         const http = toHttpError(error)
@@ -137,26 +251,13 @@ export function octokitTransport(config: AppConfig, baseUrl?: string): Transport
 
     async installationToken(installationId, repositoryId) {
       try {
-        const res = await app.request('POST /app/installations/{installation_id}/access_tokens', {
-          installation_id: installationId,
-          repository_ids: [repositoryId],
-          permissions: { contents: 'read' },
-          request: { signal: timeoutSignal() },
-        })
-        const token: unknown = res.data.token
-        if (typeof token !== 'string' || token.length === 0) {
-          throw new HttpError(500, 'GitHub returned no installation token')
-        }
-        return token
+        return await mint(installationId, repositoryId, { contents: 'read' })
       } catch (error) {
         throw toHttpError(error)
       }
     },
 
-    async revokeToken(token) {
-      const kit = new Octokit({ auth: token, userAgent: USER_AGENT, baseUrl })
-      await kit.request('DELETE /installation/token', { request: { signal: timeoutSignal() } })
-    },
+    revokeToken: revoke,
   }
 }
 

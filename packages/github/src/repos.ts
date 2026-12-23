@@ -9,10 +9,13 @@ const MAX_INSTALLATION_PAGES = 10
 const MAX_REPOSITORY_PAGES = 50
 const MAX_PULL_PAGES = 20
 
-/** Write permissions Rook accepts. Everything else (contents, administration, …) is refused. */
+/** Write permissions Rook accepts. Everything else (administration, workflows, …) is refused. */
 const ALLOWED_WRITE_PERMISSIONS = new Set(['pull_requests', 'issues'])
-/** Optional: lets live progress use one check run. Write only, never admin. */
-const OPTIONAL_WRITE_PERMISSIONS = new Set(['checks'])
+/**
+ * Optional, never admin. `checks` lets live progress use one check run. GitHub requires `contents`
+ * to resolve a review thread. Only that request gets a token with it.
+ */
+const OPTIONAL_WRITE_PERMISSIONS = new Set(['checks', 'contents'])
 
 const APP_MEMO_MS = 600_000
 
@@ -66,6 +69,8 @@ export async function connect(
         (level === 'write' &&
           !ALLOWED_WRITE_PERMISSIONS.has(name) &&
           !OPTIONAL_WRITE_PERMISSIONS.has(name)) ||
+        // An App that can't post has no threads to resolve.
+        (name === 'contents' && level === 'write' && info.permissions.pull_requests !== 'write') ||
         (level === 'admin' && !ALLOWED_WRITE_PERMISSIONS.has(name)),
     )
     .map(([name]) => name)

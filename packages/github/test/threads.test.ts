@@ -105,6 +105,17 @@ describe('replyInThread() and resolveThread()', () => {
     })
     expect(fake.threads[0].isResolved).toBe(true)
     expect(log).toEqual(['intent', 'intent'])
+    // Only the resolve request may use a token that can write code.
+    expect(
+      fake.calls.filter((c) => c.scope.kind === 'installation' && c.scope.resolveIn !== undefined),
+    ).toEqual([
+      expect.objectContaining({
+        scope: { kind: 'installation', installationId: 77, resolveIn: 900 },
+        params: expect.objectContaining({
+          query: expect.stringMatching(/^mutation RookResolve/),
+        }),
+      }),
+    ])
   })
 
   it('leaves a thread alone after a person replied, a reopen or a new push', async () => {
@@ -127,7 +138,6 @@ describe('replyInThread() and resolveThread()', () => {
       pullPayload({ head: { ref: 'feature', sha: 'c'.repeat(40), repo: { id: 900 } } }),
     ]
     const resolved = world({ isResolved: true })
-    const denied = world({ viewerCanResolve: false })
     for (const [fake, reason] of [
       [disputed, 'disputed'],
       [reopened, 'reopened'],
@@ -143,10 +153,6 @@ describe('replyInThread() and resolveThread()', () => {
       expect(log).toEqual([])
       expect(mutations(fake)).toEqual([])
     }
-    expect(await setup(denied).api.resolveThread(CONFIG, REPO, guard, delivery())).toEqual({
-      status: 'stale',
-      reason: 'not-allowed',
-    })
     // An explicit request may resolve a thread a person reopened.
     const { api } = setup(reopened)
     expect(
@@ -179,6 +185,17 @@ describe('replyInThread() and resolveThread()', () => {
   it('reports a refused resolve, even when GitHub answers with HTTP 200 errors', async () => {
     const fake = world()
     fake.resolveErrors = [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }]
+    const { api } = setup(fake)
+    expect(await api.resolveThread(CONFIG, REPO, guard, delivery())).toEqual({ status: 'denied' })
+    expect(fake.threads[0].isResolved).toBe(false)
+  })
+
+  it('reports a refused resolve when the installation can’t grant the token', async () => {
+    const fake = world()
+    fake.fail(
+      (c) => c.scope.kind === 'installation' && c.scope.resolveIn !== undefined,
+      new HttpError(422, 'The permissions requested are not granted to this installation.'),
+    )
     const { api } = setup(fake)
     expect(await api.resolveThread(CONFIG, REPO, guard, delivery())).toEqual({ status: 'denied' })
     expect(fake.threads[0].isResolved).toBe(false)

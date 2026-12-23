@@ -227,6 +227,7 @@ export const answerReply = (deps: ReplyWorkerDeps, row: ReplyRow) =>
     return yield* settle({
       state: 'answered',
       usage: answer.usage,
+      ...(answer.fixed ? { fixed: true } : null),
       ...(learning ? { learning } : null),
       // Others wrote in this thread too, or the learning would hide a whole kind of problem. Their
       // words never reached the model, but a person checks the learning before any review uses it.

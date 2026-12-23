@@ -67,6 +67,8 @@ export interface ReplyOutcome {
     inputTokens: number | null
     outputTokens: number | null
   }
+  /** The answer confirmed the fix at `headSha`, so a review of that commit needn't repeat it. */
+  fixed?: boolean
   /** Guidance the answer found, already checked. */
   learning?: { text: string; path: string | null }
   /** The head the answer read. The post waits on it: a later push leaves the answer unsent. */
@@ -310,7 +312,11 @@ export const makeReplyStore = (db: Db) => {
                 number: row.number,
                 body,
                 headSha: outcome.headSha ?? row.pr.headSha,
-                target: { rootId: row.rootId, threadId: row.threadId },
+                target: {
+                  rootId: row.rootId,
+                  threadId: row.threadId,
+                  ...(outcome.fixed ? { fixed: true } : null),
+                },
                 step: 'reply',
                 createdAt: at,
                 updatedAt: at,

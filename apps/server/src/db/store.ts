@@ -2317,6 +2317,30 @@ export const makeStore = Effect.gen(function* () {
               ),
           ),
         ),
+    /** Rook's posted answer in this thread that already confirmed the fix at this commit. */
+    fixedAnswer: (at: {
+      repositoryId: string
+      number: number
+      threadId: string
+      headSha: string
+    }) =>
+      db
+        .select()
+        .from(actionsTable)
+        .where(
+          and(
+            eq(actionsTable.repositoryId, at.repositoryId),
+            eq(actionsTable.number, at.number),
+            eq(actionsTable.kind, 'answer'),
+            eq(actionsTable.state, 'done'),
+            eq(actionsTable.headSha, at.headSha),
+          ),
+        )
+        .pipe(
+          Effect.map((rows) =>
+            rows.find((row) => row.target?.fixed && row.target.threadId === at.threadId),
+          ),
+        ),
     /** Actions due now: new work, and writes whose outcome still has to be looked up. */
     dueActions: (time: number) =>
       db

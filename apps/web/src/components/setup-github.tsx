@@ -203,6 +203,11 @@ function CreateApp({ error, onConnected }: { error?: string; onConnected: () => 
             </div>
           ))}
         </dl>
+        {posting === 'post' && (
+          <p className="mt-2 text-[0.8rem] leading-snug text-muted-foreground">
+            GitHub requires write access to code to resolve review threads. Rook never pushes code.
+          </p>
+        )}
         {!reachable() && (
           <p className="mt-2 text-[0.8rem] leading-snug text-muted-foreground">
             GitHub can’t reach this address, so Rook checks for changes every 30 seconds instead.

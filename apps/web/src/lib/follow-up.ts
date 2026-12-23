@@ -148,7 +148,8 @@ export function threadNote(outcome: ThreadOutcome): { label: string; detail?: st
     case 'replied':
       return {
         label: 'Reply posted',
-        detail: 'GitHub didn’t let Rook resolve the thread, so it is still open.',
+        detail:
+          'GitHub didn’t let Rook resolve the thread, so it is still open. Check that the GitHub App has read and write access to Contents.',
       }
     case 'unconfirmed':
       return {

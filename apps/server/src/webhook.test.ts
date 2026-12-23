@@ -493,7 +493,7 @@ describe('GitHub App manifest registration', () => {
       public: false,
       hook_attributes: { url: HOOK, active: true },
       default_events: ['pull_request', 'issue_comment', 'pull_request_review_comment'],
-      default_permissions: { pull_requests: 'write', checks: 'write', contents: 'read' },
+      default_permissions: { pull_requests: 'write', checks: 'write', contents: 'write' },
     })
 
     const hookSecret = 'synthetic-manifest-hook-secret'

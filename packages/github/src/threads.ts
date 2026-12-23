@@ -33,7 +33,6 @@ const THREADS_QUERY = `query RookThreads($owner: String!, $name: String!, $numbe
           id
           isResolved
           viewerCanReply
-          viewerCanResolve
           root: comments(first: 1) { nodes { fullDatabaseId createdAt body author { __typename login } } }
           recent: comments(last: 50) { nodes { createdAt body author { __typename login } } }
         }
@@ -48,7 +47,6 @@ const RESOLVE_MUTATION = `mutation RookResolve($id: ID!) {
 
 interface LiveThread extends FindingThread {
   canReply: boolean
-  canResolve: boolean
   recent: Array<{ rook: boolean; createdAt: string; addressKey?: string }>
 }
 
@@ -112,7 +110,6 @@ async function listThreads(
         createdAt,
         resolved: node.isResolved === true,
         canReply: node.viewerCanReply === true,
-        canResolve: node.viewerCanResolve === true,
         recent: recs(optRec(node.recent)?.nodes, 'comments').map((c) => {
           const rook = isRook(c.author)
           const key = rook ? ADDRESS_MARKER_RE.exec(optStr(c.body) ?? '')?.[1] : undefined
@@ -320,17 +317,16 @@ export async function resolveThread(
     if ('reason' in checkedThread) {
       return { status: 'stale', reason: checkedThread.reason }
     }
-    if (!checkedThread.thread.canResolve) {
-      return { status: 'stale', reason: 'not-allowed' }
-    }
     if (!(await delivery.beforeWrite())) {
       return { status: 'stale' }
     }
     try {
-      const response = await client.write(scope, 'POST /graphql', {
-        query: RESOLVE_MUTATION,
-        variables: { id: guard.threadId },
-      })
+      // GitHub needs `contents: write` for this. Without it the request is refused.
+      const response = await client.write(
+        { ...scope, resolveIn: checked.repositoryId },
+        'POST /graphql',
+        { query: RESOLVE_MUTATION, variables: { id: guard.threadId } },
+      )
       const payload = rec(response.data, 'GraphQL response')
       const thread = optRec(optRec(optRec(payload.data)?.resolveReviewThread)?.thread)
       if (thread?.isResolved === true && thread.id === guard.threadId) {

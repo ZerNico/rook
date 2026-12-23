@@ -16,7 +16,7 @@ describe('GitHub App shape', () => {
     })
     expect(appPermissions({ posting: true, webhook: true })).toEqual({
       metadata: 'read',
-      contents: 'read',
+      contents: 'write',
       pull_requests: 'write',
       issues: 'read',
       checks: 'write',
@@ -37,7 +37,7 @@ describe('GitHub App shape', () => {
     ])
     expect(appAccessList({ posting: true, webhook: true })).toEqual([
       { name: 'Repository metadata', access: 'Read' },
-      { name: 'Code', access: 'Read' },
+      { name: 'Code', access: 'Read and write' },
       { name: 'Pull requests', access: 'Read and write' },
       { name: 'Issues', access: 'Read' },
       { name: 'Checks', access: 'Read and write' },
