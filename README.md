@@ -17,7 +17,7 @@ Rook runs in one container with one persistent volume. It polls GitHub every 30 
 
 You need Docker with Compose v2 or newer and an OpenAI-compatible Chat Completions endpoint that supports tools and structured output. A private review sends selected code to that endpoint but posts nothing to GitHub. Your provider may charge for it.
 
-Download **`compose.yaml`** from the [latest release](https://github.com/ZerNico/rook/releases/latest) into a new directory. The file in the source checkout [builds the image locally](docs/installation.md#build-the-image-locally) instead.
+Download **`compose.yaml`** from the [latest release](https://github.com/byzeni/rook/releases/latest) into a new directory. The file in the source checkout [builds the image locally](docs/installation.md#build-the-image-locally) instead.
 
 From the directory with the release file, run:
 
