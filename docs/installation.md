@@ -4,7 +4,7 @@
 
 Use Docker with Compose v2 or newer on Linux amd64 or arm64, or Docker Desktop. Allow outbound access to GitHub over HTTPS and to your model endpoint. Rook polls GitHub, so it doesn't need a public inbound endpoint. The container defaults to two CPUs and 2 GiB of RAM. Allow space for SQLite and temporary Git objects. No separate database or worker service is needed.
 
-1. Download one file from a [GitHub release](https://github.com/ZerNico/rook/releases/latest) into a new directory. `compose.yaml` pulls `ghcr.io/zernico/rook:latest`. `compose.pinned.yaml` selects that release’s exact multi-platform image digest. If release assets aren't available, [build locally](#build-the-image-locally).
+1. Download one file from a [GitHub release](https://github.com/byzeni/rook/releases/latest) into a new directory. `compose.yaml` pulls `ghcr.io/byzeni/rook:latest`. `compose.pinned.yaml` selects that release’s exact multi-platform image digest. If release assets aren't available, [build locally](#build-the-image-locally).
 2. Inspect the file before running it. You can compare its `sha256sum` against the release’s `SHA256SUMS` before renaming it. Rename the pinned file to `compose.yaml` if you chose it.
 3. For the moving file, set `ROOK_VERSION` in a Compose `.env` to select an exact version instead of `latest`, for example `ROOK_VERSION=0.8.0`. Omit the leading `v`. The pinned file ignores this setting.
 4. From that directory, run:
